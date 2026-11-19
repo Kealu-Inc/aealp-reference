@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B2 policy version addressed: immutable version reference or digest",
+  "pointer": "/policy_addressed/immutable_ref",
+  "change": "removed"
+}

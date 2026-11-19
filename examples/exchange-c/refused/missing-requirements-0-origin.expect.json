@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "C origin of an inherited requirement",
+  "pointer": "/requirements/0/origin",
+  "change": "removed"
+}

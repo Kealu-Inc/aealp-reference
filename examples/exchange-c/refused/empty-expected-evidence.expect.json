@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A7 expected evidence",
+  "pointer": "/expected_evidence",
+  "change": "emptied"
+}

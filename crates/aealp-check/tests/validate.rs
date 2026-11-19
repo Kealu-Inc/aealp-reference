@@ -1,0 +1,496 @@
+//! Unit tests for `validate`, on the examples under `examples/` and on records changed in memory.
+
+use std::path::{Path, PathBuf};
+
+use aealp_check::{validate, Checker, Exchange, ViolationKind};
+use serde_json::{json, Value};
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn example(exchange: Exchange, kind: &str, name: &str) -> Value {
+    let path = repo()
+        .join("examples")
+        .join(exchange.example_dir())
+        .join(kind)
+        .join(name);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn pointers(exchange: Exchange, record: &Value) -> Vec<(String, ViolationKind)> {
+    match validate(exchange, record) {
+        Ok(()) => Vec::new(),
+        Err(violations) => violations
+            .into_iter()
+            .map(|v| (v.pointer, v.kind))
+            .collect(),
+    }
+}
+
+fn without(mut record: Value, pointer: &str) -> Value {
+    let split = pointer.rfind('/').expect("pointer");
+    let parent = record.pointer_mut(&pointer[..split]).expect("parent");
+    parent
+        .as_object_mut()
+        .expect("object")
+        .remove(&pointer[split + 1..]);
+    record
+}
+
+#[test]
+fn accepted_examples_are_accepted() {
+    for (exchange, name) in [
+        (Exchange::A, "task-original.json"),
+        (Exchange::A, "task-derived.json"),
+        (Exchange::B, "report-minimal.json"),
+        (Exchange::B, "report-detailed.json"),
+        (Exchange::C, "handoff-delegated.json"),
+        (Exchange::C, "handoff-derived.json"),
+    ] {
+        let record = example(exchange, "accepted", name);
+        assert_eq!(validate(exchange, &record), Ok(()), "{name}");
+    }
+}
+
+#[test]
+fn refused_example_names_the_missing_item() {
+    let record = example(Exchange::A, "refused", "missing-task-id.json");
+    assert_eq!(
+        pointers(Exchange::A, &record),
+        vec![("/task_id".to_owned(), ViolationKind::Missing)]
+    );
+
+    let record = example(Exchange::B, "refused", "missing-timestamps-issued-at.json");
+    assert_eq!(
+        pointers(Exchange::B, &record),
+        vec![("/timestamps/issued_at".to_owned(), ViolationKind::Missing)]
+    );
+
+    let record = example(Exchange::C, "refused", "missing-requirements-0-origin.json");
+    assert_eq!(
+        pointers(Exchange::C, &record),
+        vec![("/requirements/0/origin".to_owned(), ViolationKind::Missing)]
+    );
+}
+
+#[test]
+fn violation_line_reads_refused_missing_pointer() {
+    let record = example(Exchange::A, "refused", "missing-task-id.json");
+    let violations = validate(Exchange::A, &record).expect_err("refused");
+    assert_eq!(violations[0].refusal_line(), "refused: missing /task_id");
+}
+
+#[test]
+fn delegated_scope_must_say_what_the_recipient_may_change() {
+    let accepted = example(Exchange::A, "accepted", "task-original.json");
+
+    let removed = without(accepted.clone(), "/delegated_scope/may_change");
+    assert_eq!(
+        pointers(Exchange::A, &removed),
+        vec![(
+            "/delegated_scope/may_change".to_owned(),
+            ViolationKind::Missing
+        )]
+    );
+
+    for empty in [json!([]), json!([""]), json!(["   "])] {
+        let mut record = accepted.clone();
+        record["delegated_scope"]["may_change"] = empty;
+        let found = pointers(Exchange::A, &record);
+        assert!(
+            found
+                .iter()
+                .any(|(p, _)| p.starts_with("/delegated_scope/may_change")),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn emptied_item_is_reported_as_empty() {
+    let mut record = example(Exchange::A, "accepted", "task-original.json");
+    record["requirements"] = json!([]);
+    assert_eq!(
+        pointers(Exchange::A, &record),
+        vec![("/requirements".to_owned(), ViolationKind::Empty)]
+    );
+}
+
+#[test]
+fn parent_references_are_required_only_for_derived_or_delegated_work() {
+    // Original work needs no lineage, with the derivation stated or left out.
+    let original = example(Exchange::A, "accepted", "task-original.json");
+    assert!(original.get("derivation").is_none());
+    assert!(original.get("lineage").is_none());
+    assert_eq!(validate(Exchange::A, &original), Ok(()));
+    let mut declared = original;
+    declared["derivation"] = json!("original");
+    assert_eq!(validate(Exchange::A, &declared), Ok(()));
+
+    // Derived or delegated work needs it.
+    let derived = example(Exchange::A, "accepted", "task-derived.json");
+    let lacking = without(derived.clone(), "/lineage");
+    assert_eq!(
+        pointers(Exchange::A, &lacking),
+        vec![("/lineage".to_owned(), ViolationKind::Missing)]
+    );
+    let mut delegated = lacking;
+    delegated["derivation"] = json!("delegated");
+    assert_eq!(
+        pointers(Exchange::A, &delegated),
+        vec![("/lineage".to_owned(), ViolationKind::Missing)]
+    );
+
+    // Either reference is enough, and so are both.
+    assert_eq!(derived["lineage"], json!({"parent_task_ref": "task-0001"}));
+    assert_eq!(validate(Exchange::A, &derived), Ok(()));
+    let mut only_evidence = derived.clone();
+    only_evidence["lineage"] = json!({"prior_evidence_refs": ["rec-b-0001"]});
+    assert_eq!(validate(Exchange::A, &only_evidence), Ok(()));
+    let mut both = derived.clone();
+    both["lineage"] =
+        json!({"parent_task_ref": "task-0001", "prior_evidence_refs": ["rec-b-0001"]});
+    assert_eq!(validate(Exchange::A, &both), Ok(()));
+
+    // Neither is not enough.
+    let mut neither = derived;
+    neither["lineage"] = json!({});
+    assert_eq!(
+        pointers(Exchange::A, &neither),
+        vec![("/lineage".to_owned(), ViolationKind::Missing)]
+    );
+}
+
+#[test]
+fn a_derived_task_that_leaves_out_derivation_is_read_as_original_and_accepted() {
+    // The record states whether it is derived, and the schema cannot tell. This test records that.
+    let derived = example(Exchange::A, "accepted", "task-derived.json");
+    let silent = without(without(derived, "/derivation"), "/lineage");
+    assert_eq!(validate(Exchange::A, &silent), Ok(()));
+}
+
+#[test]
+fn a_site_valid_minimal_original_task_is_accepted() {
+    let record = json!({
+        "protocol_version": "0.1",
+        "record_id": "rec-1",
+        "task_id": "task-1",
+        "intended_outcome": "An outcome.",
+        "policy_authority": {"party_id": "owner-1", "capacity": "owner"},
+        "recipient": {"party_id": "agent-1"},
+        "delegated_scope": {"may_change": ["nothing"]},
+        "policy": {"policy_id": "policy-1", "immutable_ref": "v1"},
+        "requirements": [{
+            "requirement_id": "req-1",
+            "text": "Do the work.",
+            "scope": "The artifact.",
+            "mandatory": true,
+            "reference": "policy-1 rule 1",
+            "verification": "A review."
+        }],
+        "expected_evidence": [{"description": "A review record."}]
+    });
+    assert_eq!(validate(Exchange::A, &record), Ok(()));
+}
+
+#[test]
+fn a_requirement_identifies_scope_obligation_reference_and_verification() {
+    let accepted = example(Exchange::A, "accepted", "task-original.json");
+    for field in [
+        "requirement_id",
+        "text",
+        "scope",
+        "mandatory",
+        "reference",
+        "verification",
+    ] {
+        let pointer = format!("/requirements/0/{field}");
+        assert_eq!(
+            pointers(Exchange::A, &without(accepted.clone(), &pointer)),
+            vec![(pointer, ViolationKind::Missing)],
+            "{field}"
+        );
+    }
+    for field in ["scope", "reference", "verification"] {
+        for blank in ["", "   "] {
+            let mut record = accepted.clone();
+            record["requirements"][0][field] = json!(blank);
+            let found = pointers(Exchange::A, &record);
+            assert!(
+                found
+                    .iter()
+                    .any(|(p, _)| p == &format!("/requirements/0/{field}")),
+                "{field} {blank:?}: {found:?}"
+            );
+        }
+    }
+    // Mandatory is a boolean, in either value.
+    for good in [json!(true), json!(false)] {
+        let mut record = accepted.clone();
+        record["requirements"][0]["mandatory"] = good;
+        assert_eq!(validate(Exchange::A, &record), Ok(()));
+    }
+    for bad in [json!("yes"), json!(1), json!(null)] {
+        let mut record = accepted.clone();
+        record["requirements"][0]["mandatory"] = bad.clone();
+        assert_eq!(
+            pointers(Exchange::A, &record),
+            vec![(
+                "/requirements/0/mandatory".to_owned(),
+                ViolationKind::Invalid
+            )],
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn a_deterministic_obligation_names_its_control() {
+    let accepted = example(Exchange::A, "accepted", "task-original.json");
+    assert_eq!(
+        accepted["requirements"][0]["enforcement"]["kind"],
+        "deterministic"
+    );
+    assert_eq!(
+        accepted["requirements"][1]["enforcement"],
+        json!({"kind": "narrative"})
+    );
+    assert_eq!(validate(Exchange::A, &accepted), Ok(()));
+
+    // Enforcement is optional.
+    assert_eq!(
+        validate(
+            Exchange::A,
+            &without(accepted.clone(), "/requirements/0/enforcement")
+        ),
+        Ok(())
+    );
+
+    // A deterministic obligation without a control, or with a blank one, is refused.
+    let lacking = without(accepted.clone(), "/requirements/0/enforcement/control");
+    assert_eq!(
+        pointers(Exchange::A, &lacking),
+        vec![(
+            "/requirements/0/enforcement/control".to_owned(),
+            ViolationKind::Missing
+        )]
+    );
+    for blank in ["", "  "] {
+        let mut record = accepted.clone();
+        record["requirements"][0]["enforcement"]["control"] = json!(blank);
+        let found = pointers(Exchange::A, &record);
+        assert!(
+            found
+                .iter()
+                .all(|(p, _)| p == "/requirements/0/enforcement/control")
+                && !found.is_empty(),
+            "{blank:?}: {found:?}"
+        );
+    }
+
+    // A narrative obligation needs none, and may name one.
+    let mut narrative = accepted.clone();
+    narrative["requirements"][0]["enforcement"] = json!({"kind": "narrative"});
+    assert_eq!(validate(Exchange::A, &narrative), Ok(()));
+    narrative["requirements"][0]["enforcement"] =
+        json!({"kind": "narrative", "control": "a-check"});
+    assert_eq!(validate(Exchange::A, &narrative), Ok(()));
+
+    // The kind is one of the two, and present when enforcement is.
+    let mut other = accepted.clone();
+    other["requirements"][0]["enforcement"]["kind"] = json!("manual");
+    assert_eq!(
+        pointers(Exchange::A, &other),
+        vec![(
+            "/requirements/0/enforcement/kind".to_owned(),
+            ViolationKind::Invalid
+        )]
+    );
+    let kindless = without(accepted, "/requirements/0/enforcement/kind");
+    assert_eq!(
+        pointers(Exchange::A, &kindless),
+        vec![(
+            "/requirements/0/enforcement/kind".to_owned(),
+            ViolationKind::Missing
+        )]
+    );
+}
+
+#[test]
+fn an_immutable_reference_is_checked_for_presence_and_not_for_being_immutable() {
+    let accepted = example(Exchange::A, "accepted", "task-original.json");
+    let mut mutable = accepted.clone();
+    mutable["policy"]["immutable_ref"] = json!("latest");
+    assert_eq!(validate(Exchange::A, &mutable), Ok(()));
+    for (blank, kind) in [
+        ("", ViolationKind::Empty),
+        (" ", ViolationKind::Invalid),
+        ("v 1", ViolationKind::Invalid),
+    ] {
+        let mut record = accepted.clone();
+        record["policy"]["immutable_ref"] = json!(blank);
+        assert_eq!(
+            pointers(Exchange::A, &record),
+            vec![("/policy/immutable_ref".to_owned(), kind)],
+            "{blank:?}"
+        );
+    }
+}
+
+#[test]
+fn a_handoff_is_derived_or_delegated_and_names_a_parent_task_or_prior_evidence() {
+    let handoff = example(Exchange::C, "accepted", "handoff-delegated.json");
+    assert_eq!(validate(Exchange::C, &handoff), Ok(()));
+
+    // Either reference alone is enough, in A and in C.
+    for item in ["/lineage/parent_task_ref", "/lineage/prior_evidence_refs"] {
+        let record = without(handoff.clone(), item);
+        assert_eq!(validate(Exchange::A, &record), Ok(()), "A, without {item}");
+        assert_eq!(validate(Exchange::C, &record), Ok(()), "C, without {item}");
+    }
+    let derived = example(Exchange::C, "accepted", "handoff-derived.json");
+    assert_eq!(
+        derived["lineage"],
+        json!({"prior_evidence_refs": ["rec-b-0001"]})
+    );
+
+    // Neither is refused: the lineage is removed, or empty.
+    let removed = without(handoff.clone(), "/lineage");
+    assert_eq!(
+        pointers(Exchange::C, &removed),
+        vec![("/lineage".to_owned(), ViolationKind::Missing)]
+    );
+    let mut emptied = handoff.clone();
+    emptied["lineage"] = json!({});
+    assert_eq!(
+        pointers(Exchange::C, &emptied),
+        vec![("/lineage".to_owned(), ViolationKind::Missing)]
+    );
+
+    // The derivation is required in C, and is not original.
+    let record = without(handoff.clone(), "/derivation");
+    assert_eq!(validate(Exchange::A, &record), Ok(()));
+    assert_eq!(
+        pointers(Exchange::C, &record),
+        vec![("/derivation".to_owned(), ViolationKind::Missing)]
+    );
+    let mut record = handoff;
+    record["derivation"] = json!("original");
+    assert_eq!(
+        pointers(Exchange::C, &record),
+        vec![("/derivation".to_owned(), ViolationKind::Invalid)]
+    );
+}
+
+#[test]
+fn a_handoff_names_the_policy_and_version_each_requirement_comes_from() {
+    let handoff = example(Exchange::C, "accepted", "handoff-delegated.json");
+
+    // A requirement without an origin is refused in C and accepted in A.
+    let record = without(handoff.clone(), "/requirements/1/origin");
+    assert_eq!(validate(Exchange::A, &record), Ok(()));
+    assert_eq!(
+        pointers(Exchange::C, &record),
+        vec![("/requirements/1/origin".to_owned(), ViolationKind::Missing)]
+    );
+
+    // The policy and its version are required.
+    for item in ["policy_id", "immutable_ref"] {
+        let pointer = format!("/requirements/0/origin/{item}");
+        let record = without(handoff.clone(), &pointer);
+        assert_eq!(
+            pointers(Exchange::C, &record),
+            vec![(pointer, ViolationKind::Missing)],
+            "{item}"
+        );
+    }
+
+    // The task and the requirement there are optional.
+    let mut record = handoff;
+    record["requirements"][0]["origin"] = json!({"policy_id": "POLICY-01", "immutable_ref": "v1"});
+    assert_eq!(validate(Exchange::C, &record), Ok(()));
+    let derived = example(Exchange::C, "accepted", "handoff-derived.json");
+    assert_eq!(
+        derived["requirements"][1]["origin"],
+        json!({"policy_id": "policy-release-notes", "immutable_ref": derived["policy"]["immutable_ref"]})
+    );
+}
+
+#[test]
+fn status_is_one_of_the_four_values() {
+    for status in ["met", "not_met", "not_evaluated", "unsupported"] {
+        let mut record = example(Exchange::B, "accepted", "report-minimal.json");
+        record["requirement_statuses"][0]["status"] = json!(status);
+        assert_eq!(validate(Exchange::B, &record), Ok(()), "{status}");
+    }
+    for status in ["followed", "Met", ""] {
+        let mut record = example(Exchange::B, "accepted", "report-minimal.json");
+        record["requirement_statuses"][0]["status"] = json!(status);
+        assert_eq!(
+            pointers(Exchange::B, &record),
+            vec![(
+                "/requirement_statuses/0/status".to_owned(),
+                ViolationKind::Invalid
+            )],
+            "{status:?}"
+        );
+    }
+}
+
+#[test]
+fn detailed_status_fields_are_optional() {
+    let detailed = example(Exchange::B, "accepted", "report-detailed.json");
+    assert!(detailed["requirement_statuses"][0]
+        .get("assigned_by")
+        .is_some());
+    assert_eq!(validate(Exchange::B, &detailed), Ok(()));
+
+    let minimal = example(Exchange::B, "accepted", "report-minimal.json");
+    assert!(minimal["requirement_statuses"][0]
+        .get("assigned_by")
+        .is_none());
+    assert_eq!(validate(Exchange::B, &minimal), Ok(()));
+}
+
+#[test]
+fn timestamps_are_rfc_3339() {
+    let mut record = example(Exchange::B, "accepted", "report-minimal.json");
+    record["timestamps"]["issued_at"] = json!("yesterday");
+    assert_eq!(
+        pointers(Exchange::B, &record),
+        vec![("/timestamps/issued_at".to_owned(), ViolationKind::Invalid)]
+    );
+}
+
+#[test]
+fn a_record_that_is_not_an_object_is_refused_as_a_whole() {
+    for exchange in Exchange::ALL {
+        assert_eq!(
+            pointers(exchange, &json!("a string")),
+            vec![(String::new(), ViolationKind::Invalid)]
+        );
+    }
+}
+
+#[test]
+fn a_wrong_protocol_version_is_refused() {
+    let mut record = example(Exchange::A, "accepted", "task-original.json");
+    record["protocol_version"] = json!("0.2");
+    assert_eq!(
+        pointers(Exchange::A, &record),
+        vec![("/protocol_version".to_owned(), ViolationKind::Invalid)]
+    );
+}
+
+#[test]
+fn schemas_on_disk_compile_and_match_the_embedded_ones() {
+    let on_disk = Checker::from_dir(&repo().join("schemas")).expect("schemas compile");
+    let embedded = Checker::embedded().expect("embedded schemas compile");
+    let record = example(Exchange::C, "refused", "empty-lineage.json");
+    assert_eq!(
+        on_disk.validate(Exchange::C, &record),
+        embedded.validate(Exchange::C, &record)
+    );
+}

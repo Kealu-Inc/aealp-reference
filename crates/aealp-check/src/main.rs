@@ -1,0 +1,69 @@
+//! `aealp-check --exchange a|b|c <file>`
+//!
+//! Prints `accepted` and exits 0, or prints one `refused: ...` line per refused item and exits 1.
+//! A usage error, an unreadable file or a file that is not JSON prints `error: ...` to standard
+//! error and exits 2: no judgement was made.
+
+use std::process::ExitCode;
+
+use aealp_check::{validate, Exchange};
+
+const USAGE: &str = "usage: aealp-check --exchange a|b|c <file>";
+
+fn main() -> ExitCode {
+    match run(std::env::args().skip(1).collect()) {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run(args: Vec<String>) -> Result<ExitCode, String> {
+    let mut exchange = None;
+    let mut file = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            "--exchange" => {
+                let value = args
+                    .next()
+                    .ok_or(format!("--exchange needs a value. {USAGE}"))?;
+                exchange = Some(
+                    Exchange::parse(&value)
+                        .ok_or(format!("unknown exchange {value:?}, use a, b or c"))?,
+                );
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("unknown option {other}. {USAGE}"));
+            }
+            _ => {
+                if file.replace(arg).is_some() {
+                    return Err(format!("one file only. {USAGE}"));
+                }
+            }
+        }
+    }
+    let exchange = exchange.ok_or(format!("--exchange is required. {USAGE}"))?;
+    let file = file.ok_or(format!("a file is required. {USAGE}"))?;
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let record: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{file} is not valid JSON: {e}"))?;
+    match validate(exchange, &record) {
+        Ok(()) => {
+            println!("accepted");
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(violations) => {
+            for violation in &violations {
+                println!("{}", violation.refusal_line());
+            }
+            Ok(ExitCode::from(1))
+        }
+    }
+}

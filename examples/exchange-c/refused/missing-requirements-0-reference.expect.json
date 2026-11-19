@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A6 individually identified requirements: instruction or policy reference",
+  "pointer": "/requirements/0/reference",
+  "change": "removed"
+}

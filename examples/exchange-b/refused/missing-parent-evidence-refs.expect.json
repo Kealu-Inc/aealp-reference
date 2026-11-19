@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B9 parent evidence references",
+  "pointer": "/parent_evidence_refs",
+  "change": "removed"
+}

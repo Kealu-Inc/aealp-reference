@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B4 exact input artifact identifiers or digests: artifact",
+  "pointer": "/input_artifacts/0/artifact_id",
+  "change": "removed"
+}

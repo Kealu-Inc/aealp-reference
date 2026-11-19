@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B3 issuer relationship",
+  "pointer": "/issuer/relationship",
+  "change": "removed"
+}

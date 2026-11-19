@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A4 delegated scope",
+  "pointer": "/delegated_scope",
+  "change": "removed"
+}

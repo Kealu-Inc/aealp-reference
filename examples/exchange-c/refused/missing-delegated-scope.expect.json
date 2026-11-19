@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A4 delegated scope",
+  "pointer": "/delegated_scope",
+  "change": "removed"
+}

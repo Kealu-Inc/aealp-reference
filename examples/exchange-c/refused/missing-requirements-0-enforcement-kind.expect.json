@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A6 individually identified requirements: enforcement kind",
+  "pointer": "/requirements/0/enforcement/kind",
+  "change": "removed"
+}

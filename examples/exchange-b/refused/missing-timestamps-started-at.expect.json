@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B7 timestamps: started",
+  "pointer": "/timestamps/started_at",
+  "change": "removed"
+}

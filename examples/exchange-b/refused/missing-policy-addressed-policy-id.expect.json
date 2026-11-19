@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B2 policy version addressed: policy ID",
+  "pointer": "/policy_addressed/policy_id",
+  "change": "removed"
+}

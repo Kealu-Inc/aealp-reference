@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A5 immutable version reference or digest",
+  "pointer": "/policy/immutable_ref",
+  "change": "removed"
+}

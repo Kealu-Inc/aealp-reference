@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A6 individually identified requirements",
+  "pointer": "/requirements",
+  "change": "removed"
+}

@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A1 record ID",
+  "pointer": "/record_id",
+  "change": "removed"
+}

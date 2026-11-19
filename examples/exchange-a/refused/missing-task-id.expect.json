@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A2 task ID",
+  "pointer": "/task_id",
+  "change": "removed"
+}

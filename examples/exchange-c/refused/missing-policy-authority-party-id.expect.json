@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A3 policy owner or authorized delegator: party",
+  "pointer": "/policy_authority/party_id",
+  "change": "removed"
+}

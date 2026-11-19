@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B1 run ID",
+  "pointer": "/run_id",
+  "change": "removed"
+}
