@@ -159,7 +159,12 @@ Each refused example is the accepted example named in its `base` with one item r
 
 `base` is a file name in `accepted/`. `pointer` is the JSON pointer of the item, with `0` for the index of a list entry. `change` is `removed` (the item is absent from the refused example) or `emptied` (the item is present and empty; an emptied `lineage` is `{}`). `item` is the label of the item, for reports. Every item that a schema requires, at any depth, has a refused example in which it is removed. Some items also have one in which the item is present and blank or empty.
 
-`accepted/` holds the files `<name>.json` and nothing else. `refused/` holds the files `<name>.json` and `<name>.expect.json` and nothing else. Each is a regular file: another extension or case, a directory and a symlink, dangling or not, are not allowed.
+D2 lists `accepted/` and `refused/` and fails for each entry that this rule does not allow (`D2 fails: unexpected entry <path>`):
+
+- In `accepted/`, a regular file whose name ends in `.json` and does not end in `.expect.json`, with at least one character before the `.json`. It is an example.
+- In `refused/`, a regular file whose name ends in `.json`, with at least one character before the `.json`. A name that ends in `.expect.json` is an expect file, and it is the expect file of the example named like it without `.expect`: `x.expect.json` belongs to `x.json`. Any other name is an example.
+- The match is on the exact characters of the name. `x.EXPECT.json` and `.hidden.json` are examples named `x.EXPECT` and `.hidden`, not entry errors; each is checked as an example, and in `refused/` each needs an expect file of its own. `x.JSON` is not an example, because it does not end in `.json`.
+- Every other entry is an unexpected entry: a name with another extension, `.json` or `.expect.json` with nothing before it, `<name>.expect.json` in `accepted/`, a name that is not valid UTF-8, a directory, a symlink, dangling or not, and anything that is not a regular file. A stray `.DS_Store` in either directory fails D2.
 
 The accepted examples:
 
@@ -176,25 +181,57 @@ Each accepted example of A and C names, in `expected_evidence[].requirement_ids`
 ./checks/d2
 ```
 
-It runs from any current directory and needs `cargo`. The launcher runs `cargo run` with what the program prints held in temporary files that a trap removes, prints it (the program's standard output on standard output and its standard error on standard error), and maps cargo's exit status with what was printed. This mapping is the whole of the launcher's logic:
+It runs from any current directory. It needs `cargo`, `mktemp`, `grep`, `cat`, `rm` and `dirname`. The tests start it under `sh`, `dash`, `bash` and `zsh`, with `-e` set and without, where the system has the shell.
 
-- Status 0 with a line that begins `D2 passes:` on standard output: exit 0.
-- Status 1 with a line that begins `D2 fails:` on standard output: exit 1.
+The launcher runs `cargo run` with what the program prints held in temporary files that a trap removes, prints it (the program's standard output on standard output and its standard error on standard error), and maps cargo's exit status with what was printed:
+
+- Status 0 with a line that begins `D2 passes:` on standard output and no line that begins `D2 fails:` or `unmeasured:`: exit 0.
+- Status 0 with a line that begins `D2 passes:` and also a line that begins `D2 fails:` or `unmeasured:`: it prints `unmeasured: cargo exited 0 with a verdict line that contradicts it` and exits 2.
+- Status 1 with a line that begins `D2 fails:` on standard output: exit 1. Other verdict lines beside it are not looked at.
 - Status 2: exit 2.
 - Status 0 or 1 without its line, as when cargo fails before the program runs (a toolchain that is not installed) or does nothing: it prints `unmeasured: cargo exited <n> without a D2 verdict line` and exits 2.
 - Any other status: it prints `unmeasured: cargo exited <n>` and exits 2.
 
+Besides the mapping, the launcher does two things. When it cannot find its own directory, cannot enter the repository root, or cannot create a temporary file, it prints `unmeasured: cannot find the directory of the launcher`, `unmeasured: cannot enter the repository root` or `unmeasured: cannot create a temporary file` and exits 2. When it receives HUP, INT or TERM it exits 2 without a line, once the `cargo` that it waits for has ended.
+
 The program prints a date line (UTC, RFC 3339) and then one of:
 
 - `D2 passes: A <n> accepted <m> refused, B ..., C ...; control <k> of <k> accepted with the item restored`, exit 0. It is printed only when no failure was observed and nothing was unmeasured.
-- One line `D2 fails: <reason>` for each failure, exit 1. The failures are: an accepted example is refused; a refused example is accepted; a refused example is refused for an item other than the one it names, or has a defect beside it; an example or an expect file is not valid JSON; an exchange has no accepted or no refused example; an expect file is missing, has no refused example, or does not match its example; an entry of `accepted/` or `refused/` that the section "The examples" does not allow (`D2 fails: unexpected entry <path>`); an item that the schema of an exchange requires is named by no expect file of that exchange (`D2 fails: no refused example for <pointer> in exchange <X>`) or by none that says `removed` (`D2 fails: no removed example for <pointer> in exchange <X>`); an item that the site states is not required by the schema of an exchange (`D2 fails: site item <label> (<pointer>) is not required by the exchange <X> schema`).
-- `unmeasured: <reason>`, exit 2. The repository cannot be read, an unreadable file among them, or a schema does not compile, or a control was refused, or the arguments are bad, or the list of site items is missing, unreadable or not valid, or a schema keyword carries `required` and is not followed (`unmeasured: schema keyword <keyword> at <pointer> carries required and is not followed`). When an expect file of an exchange cannot be read, D2 cannot tell which items that exchange has a refused example for, so it prints no `no refused example` or `no removed example` line for that exchange and prints `unmeasured:` lines instead.
+- One line `D2 fails: <reason>` for each failure, exit 1. The failures, with the start of each line after `D2 fails: `:
+  - `accepted example <file> is refused: ...`: an accepted example is refused.
+  - `refused example <file> is accepted, but it lacks <pointer> (<item>)`: a refused example is accepted.
+  - `refused example <file> is refused for the wrong item: expected <pointer> (<item>), got ...`: a refused example is refused for an item other than the one it names, or has a defect beside it.
+  - `refused example <file> differs from its base <base> in more than <pointer> (<item>)`: the control restores the item and the validator accepts the result, but the result is not the base.
+  - `accepted example <file> is not valid JSON: ...`, `refused example <file> is not valid JSON: ...` and `expect file <file> is not valid JSON: ...`.
+  - `exchange <X> has no accepted examples (<directory>)` and `exchange <X> has no refused examples (<directory>)`.
+  - `refused example <file> has no expect file <file>` and `expect file <file> has no refused example`.
+  - `expect file <file> is not valid: <why>`: a field of the expect file is missing, empty or not a string, `base` contains a `/`, `pointer` does not start with `/`, or `change` is not `removed` or `emptied`.
+  - `expect file <file> names base <base>, which is not an accepted example of exchange <X>`.
+  - `expect file <file> names <pointer>, which base <base> does not have`.
+  - `expect file <file> says <pointer> is removed, but refused example <file> still has it` and `expect file <file> says <pointer> is emptied, but refused example <file> does not have it`.
+  - `unexpected entry <path>`: an entry of `accepted/` or `refused/` that the section "The examples" does not allow.
+  - `no refused example for <pointer> in exchange <X>`: an item that the schema of an exchange requires is named by no expect file of that exchange. `no removed example for <pointer> in exchange <X>`: it is named by none that says `removed`.
+  - `site item <label> (<pointer>) is not required by the exchange <X> schema`: an item that the site states is not required by the schema of an exchange.
+- `unmeasured: <reason>`, exit 2. The causes, with the start of each line after `unmeasured: `:
+  - `cannot read <path>: no such directory` for `schemas` or `examples`, `cannot read <path>: <error>` for a directory, an entry or a file that cannot be read, and the reason that the validator gives when a schema does not compile.
+  - `control refused for <file>: <pointer> restored from <base>, still refused: ...`, and `control cannot restore <pointer> in <file>: <why>`.
+  - The arguments are bad, or the current directory cannot be read: `unknown argument ...`, `--root needs a directory`, `cannot read the current directory: ...`.
+  - The list of site items is missing, unreadable or not valid: `cannot read checks/site-items.json: ...`, `checks/site-items.json is not valid JSON: ...` or `checks/site-items.json is not a valid list of site items: ...`.
+  - A schema keyword carries `required` and is not followed: `schema keyword <keyword> at <pointer> carries required and is not followed`. A `$dynamicRef` or `$recursiveRef` is not followed: `schema keyword <keyword> at <pointer> is not followed`.
+  - `cannot derive the required items of exchange <X> from its schema: <why>`: a `$ref` that names no schema of this repository or does not resolve, a `$ref` below a keyword that is not followed that leads back to itself, or schemas nested deeper than 64 levels.
+  - `cannot read <file>: <error>` for an expect file, with `refused-example coverage of the required items of exchange <X>, because an expect file cannot be read`. D2 cannot tell which items that exchange has a refused example for, so it prints no `no refused example` or `no removed example` line for it.
+
+An `accepted/` or `refused/` directory that cannot be read ends the measurement of its exchange: D2 prints the `unmeasured: cannot read ...` line and makes none of the other checks of that exchange, neither of its examples nor of the coverage of its required items nor of its site items, and prints no failure of it apart from the `unexpected entry` lines of the other directory of it. Exit 2 is then all that D2 says about that exchange.
 
 When a failure was observed the exit code is 1, even if something else could not be measured, and the `unmeasured:` lines are printed as well. The exit code is 2 only when no failure was observed and something could not be measured.
 
 The check derives the required pointers of each exchange from its schema: every `required` entry at any depth, through `properties`, `items`, `allOf`, `$ref` and `then`. A definition counts where a `$ref` reaches it. The condition of an `if` is not a required item. The branches of an `anyOf` of two or more branches are alternatives and are not required items, so an item that every branch requires is not derived either; the `anyOf` of `lineage` is one. A `required` below any other keyword is not followed: `oneOf`, `else`, `not`, `dependentSchemas`, `dependentRequired`, an `anyOf` of one branch and the rest. D2 is then unmeasured and names the keyword and the pointer.
 
+Below such a keyword D2 resolves each `$ref` it meets, as it does elsewhere, and the keyword counts as carrying `required` when the target of a `$ref` does: a `required` that sits behind a `$ref` is unmeasured as the same `required` written in place is. A `$ref` below such a keyword whose target has no `required` is no error. A `$ref` below an `if` or below an `anyOf` of two or more branches is not resolved, as nothing below them is read. D2 does not follow `$dynamicRef` and `$recursiveRef`: one that stands on a schema that D2 walks, below a keyword that is not followed, or in a position that D2 passes over (an `if`, an `anyOf` of two or more branches, `$defs`, `definitions`) is unmeasured, whatever its target holds. The pointer in these lines is that of the schema that D2 is walking where it meets the keyword, written as the pointer of the field that schema describes, with `0` for a list entry; `(root)` is the record itself. The launcher sets no time limit, and D2 expands a `$ref` each time it meets it, so definitions that each refer twice to the next, without a loop, take time that doubles with each level.
+
 The items that the site states are in `checks/site-items.json`: for each exchange, a label and the JSON pointer of the field that carries each item, taken from the rows of the tables above that the site states (A items 1 to 8, B items 1 to 9). The site gives exchange C no list, and a handoff reuses the Policy Package, so the list of C is that of A. What this repository chose, the section "Chosen by this repository", is not in the file. D2 reads the file at run time. A schema that stops requiring a site item fails the check, with or without the refused examples of the item. An item that the repository chose can still leave its schema together with its refused examples without a failure.
+
+The list is the oracle that D2 measures the schemas against, and D2 cannot check its own input: a pointer taken out of the file is an item that D2 stops demanding, and D2 still passes. `cargo test` pins the list. `tests/corpus.rs` holds the pointers of A and B as constants, and fails when the pointers of the file for A or B differ from them or when those for C differ from those for A. A change to the list is a change to what D2 demands, and needs review.
 
 The control puts the named item back into each refused example, taking it from the base, and expects the validator to accept the result. A control that is refused means the check cannot measure.
 
@@ -207,7 +244,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The tests of the launcher start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build.
+The tests of the launcher start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build, under each shell that the Checks section names that the system has. A shell that is missing is skipped, and the test prints that it was.
 
 ## Licence
 

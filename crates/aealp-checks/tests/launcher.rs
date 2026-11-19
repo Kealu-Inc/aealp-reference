@@ -163,26 +163,48 @@ fn give_the_copy_its_own_version(dir: &Path) {
     fs::write(&lock, text).unwrap();
 }
 
-#[test]
-fn a_compile_error_in_the_check_makes_the_launcher_exit_2() {
+/// A scratch copy whose check does not compile.
+fn scratch_with_a_check_that_does_not_compile() -> tempfile::TempDir {
     let dir = scratch_workspace();
     give_the_copy_its_own_version(dir.path());
     let source = dir.path().join("crates/aealp-checks/src/bin/d2.rs");
     let mut text = fs::read_to_string(&source).unwrap();
     text.push_str("\nfn broken() {\n    let _x: u32 = \"text\";\n}\n");
     fs::write(&source, text).unwrap();
-    let output = run_launcher(dir.path());
-    assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+    dir
+}
+
+fn assert_a_compile_error_is_unmeasured(output: &Output) {
+    assert_eq!(code(output), 2, "{}{}", stdout(output), stderr(output));
     assert!(
-        stderr(&output).contains("E0308"),
+        stderr(output).contains("E0308"),
         "the build failed for another reason: {}",
-        stderr(&output)
+        stderr(output)
     );
     assert!(
-        stdout(&output).contains("unmeasured: cargo exited 101"),
+        stdout(output).contains("unmeasured: cargo exited 101"),
         "{}",
-        stdout(&output)
+        stdout(output)
     );
+}
+
+#[test]
+fn a_compile_error_in_the_check_makes_the_launcher_exit_2() {
+    let dir = scratch_with_a_check_that_does_not_compile();
+    assert_a_compile_error_is_unmeasured(&run_launcher(dir.path()));
+}
+
+#[test]
+fn a_compile_error_in_the_check_makes_the_launcher_exit_2_under_sh_e() {
+    // With -e, a cargo that exits 101 must not end the launcher before it prints its line.
+    let dir = scratch_with_a_check_that_does_not_compile();
+    let output = Command::new("sh")
+        .arg("-e")
+        .arg(dir.path().join("checks/d2"))
+        .env("CARGO_TARGET_DIR", target_dir())
+        .output()
+        .unwrap();
+    assert_a_compile_error_is_unmeasured(&output);
 }
 
 #[test]
@@ -406,4 +428,252 @@ fn a_launcher_that_cannot_create_a_temporary_file_exits_2() {
         "{}",
         stdout(&output)
     );
+}
+
+/// A way to start the launcher: a shell of the system, the options it gets, and the environment
+/// variables that make it stop at a command that fails.
+struct Mode {
+    shell: &'static str,
+    options: &'static [&'static str],
+    env: &'static [(&'static str, &'static str)],
+}
+
+const MODES: [Mode; 9] = [
+    Mode {
+        shell: "sh",
+        options: &[],
+        env: &[],
+    },
+    Mode {
+        shell: "sh",
+        options: &["-e"],
+        env: &[],
+    },
+    Mode {
+        shell: "dash",
+        options: &[],
+        env: &[],
+    },
+    Mode {
+        shell: "dash",
+        options: &["-e"],
+        env: &[],
+    },
+    Mode {
+        shell: "bash",
+        options: &[],
+        env: &[],
+    },
+    Mode {
+        shell: "bash",
+        options: &["-e"],
+        env: &[],
+    },
+    Mode {
+        shell: "bash",
+        options: &[],
+        env: &[("SHELLOPTS", "errexit")],
+    },
+    // zsh does not let a script set `status`.
+    Mode {
+        shell: "zsh",
+        options: &[],
+        env: &[],
+    },
+    Mode {
+        shell: "zsh",
+        options: &["-e"],
+        env: &[],
+    },
+];
+
+impl Mode {
+    fn name(&self) -> String {
+        let env: Vec<String> = self.env.iter().map(|(k, v)| format!("{k}={v} ")).collect();
+        format!("{}{} {}", env.concat(), self.shell, self.options.join(" "))
+            .trim_end()
+            .to_owned()
+    }
+}
+
+/// The path of the shell `name`, or `None` where the system has none.
+fn find_shell(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let fixed = ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from);
+    std::env::split_paths(&path)
+        .chain(fixed)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Runs the launcher as `mode` says, with `shim` first in the `PATH` and a `TMPDIR` of its own. It
+/// returns what the launcher did and the names that it left in that directory.
+fn run_in_mode(mode: &Mode, shell: &Path, shim: &tempfile::TempDir) -> (Output, Vec<String>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = format!(
+        "{}:{}",
+        shim.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut command = Command::new(shell);
+    command
+        .args(mode.options)
+        .arg(repo().join("checks/d2"))
+        .env("PATH", path)
+        .env("TMPDIR", tmp.path());
+    for (key, value) in mode.env {
+        command.env(key, value);
+    }
+    let output = command.output().unwrap();
+    let left = fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    (output, left)
+}
+
+/// What the launcher does with a `cargo` that runs `body`: the exit code, and the line it prints
+/// after what cargo printed, if any. Cargo prints `to stderr` on standard error first.
+type Mapping = (&'static str, i32, Option<&'static str>);
+
+/// Runs every case in every mode whose shell the system has, and says which it skipped.
+fn check_in_every_shell(cases: &[Mapping]) {
+    let shells: Vec<(&Mode, Option<PathBuf>)> = MODES
+        .iter()
+        .map(|mode| (mode, find_shell(mode.shell)))
+        .collect();
+    for (mode, shell) in &shells {
+        if shell.is_none() {
+            println!("skipped {}: the system has no {}", mode.name(), mode.shell);
+        }
+    }
+    let ran: Vec<String> = shells
+        .iter()
+        .filter(|(_, shell)| shell.is_some())
+        .map(|(mode, _)| mode.name())
+        .collect();
+    assert!(
+        ran.iter().any(|name| name == "sh"),
+        "the system has no sh: {ran:?}"
+    );
+    println!("ran in: {ran:?}");
+    let mut wrong = Vec::new();
+    for (body, expected_code, line) in cases {
+        // One `cargo` per case, used by every shell.
+        let shim = shim_cargo(&format!("echo 'to stderr' >&2\n{body}"));
+        let printed = shim_body_stdout(body);
+        let expected = match line {
+            Some(line) => format!("{printed}{line}\n"),
+            None => printed,
+        };
+        for (mode, shell) in &shells {
+            let Some(shell) = shell else {
+                continue;
+            };
+            let (output, left) = run_in_mode(mode, shell, &shim);
+            let (out, err) = (stdout(&output), stderr(&output));
+            if code(&output) != *expected_code
+                || err != "to stderr\n"
+                || out != expected
+                || !left.is_empty()
+            {
+                wrong.push(format!(
+                    "{} with {body:?}: exit {} (expected {expected_code}), stdout {out:?} (expected {expected:?}), stderr {err:?}, left in TMPDIR {left:?}",
+                    mode.name(),
+                    code(&output)
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} runs went wrong:\n{}",
+        wrong.len(),
+        cases.len() * ran.len(),
+        wrong.join("\n")
+    );
+}
+
+/// What a shim body prints on standard output: its `echo 'text'` lines, in order.
+fn shim_body_stdout(body: &str) -> String {
+    body.lines()
+        .filter_map(|line| line.strip_prefix("echo '")?.strip_suffix('\''))
+        .map(|text| format!("{text}\n"))
+        .collect()
+}
+
+#[test]
+fn the_exit_code_follows_the_status_and_the_verdict_line_in_every_shell_and_under_errexit() {
+    check_in_every_shell(&[
+        ("echo 'D2 passes: shim'\nexit 0", 0, None),
+        (
+            "exit 0",
+            2,
+            Some("unmeasured: cargo exited 0 without a D2 verdict line"),
+        ),
+        ("echo 'D2 fails: shim'\nexit 1", 1, None),
+        (
+            "exit 1",
+            2,
+            Some("unmeasured: cargo exited 1 without a D2 verdict line"),
+        ),
+        ("echo 'unmeasured: shim'\nexit 2", 2, None),
+        ("exit 2", 2, None),
+        (
+            "echo 'D2 passes: shim'\nexit 101",
+            2,
+            Some("unmeasured: cargo exited 101"),
+        ),
+        (
+            "echo 'D2 fails: shim'\nexit 101",
+            2,
+            Some("unmeasured: cargo exited 101"),
+        ),
+        ("exit 101", 2, Some("unmeasured: cargo exited 101")),
+    ]);
+}
+
+#[test]
+fn a_verdict_line_that_contradicts_the_status_0_is_unmeasured() {
+    let contradiction = Some("unmeasured: cargo exited 0 with a verdict line that contradicts it");
+    check_in_every_shell(&[
+        (
+            "echo 'D2 passes: shim'\necho 'D2 fails: shim'\nexit 0",
+            2,
+            contradiction,
+        ),
+        (
+            "echo 'D2 passes: shim'\necho 'unmeasured: shim'\nexit 0",
+            2,
+            contradiction,
+        ),
+        (
+            "echo 'unmeasured: shim'\necho 'D2 passes: shim'\nexit 0",
+            2,
+            contradiction,
+        ),
+        (
+            "echo 'D2 fails: shim'\necho 'D2 passes: shim'\nexit 0",
+            2,
+            contradiction,
+        ),
+        // Only a line that begins with the words is a verdict line.
+        (
+            "echo 'D2 passes: shim'\necho 'about D2 fails: shim'\necho ' unmeasured: shim'\nexit 0",
+            0,
+            None,
+        ),
+        // The status 1 is as it was: a `D2 fails:` line decides, and a `D2 passes:` line beside it
+        // is not looked at.
+        (
+            "echo 'D2 fails: shim'\necho 'D2 passes: shim'\nexit 1",
+            1,
+            None,
+        ),
+        (
+            "echo 'D2 fails: shim'\necho 'unmeasured: shim'\nexit 1",
+            1,
+            None,
+        ),
+    ]);
 }

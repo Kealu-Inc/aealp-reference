@@ -35,7 +35,8 @@
 //!
 //! The control restores the named item from the base into each refused example and expects
 //! acceptance. A control that is refused, a repository that cannot be read, a site list that is
-//! missing or invalid, a schema keyword that carries `required` and is not followed, and an
+//! missing or invalid, a schema keyword that carries `required` and is not followed (also through
+//! a `$ref`), a `$dynamicRef` or `$recursiveRef`, a `$ref` that cannot be resolved, and an
 //! expect file that cannot be read are unmeasured. An expect file that cannot be read leaves the
 //! coverage of its exchange unmeasured: the check then does not say that an item has no refused
 //! example.
