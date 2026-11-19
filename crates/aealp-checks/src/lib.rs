@@ -3,6 +3,7 @@
 
 pub mod d2;
 pub mod required;
+pub mod site;
 
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;

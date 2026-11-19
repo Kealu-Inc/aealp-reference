@@ -1,5 +1,7 @@
-//! The corpus covers the schemas: every item a schema requires has a refused example. The required
-//! items are derived by the library function that D2 itself calls.
+//! The corpus covers the schemas: every item a schema requires has a refused example, and one in
+//! which the item is removed. The required items are derived by the library function that D2
+//! itself calls. The list of items that the site states, `checks/site-items.json`, agrees with the
+//! lists of required items below.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -7,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use aealp_check::Exchange;
 use aealp_checks::required::required_pointers;
+use aealp_checks::site;
 use serde_json::Value;
 
 fn repo() -> PathBuf {
@@ -22,7 +25,9 @@ fn required_of(exchange: Exchange) -> BTreeSet<String> {
     required_pointers(&repo().join("schemas"), exchange).expect("the schemas can be walked")
 }
 
-fn named_by_refused_examples(exchange: Exchange) -> BTreeSet<String> {
+/// The pointers that the expect files of the refused examples of `exchange` name, with the change
+/// each names (`removed` or `emptied`) when `change` is `None` or only those of that change.
+fn named_by_refused_examples(exchange: Exchange, change: Option<&str>) -> BTreeSet<String> {
     let dir = repo()
         .join("examples")
         .join(exchange.example_dir())
@@ -31,12 +36,9 @@ fn named_by_refused_examples(exchange: Exchange) -> BTreeSet<String> {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.to_string_lossy().ends_with(".expect.json"))
-        .map(|path| {
-            read_json(&path)["pointer"]
-                .as_str()
-                .expect("pointer")
-                .to_owned()
-        })
+        .map(|path| read_json(&path))
+        .filter(|expect| change.is_none_or(|wanted| expect["change"] == wanted))
+        .map(|expect| expect["pointer"].as_str().expect("pointer").to_owned())
         .collect()
 }
 
@@ -123,13 +125,121 @@ fn the_required_items_are_derived_from_the_schemas() {
 fn every_required_item_has_a_refused_example() {
     for exchange in Exchange::ALL {
         let required = required_of(exchange);
-        let named = named_by_refused_examples(exchange);
+        let named = named_by_refused_examples(exchange, None);
         let uncovered: Vec<_> = required.difference(&named).collect();
         assert!(
             uncovered.is_empty(),
             "exchange {}: no refused example for {uncovered:?}",
             exchange.letter()
         );
+    }
+}
+
+#[test]
+fn every_required_item_has_a_refused_example_in_which_it_is_removed() {
+    for exchange in Exchange::ALL {
+        let required = required_of(exchange);
+        let removed = named_by_refused_examples(exchange, Some("removed"));
+        let without: Vec<_> = required.difference(&removed).collect();
+        assert!(
+            without.is_empty(),
+            "exchange {}: no removed example for {without:?}",
+            exchange.letter()
+        );
+    }
+}
+
+fn site_items() -> site::SiteItems {
+    site::read(&repo()).expect("checks/site-items.json is a valid list")
+}
+
+/// The pointers of the site items of one exchange.
+fn site_pointers(items: &site::SiteItems, exchange: Exchange) -> BTreeSet<String> {
+    items[&exchange.letter()]
+        .iter()
+        .map(|item| item.pointer.clone())
+        .collect()
+}
+
+#[test]
+fn the_site_items_are_items_that_the_schemas_require() {
+    let items = site_items();
+    for (exchange, required) in [
+        (Exchange::A, set(&A_REQUIRED)),
+        (Exchange::B, set(&B_REQUIRED)),
+        (Exchange::C, {
+            let mut c = set(&A_REQUIRED);
+            c.extend(C_ADDS.iter().map(|p| (*p).to_owned()));
+            c
+        }),
+    ] {
+        let site = site_pointers(&items, exchange);
+        let outside: Vec<_> = site.difference(&required).collect();
+        assert!(
+            outside.is_empty(),
+            "exchange {}: site items that the required items of the schema do not hold: {outside:?}",
+            exchange.letter()
+        );
+        // The required items that D2 derives are the lists above, so the check D2 makes against the
+        // site items holds for the same set.
+        assert!(site.is_subset(&required_of(exchange)));
+    }
+}
+
+#[test]
+fn the_site_items_hold_every_numbered_item_of_the_site() {
+    let items = site_items();
+    for (letter, count) in [('A', 8), ('B', 9), ('C', 8)] {
+        // C reuses the Policy Package, so its items are numbered as the items of A.
+        let prefix = if letter == 'C' { 'A' } else { letter };
+        for number in 1..=count {
+            let label = format!("{prefix}{number} ");
+            assert!(
+                items[&letter]
+                    .iter()
+                    .any(|item| item.item.starts_with(&label)),
+                "exchange {letter} has no site item {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_site_items_of_c_are_those_of_the_policy_package() {
+    let items = site_items();
+    assert_eq!(items[&'C'], items[&'A']);
+}
+
+#[test]
+fn the_site_items_do_not_hold_what_this_repository_chose() {
+    // These are the choices of the README section "Chosen by this repository" that name a field
+    // of a record: the site states no field name, so the required status of each is the
+    // repository's.
+    let chosen = [
+        "/policy_authority/capacity",
+        "/delegated_scope/may_change",
+        "/requirements/0/text",
+        "/requirements/0/enforcement/kind",
+        "/requirements/0/enforcement/control",
+        "/expected_evidence/0/description",
+        "/derivation",
+        "/requirements/0/origin",
+        "/requirements/0/origin/policy_id",
+        "/requirements/0/origin/immutable_ref",
+        "/timestamps/started_at",
+        "/timestamps/completed_at",
+        "/timestamps/issued_at",
+    ];
+    let items = site_items();
+    for exchange in Exchange::ALL {
+        let site = site_pointers(&items, exchange);
+        for pointer in chosen {
+            assert!(
+                !site.contains(pointer),
+                "exchange {}: {pointer} is the repository's choice and is not a site item",
+                exchange.letter()
+            );
+        }
     }
 }
 

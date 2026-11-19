@@ -20,12 +20,12 @@ examples/<exchange>/accepted/ records the validator accepts
 examples/<exchange>/refused/  records the validator refuses, one per required item
 crates/aealp-check/           library and binary: the validator
 crates/aealp-checks/          one binary per repository check
-checks/                       one shell launcher per check
+checks/                       one shell launcher per check, and site-items.json, the data D2 reads
 ```
 
 `<exchange>` is `exchange-a`, `exchange-b` or `exchange-c`.
 
-All code in this repository is Rust. The files under `checks/` are shell launchers that start Rust programs and hold no logic of their own.
+All code in this repository is Rust. The files under `checks/` are shell launchers that start Rust programs and hold no check of their own, and `site-items.json`, the data that D2 reads.
 
 ## The records
 
@@ -85,7 +85,7 @@ What the site says:
 | Site statement | Where the schema carries it |
 | --- | --- |
 | A handoff reuses the Policy Package and the Evidence Record, or verifiable references to them (section 04) | The record of C is the Policy Package of the child task, inline. The schema for C takes the schema for A in by reference, so every field of the table for A applies. References are not modelled. |
-| A child task carries the parent obligations that apply to it, each with its origin (section 08) | `requirements[]` as in A, and each entry has `origin`. What an origin consists of is this repository's reading, below. |
+| A child task carries the parent obligations that apply to it, each with its origin (section 08) | `requirements[]` as in A. The site says that each obligation has its origin. That the schema requires an `origin` object on every requirement, and what an origin consists of, are this repository's reading, below. |
 | A child cannot weaken the parent obligations, and cannot receive more authority than the parent holds without an authorized, recorded policy change (section 08) | Not checked by the schema, which sees one record. The fields that a comparison of the child's record with the parent's needs are `lineage.parent_task_ref`, `requirements[].origin` and `delegated_scope.may_change`. |
 
 This repository's reading:
@@ -94,7 +94,7 @@ This repository's reading:
 | --- | --- |
 | A handoff passes work on, so it is derived or delegated work | `derivation` is required and is `derived` or `delegated`. |
 | Item 8 of the Policy Package applies to every handoff | `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` (at least one) or both. The site's item 8 reads "parent-task or prior-evidence references". |
-| The origin of an obligation is the policy it comes from and the version of that policy | `requirements[].origin.policy_id` and `requirements[].origin.immutable_ref` are required. The written text says "each with its origin" and no more. The site's diagram writes "origin: POLICY-01 v1", and the site labels its diagrams illustrative. `origin.task_id` and `origin.requirement_id` are optional: the task that stated the requirement and its ID there. |
+| Each obligation has its origin, and the origin is the policy it comes from and the version of that policy | `requirements[].origin` is required on every requirement, and `requirements[].origin.policy_id` and `requirements[].origin.immutable_ref` are required in it. The written text says "each with its origin" and no more. The site's diagram writes "origin: POLICY-01 v1", and the site labels its diagrams illustrative. `origin.task_id` and `origin.requirement_id` are optional: the task that stated the requirement and its ID there. |
 
 ## The validator
 
@@ -112,7 +112,7 @@ The library function is `aealp_check::validate(exchange, &serde_json::Value) -> 
 
 The validator checks one record. It does not check or model:
 
-- That requirement IDs are unique, that every requirement of a task has a status in its report, that the `requirement_ids` of `expected_evidence[]` name requirements of the same record (a test checks the accepted examples, the validator does not check a record), that a reference can be resolved by an authorized recipient, that timestamps are in order, or that a child task keeps the obligations and authority of its parent.
+- That requirement IDs are unique, that every requirement of a task has a status in its report, that the `requirement_ids` of `expected_evidence[]` name requirements of the same record (a test checks the accepted examples, the validator does not check a record), that a reference can be resolved by an authorized recipient (a sentence of section 05, which does not say which references it means), that timestamps are in order, or that a child task keeps the obligations and authority of its parent.
 - That an immutable reference is immutable. A mutable label such as `latest` is accepted.
 - That a derived task says it is derived. A derived task that omits `derivation` is read as original and accepted.
 - The requirement and enforcement rules of section 05, beyond presence. The schemas check that a requirement carries a scope, a mandatory flag, a reference and a verification, and that a deterministic obligation names a control. They do not check that a scope, a reference or a control exists or means anything. "Escalated as unsupported" is carried by the status `unsupported` in exchange B, and nothing compares the requirements of a task with the statuses of its report.
@@ -132,10 +132,14 @@ The site does not state any of the following. Each is this repository's choice, 
 | `delegated_scope.may_change` | The operator of this repository ruled that a task must say what the agent may change. The site's item 4 says "delegated scope" and no more. |
 | `policy_authority.capacity` as `owner` or `authorized_delegator` | Item 3 reads "Policy owner or authorized delegator". A record says which of the two the party is. |
 | The names `started_at`, `completed_at` and `issued_at` | Item 7 reads "Timestamps" and names none. These say when the work began and ended and when the record was issued. |
+| All three timestamps `started_at`, `completed_at` and `issued_at` required | Item 7 reads "Timestamps" and does not say which. A record that omits one leaves out when the work began, when it ended or when the record was issued. |
 | The status values `met`, `not_met`, `not_evaluated` and `unsupported` as the closed set | The site lists them under "Illustrative statuses" and labels them illustrative. A status needs a fixed set to be checked. |
 | `protocol_version` fixed to the string `0.1` in A | The schemas read version 0.1. A record of another version is refused. In B the field is optional. |
 | The field names of the requirement attributes: `text`, `scope`, `mandatory`, `reference`, `verification` | The site names the attributes in a sentence and no fields. |
+| `requirements[].text` and `requirements[].reference` both required | The site's "instruction or policy reference" is one item. This repository splits it into `text`, the instruction, and `reference`, the reference, and requires both. |
+| `expected_evidence[].description` required | Item 7 reads "Expected evidence". An entry that describes nothing says nothing, so each entry has a `description`. |
 | `enforcement` with `kind` and `control` | It models one sentence of section 05 as a field. |
+| `requirements[].origin` required on every requirement in C | The site says each obligation has its origin (section 08). It does not say that a requirement carries an `origin` object. A record of C has one on every requirement, so that a comparison with the parent can read it. |
 | `origin.policy_id` and `origin.immutable_ref` required in C | The site says each obligation has its origin and does not say what an origin consists of. The diagram writes a policy and a version. |
 | Lengths and formats: identifiers without whitespace, texts that are not blank, RFC 3339 timestamps, at least one entry in `requirements`, `expected_evidence`, `requirement_statuses`, `delegated_scope.may_change` and `lineage.prior_evidence_refs` | A field that is present says something. |
 | The lists of exchange B that may be empty | An empty list states that there are none, which a missing list does not. |
@@ -153,7 +157,9 @@ Each refused example is the accepted example named in its `base` with one item r
 }
 ```
 
-`base` is a file name in `accepted/`. `pointer` is the JSON pointer of the item, with `0` for the index of a list entry. `change` is `removed` (the item is absent from the refused example) or `emptied` (the item is present and empty; an emptied `lineage` is `{}`). `item` is the label of the site item, for reports. Every item that a schema requires, at any depth, has a refused example. Where an item can fail in two ways, as a text that is removed or blank, one refused example is enough for the check, and the corpus has both.
+`base` is a file name in `accepted/`. `pointer` is the JSON pointer of the item, with `0` for the index of a list entry. `change` is `removed` (the item is absent from the refused example) or `emptied` (the item is present and empty; an emptied `lineage` is `{}`). `item` is the label of the item, for reports. Every item that a schema requires, at any depth, has a refused example in which it is removed. Some items also have one in which the item is present and blank or empty.
+
+`accepted/` holds the files `<name>.json` and nothing else. `refused/` holds the files `<name>.json` and `<name>.expect.json` and nothing else. Each is a regular file: another extension or case, a directory and a symlink, dangling or not, are not allowed.
 
 The accepted examples:
 
@@ -170,17 +176,25 @@ Each accepted example of A and C names, in `expected_evidence[].requirement_ids`
 ./checks/d2
 ```
 
-It runs from any current directory and needs `cargo`. The launcher runs `cargo run` and maps its exit status, and this mapping is the whole of the launcher's logic: the status 0, 1 or 2 is passed on, and any other status prints `unmeasured: cargo exited <n>` and exits 2.
+It runs from any current directory and needs `cargo`. The launcher runs `cargo run` with what the program prints held in temporary files that a trap removes, prints it (the program's standard output on standard output and its standard error on standard error), and maps cargo's exit status with what was printed. This mapping is the whole of the launcher's logic:
+
+- Status 0 with a line that begins `D2 passes:` on standard output: exit 0.
+- Status 1 with a line that begins `D2 fails:` on standard output: exit 1.
+- Status 2: exit 2.
+- Status 0 or 1 without its line, as when cargo fails before the program runs (a toolchain that is not installed) or does nothing: it prints `unmeasured: cargo exited <n> without a D2 verdict line` and exits 2.
+- Any other status: it prints `unmeasured: cargo exited <n>` and exits 2.
 
 The program prints a date line (UTC, RFC 3339) and then one of:
 
 - `D2 passes: A <n> accepted <m> refused, B ..., C ...; control <k> of <k> accepted with the item restored`, exit 0. It is printed only when no failure was observed and nothing was unmeasured.
-- One line `D2 fails: <reason>` for each failure, exit 1. The failures are: an accepted example is refused; a refused example is accepted; a refused example is refused for an item other than the one it names, or has a defect beside it; an example or an expect file is not valid JSON; an exchange has no accepted or no refused example; an expect file is missing, has no refused example, or does not match its example; an item that the schema of an exchange requires is named by no expect file of that exchange (`D2 fails: no refused example for <pointer> in exchange <X>`).
-- `unmeasured: <reason>`, exit 2. The repository cannot be read, an unreadable file among them, or a schema does not compile, or a control was refused, or the arguments are bad.
+- One line `D2 fails: <reason>` for each failure, exit 1. The failures are: an accepted example is refused; a refused example is accepted; a refused example is refused for an item other than the one it names, or has a defect beside it; an example or an expect file is not valid JSON; an exchange has no accepted or no refused example; an expect file is missing, has no refused example, or does not match its example; an entry of `accepted/` or `refused/` that the section "The examples" does not allow (`D2 fails: unexpected entry <path>`); an item that the schema of an exchange requires is named by no expect file of that exchange (`D2 fails: no refused example for <pointer> in exchange <X>`) or by none that says `removed` (`D2 fails: no removed example for <pointer> in exchange <X>`); an item that the site states is not required by the schema of an exchange (`D2 fails: site item <label> (<pointer>) is not required by the exchange <X> schema`).
+- `unmeasured: <reason>`, exit 2. The repository cannot be read, an unreadable file among them, or a schema does not compile, or a control was refused, or the arguments are bad, or the list of site items is missing, unreadable or not valid, or a schema keyword carries `required` and is not followed (`unmeasured: schema keyword <keyword> at <pointer> carries required and is not followed`). When an expect file of an exchange cannot be read, D2 cannot tell which items that exchange has a refused example for, so it prints no `no refused example` or `no removed example` line for that exchange and prints `unmeasured:` lines instead.
 
 When a failure was observed the exit code is 1, even if something else could not be measured, and the `unmeasured:` lines are printed as well. The exit code is 2 only when no failure was observed and something could not be measured.
 
-The check derives the required pointers of each exchange from its schema: every `required` entry at any depth, through `properties`, `items`, `allOf`, `$ref` and `if`/`then`. The alternatives of `anyOf` are not required items.
+The check derives the required pointers of each exchange from its schema: every `required` entry at any depth, through `properties`, `items`, `allOf`, `$ref` and `then`. A definition counts where a `$ref` reaches it. The condition of an `if` is not a required item. The branches of an `anyOf` of two or more branches are alternatives and are not required items, so an item that every branch requires is not derived either; the `anyOf` of `lineage` is one. A `required` below any other keyword is not followed: `oneOf`, `else`, `not`, `dependentSchemas`, `dependentRequired`, an `anyOf` of one branch and the rest. D2 is then unmeasured and names the keyword and the pointer.
+
+The items that the site states are in `checks/site-items.json`: for each exchange, a label and the JSON pointer of the field that carries each item, taken from the rows of the tables above that the site states (A items 1 to 8, B items 1 to 9). The site gives exchange C no list, and a handoff reuses the Policy Package, so the list of C is that of A. What this repository chose, the section "Chosen by this repository", is not in the file. D2 reads the file at run time. A schema that stops requiring a site item fails the check, with or without the refused examples of the item. An item that the repository chose can still leave its schema together with its refused examples without a failure.
 
 The control puts the named item back into each refused example, taking it from the base, and expects the validator to accept the result. A control that is refused means the check cannot measure.
 
@@ -193,7 +207,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The tests of the launcher start `cargo` in scratch copies of the workspace.
+The tests of the launcher start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build.
 
 ## Licence
 

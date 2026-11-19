@@ -160,7 +160,7 @@
       "enum": ["original", "derived", "delegated"]
     },
     "lineage": {
-      "description": "Item 8, parent-task or prior-evidence references. Required when derivation is derived or delegated; at least one of the two references is present. A reference must be resolvable by an authorized recipient; the schema does not check that.",
+      "description": "Item 8, parent-task or prior-evidence references. Required when derivation is derived or delegated; at least one of the two references is present. Section 05 says that a reference must be resolvable by an authorized recipient; the schema does not check that.",
       "type": "object",
       "properties": {
         "parent_task_ref": { "$ref": "#/$defs/identifier" },

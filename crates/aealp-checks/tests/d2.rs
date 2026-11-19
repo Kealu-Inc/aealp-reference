@@ -1,6 +1,7 @@
 //! D2 on the real repository and on scratch copies of it that are broken in one way each.
 
 use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use aealp_checks::d2::{run, Report};
@@ -23,12 +24,18 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// A scratch copy of `schemas/` and `examples/`.
+/// A scratch copy of `schemas/`, `examples/` and the site list of `checks/`.
 fn scratch() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     for part in ["schemas", "examples"] {
         copy_tree(&repo().join(part), &dir.path().join(part));
     }
+    fs::create_dir(dir.path().join("checks")).unwrap();
+    fs::copy(
+        repo().join("checks/site-items.json"),
+        dir.path().join("checks/site-items.json"),
+    )
+    .unwrap();
     dir
 }
 
@@ -423,4 +430,537 @@ fn a_repository_that_cannot_be_read_is_unmeasured() {
         "{}",
         text(&report)
     );
+}
+
+/// A name or a message, and what to do to a scratch copy for it.
+type Case = (&'static str, Box<dyn Fn(&Path)>);
+
+fn remove_example(dir: &Path, exchange: &str, stem: &str) {
+    let refused = dir.join("examples").join(exchange).join("refused");
+    fs::remove_file(refused.join(format!("{stem}.json"))).unwrap();
+    fs::remove_file(refused.join(format!("{stem}.expect.json"))).unwrap();
+}
+
+fn drop_required(dir: &Path, schema: &str, item: &str) {
+    let path = dir.join("schemas").join(schema);
+    let mut doc = read_json(&path);
+    doc["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry != item);
+    write_json(&path, &doc);
+}
+
+// Items that the site states: a schema that stops requiring one fails, with its examples gone too.
+
+#[test]
+fn a_site_item_that_the_schema_stops_requiring_fails_though_its_examples_are_deleted() {
+    let dir = scratch();
+    drop_required(
+        dir.path(),
+        "exchange-a-task.schema.json",
+        "intended_outcome",
+    );
+    remove_example(dir.path(), "exchange-a", "missing-intended-outcome");
+    remove_example(dir.path(), "exchange-c", "missing-intended-outcome");
+    // The emptied examples stay and still name the pointer, so the item is "covered".
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: site item A2 intended outcome (/intended_outcome) is not required by the exchange A schema".to_owned(),
+            "D2 fails: site item A2 intended outcome (/intended_outcome) is not required by the exchange C schema".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_site_item_without_any_example_left_fails_the_same_way() {
+    let dir = scratch();
+    drop_required(dir.path(), "exchange-a-task.schema.json", "task_id");
+    remove_example(dir.path(), "exchange-a", "missing-task-id");
+    remove_example(dir.path(), "exchange-c", "missing-task-id");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: site item A2 task ID (/task_id) is not required by the exchange A schema"
+                .to_owned(),
+            "D2 fails: site item A2 task ID (/task_id) is not required by the exchange C schema"
+                .to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_site_item_of_exchange_b_that_the_schema_stops_requiring_fails() {
+    let dir = scratch();
+    drop_required(dir.path(), "exchange-b-report.schema.json", "method");
+    remove_example(dir.path(), "exchange-b", "missing-method");
+    remove_example(dir.path(), "exchange-b", "empty-method");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: site item B6 method (/method) is not required by the exchange B schema"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn an_item_that_the_repository_chose_may_leave_the_schema_with_its_examples() {
+    // `derivation` is required in C by this repository's choice. It is not a site item, so
+    // D2 asks nothing of it once the schema and its example are both gone.
+    let dir = scratch();
+    drop_required(dir.path(), "exchange-c-handoff.schema.json", "derivation");
+    remove_example(dir.path(), "exchange-c", "missing-derivation");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn a_site_item_that_names_no_required_pointer_fails() {
+    let dir = scratch();
+    let path = dir.path().join("checks/site-items.json");
+    let mut list = read_json(&path);
+    list["exchanges"]["B"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"item": "B6 method", "pointer": "/methods"}));
+    write_json(&path, &list);
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: site item B6 method (/methods) is not required by the exchange B schema"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn a_missing_or_invalid_site_list_is_unmeasured() {
+    let path = "checks/site-items.json";
+    let cases: [Case; 5] = [
+        (
+            "unmeasured: cannot read checks/site-items.json: ",
+            Box::new(|file| fs::remove_file(file).unwrap()),
+        ),
+        (
+            "unmeasured: checks/site-items.json is not valid JSON: ",
+            Box::new(|file| fs::write(file, "{").unwrap()),
+        ),
+        (
+            "unmeasured: checks/site-items.json is not a valid list of site items: ",
+            Box::new(|file| fs::write(file, "{}").unwrap()),
+        ),
+        (
+            "unmeasured: checks/site-items.json is not a valid list of site items: exchange C has no items",
+            Box::new(|file| {
+                let mut list = read_json(file);
+                list["exchanges"].as_object_mut().unwrap().remove("C");
+                write_json(file, &list);
+            }),
+        ),
+        (
+            "unmeasured: checks/site-items.json is not a valid list of site items: entry 0 of exchange A: pointer must start with /",
+            Box::new(|file| {
+                let mut list = read_json(file);
+                list["exchanges"]["A"][0]["pointer"] = json!("record_id");
+                write_json(file, &list);
+            }),
+        ),
+    ];
+    for (line, damage) in cases {
+        let dir = scratch();
+        damage(&dir.path().join(path));
+        let report = run(dir.path());
+        let out = text(&report);
+        assert_eq!(report.exit_code, 2, "{out}");
+        assert_eq!(report.lines.len(), 1, "{out}");
+        assert!(report.lines[0].starts_with(line), "{out}");
+    }
+}
+
+#[test]
+fn a_failure_decides_the_exit_code_over_an_unreadable_site_list() {
+    let dir = scratch();
+    fs::remove_file(dir.path().join("checks/site-items.json")).unwrap();
+    remove_example(dir.path(), "exchange-a", "missing-task-id");
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{out}");
+    assert!(
+        out.contains("D2 fails: no refused example for /task_id in exchange A"),
+        "{out}"
+    );
+    assert!(
+        out.contains("unmeasured: cannot read checks/site-items.json: "),
+        "{out}"
+    );
+}
+
+// Every required item has a refused example in which it is removed.
+
+#[test]
+fn a_required_item_with_only_an_emptied_example_fails() {
+    let dir = scratch();
+    remove_example(dir.path(), "exchange-a", "missing-requirements");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec!["D2 fails: no removed example for /requirements in exchange A".to_owned()],
+        "empty-requirements.json names /requirements, so only the removed one is missing"
+    );
+}
+
+#[test]
+fn an_example_whose_expect_file_says_emptied_does_not_count_as_removed() {
+    // The refused example really removes the item, and its expect file says so wrongly: that is
+    // a failure of its own, and the item has no removed example either.
+    let dir = scratch();
+    let path = dir
+        .path()
+        .join("examples/exchange-b/refused/missing-method.expect.json");
+    let mut expect = read_json(&path);
+    expect["change"] = Value::from("emptied");
+    write_json(&path, &expect);
+    remove_example(dir.path(), "exchange-b", "empty-method");
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{out}");
+    assert!(out.contains("says /method is emptied"), "{out}");
+    assert!(
+        out.contains("D2 fails: no removed example for /method in exchange B"),
+        "{out}"
+    );
+}
+
+// An expect file that cannot be read leaves the coverage of its exchange unmeasured.
+
+const UNREADABLE: &str = "examples/exchange-a/refused/missing-task-id.expect.json";
+const COVERAGE_LINE: &str = "unmeasured: refused-example coverage of the required items of exchange A, because an expect file cannot be read";
+
+/// Makes `path` unreadable by mode 000. A user for whom that does not deny reading, root, cannot
+/// run the test.
+fn make_unreadable(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        fs::read(path).is_err(),
+        "this test needs a user for whom mode 000 denies reading; it cannot run as root"
+    );
+}
+
+#[test]
+fn an_unreadable_expect_file_alone_is_unmeasured() {
+    let dir = scratch();
+    make_unreadable(&dir.path().join(UNREADABLE));
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 2, "{out}");
+    assert!(!out.contains("D2 fails:"), "{out}");
+    assert!(!out.contains("no refused example"), "{out}");
+    assert!(!out.contains("D2 passes:"), "{out}");
+    assert_eq!(report.lines.len(), 2, "{out}");
+    assert!(
+        report.lines[0].starts_with(&format!("unmeasured: cannot read {UNREADABLE}: ")),
+        "{out}"
+    );
+    assert_eq!(report.lines[1], COVERAGE_LINE, "{out}");
+}
+
+#[test]
+fn an_unreadable_expect_file_does_not_hide_a_failure() {
+    let dir = scratch();
+    make_unreadable(&dir.path().join(UNREADABLE));
+    drop_required(dir.path(), "exchange-a-task.schema.json", "record_id");
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{out}");
+    assert!(
+        out.contains(
+            "D2 fails: refused example examples/exchange-a/refused/missing-record-id.json is accepted"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("no refused example for /task_id"), "{out}");
+    assert!(out.contains(COVERAGE_LINE), "{out}");
+    assert!(
+        out.contains(&format!("unmeasured: cannot read {UNREADABLE}: ")),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_expect_file_that_is_not_text_is_unreadable_too() {
+    let dir = scratch();
+    fs::write(dir.path().join(UNREADABLE), [0xff, 0xfe, 0x00]).unwrap();
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 2, "{out}");
+    assert!(!out.contains("D2 fails:"), "{out}");
+    assert!(out.contains(COVERAGE_LINE), "{out}");
+}
+
+#[test]
+fn an_unreadable_expect_file_leaves_the_other_exchanges_measured() {
+    let dir = scratch();
+    make_unreadable(&dir.path().join(UNREADABLE));
+    remove_example(dir.path(), "exchange-b", "missing-method");
+    remove_example(dir.path(), "exchange-b", "empty-method");
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{out}");
+    assert!(
+        out.contains("D2 fails: no refused example for /method in exchange B"),
+        "{out}"
+    );
+    assert!(!out.contains("in exchange A"), "{out}");
+}
+
+#[test]
+fn an_expect_file_that_is_not_json_is_still_a_failure_and_not_unmeasured() {
+    let dir = scratch();
+    fs::write(dir.path().join(UNREADABLE), "{").unwrap();
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{out}");
+    assert!(
+        out.contains(&format!(
+            "D2 fails: expect file {UNREADABLE} is not valid JSON"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("unmeasured:"), "{out}");
+}
+
+// A schema keyword that the derivation of the required items does not follow.
+
+fn set_delegated_scope_keyword(dir: &Path, keyword: &str, value: Value) {
+    let path = dir.join("schemas/exchange-a-task.schema.json");
+    let mut schema = read_json(&path);
+    schema["properties"]["delegated_scope"][keyword] = value;
+    write_json(&path, &schema);
+}
+
+#[test]
+fn a_required_item_made_through_a_keyword_that_is_not_followed_is_unmeasured() {
+    let cases = [
+        ("oneOf", json!([{"required": ["description"]}])),
+        ("else", json!({"required": ["description"]})),
+        ("anyOf", json!([{"required": ["description"]}])),
+        (
+            "dependentSchemas",
+            json!({"may_change": {"required": ["description"]}}),
+        ),
+        ("dependentRequired", json!({"may_change": ["description"]})),
+        ("not", json!({"not": {"required": ["description"]}})),
+    ];
+    for (keyword, value) in cases {
+        let dir = scratch();
+        set_delegated_scope_keyword(dir.path(), keyword, value);
+        let report = run(dir.path());
+        let out = text(&report);
+        assert_eq!(report.exit_code, 2, "{keyword}: {out}");
+        // Exchange C takes the schema of A in, and the reason is printed once.
+        assert_eq!(
+            report.lines,
+            vec![format!(
+                "unmeasured: schema keyword {keyword} at /delegated_scope carries required and is not followed"
+            )],
+            "{keyword}"
+        );
+    }
+}
+
+#[test]
+fn the_same_item_made_required_through_allof_fails_for_want_of_an_example() {
+    let dir = scratch();
+    set_delegated_scope_keyword(dir.path(), "allOf", json!([{"required": ["description"]}]));
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: no refused example for /delegated_scope/description in exchange A"
+                .to_owned(),
+            "D2 fails: no refused example for /delegated_scope/description in exchange C"
+                .to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn alternatives_of_anyof_and_the_condition_of_if_are_not_a_problem() {
+    let dir = scratch();
+    set_delegated_scope_keyword(
+        dir.path(),
+        "anyOf",
+        json!([{"required": ["description"]}, {"required": ["may_change"]}]),
+    );
+    set_delegated_scope_keyword(dir.path(), "if", json!({"required": ["description"]}));
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn a_keyword_that_is_not_followed_in_one_exchange_leaves_the_others_measured() {
+    let dir = scratch();
+    set_delegated_scope_keyword(dir.path(), "oneOf", json!([{"required": ["description"]}]));
+    remove_example(dir.path(), "exchange-b", "missing-method");
+    remove_example(dir.path(), "exchange-b", "empty-method");
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{out}");
+    assert!(
+        out.contains("D2 fails: no refused example for /method in exchange B"),
+        "{out}"
+    );
+    assert!(
+        out.contains("unmeasured: schema keyword oneOf at /delegated_scope carries required and is not followed"),
+        "{out}"
+    );
+}
+
+// Entries that D2 would otherwise skip without a word.
+
+fn entry_fails(dir: &Path, entry: &str) {
+    let report = run(dir);
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{entry}: {out}");
+    assert_eq!(
+        report.lines,
+        vec![format!("D2 fails: unexpected entry {entry}")],
+        "{entry}"
+    );
+}
+
+#[test]
+fn an_entry_of_accepted_that_is_not_a_json_example_fails() {
+    let accepted = "examples/exchange-a/accepted";
+    let cases: [Case; 7] = [
+        (
+            "bad.expect.json",
+            Box::new(|dir| fs::write(dir.join("bad.expect.json"), "{").unwrap()),
+        ),
+        (
+            "bad.JSON",
+            Box::new(|dir| fs::write(dir.join("bad.JSON"), "{").unwrap()),
+        ),
+        (
+            "bad.txt",
+            Box::new(|dir| fs::write(dir.join("bad.txt"), "{").unwrap()),
+        ),
+        (
+            ".json",
+            Box::new(|dir| fs::write(dir.join(".json"), "{").unwrap()),
+        ),
+        (
+            "sub",
+            Box::new(|dir| {
+                fs::create_dir(dir.join("sub")).unwrap();
+                fs::write(dir.join("sub/bad.json"), "{").unwrap();
+            }),
+        ),
+        (
+            "link.json",
+            Box::new(|dir| symlink("task-original.json", dir.join("link.json")).unwrap()),
+        ),
+        (
+            "dangling.json",
+            Box::new(|dir| symlink("nowhere.json", dir.join("dangling.json")).unwrap()),
+        ),
+    ];
+    for (name, make) in cases {
+        let dir = scratch();
+        make(&dir.path().join(accepted));
+        entry_fails(dir.path(), &format!("{accepted}/{name}"));
+    }
+}
+
+#[test]
+fn an_entry_of_refused_that_is_not_an_example_or_an_expect_file_fails() {
+    let refused = "examples/exchange-a/refused";
+    let cases: [Case; 8] = [
+        (
+            "dangling.json",
+            Box::new(|dir| symlink("nowhere.json", dir.join("dangling.json")).unwrap()),
+        ),
+        (
+            "link.json",
+            Box::new(|dir| symlink("missing-task-id.json", dir.join("link.json")).unwrap()),
+        ),
+        (
+            "link.expect.json",
+            Box::new(|dir| {
+                symlink("missing-task-id.expect.json", dir.join("link.expect.json")).unwrap()
+            }),
+        ),
+        (
+            "dir.json",
+            Box::new(|dir| fs::create_dir(dir.join("dir.json")).unwrap()),
+        ),
+        (
+            "dir.expect.json",
+            Box::new(|dir| fs::create_dir(dir.join("dir.expect.json")).unwrap()),
+        ),
+        (
+            "other.JSON",
+            Box::new(|dir| fs::write(dir.join("other.JSON"), "{}").unwrap()),
+        ),
+        (
+            "notes.txt",
+            Box::new(|dir| fs::write(dir.join("notes.txt"), "x").unwrap()),
+        ),
+        (
+            ".expect.json",
+            Box::new(|dir| fs::write(dir.join(".expect.json"), "{}").unwrap()),
+        ),
+    ];
+    for (name, make) in cases {
+        let dir = scratch();
+        make(&dir.path().join(refused));
+        entry_fails(dir.path(), &format!("{refused}/{name}"));
+    }
+}
+
+#[test]
+fn every_unexpected_entry_is_listed_in_order() {
+    let dir = scratch();
+    let accepted = dir.path().join("examples/exchange-b/accepted");
+    let refused = dir.path().join("examples/exchange-b/refused");
+    fs::write(refused.join("z.txt"), "").unwrap();
+    fs::write(accepted.join("b.JSON"), "").unwrap();
+    fs::create_dir(refused.join("a")).unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: unexpected entry examples/exchange-b/accepted/b.JSON".to_owned(),
+            "D2 fails: unexpected entry examples/exchange-b/refused/a".to_owned(),
+            "D2 fails: unexpected entry examples/exchange-b/refused/z.txt".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn the_expect_files_and_examples_of_the_repository_are_all_expected_entries() {
+    // The repository passes (the_repository_passes), so none of its entries is unexpected; a
+    // scratch copy with one more regular file of an allowed name still passes the entry rule.
+    let dir = scratch();
+    let accepted = dir.path().join("examples/exchange-a/accepted");
+    fs::copy(
+        accepted.join("task-original.json"),
+        accepted.join("second.json"),
+    )
+    .unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
 }

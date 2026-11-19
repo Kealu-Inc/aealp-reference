@@ -2,9 +2,11 @@
 //!
 //! Each failing mode runs in a scratch copy of the workspace, never in the repository itself.
 //! The scratch copies build into the target directory of this workspace, so that the registry
-//! crates are not built again.
+//! crates are not built again. The cases that need no build put a `cargo` of their own first in
+//! the `PATH`: a script that prints what the case needs and exits with the status it needs.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -109,16 +111,21 @@ fn the_launcher_passes_on_a_status_of_2() {
     );
 }
 
+/// The tools of the system that the launcher runs besides `cargo`.
+const TOOLS: [&str; 5] = ["dirname", "mktemp", "cat", "rm", "grep"];
+
 #[test]
 fn without_cargo_the_launcher_exits_2() {
-    // A PATH that holds dirname, which the launcher needs, and nothing else.
+    // A PATH that holds the tools the launcher needs, and nothing else.
     let bin = tempfile::tempdir().unwrap();
-    let dirname = ["/usr/bin/dirname", "/bin/dirname"]
-        .into_iter()
-        .map(Path::new)
-        .find(|path| path.exists())
-        .expect("this test needs dirname in /usr/bin or /bin");
-    std::os::unix::fs::symlink(dirname, bin.path().join("dirname")).unwrap();
+    for tool in TOOLS {
+        let found = ["/usr/bin", "/bin"]
+            .into_iter()
+            .map(|dir| Path::new(dir).join(tool))
+            .find(|path| path.exists())
+            .unwrap_or_else(|| panic!("this test needs {tool} in /usr/bin or /bin"));
+        std::os::unix::fs::symlink(found, bin.path().join(tool)).unwrap();
+    }
     let output = Command::new(repo().join("checks/d2"))
         .env("PATH", bin.path())
         .output()
@@ -188,6 +195,214 @@ fn the_launcher_runs_from_any_current_directory() {
     assert_eq!(code(&output), 0, "{}{}", stdout(&output), stderr(&output));
     assert!(
         stdout(&output).contains("D2 passes: "),
+        "{}",
+        stdout(&output)
+    );
+}
+
+/// A `cargo` that runs `body` as a shell script, in a directory of its own.
+fn shim_cargo(body: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cargo");
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    dir
+}
+
+/// Runs the launcher with `shim` first in the `PATH` and a `TMPDIR` of its own, and checks that
+/// the launcher left nothing in that directory.
+fn run_with_shim(shim: &tempfile::TempDir, args: &[&str]) -> Output {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = format!(
+        "{}:{}",
+        shim.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let output = Command::new(repo().join("checks/d2"))
+        .args(args)
+        .env("PATH", path)
+        .env("TMPDIR", tmp.path())
+        .output()
+        .unwrap();
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert!(left.is_empty(), "the launcher left {left:?} in TMPDIR");
+    output
+}
+
+fn run_shim(body: &str) -> Output {
+    run_with_shim(&shim_cargo(body), &[])
+}
+
+#[test]
+fn a_toolchain_that_is_not_installed_makes_the_launcher_exit_2() {
+    // rustup answers `cargo` with an error and the status 1, and the program never runs.
+    let rustup = Command::new("rustup").arg("--version").output();
+    assert!(
+        rustup.is_ok_and(|output| output.status.success()),
+        "this test needs cargo to be started through rustup, which reads RUSTUP_TOOLCHAIN"
+    );
+    let output = Command::new(repo().join("checks/d2"))
+        .env("RUSTUP_TOOLCHAIN", "nonexistent-toolchain")
+        .output()
+        .unwrap();
+    let (out, err) = (stdout(&output), stderr(&output));
+    assert_eq!(code(&output), 2, "{out}{err}");
+    assert!(
+        err.contains("nonexistent-toolchain"),
+        "the error of rustup is passed on: {err}"
+    );
+    assert!(
+        out.contains("unmeasured: cargo exited 1 without a D2 verdict line"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("D2 passes:") && !out.contains("D2 fails:"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_cargo_that_prints_nothing_and_exits_1_makes_the_launcher_exit_2() {
+    let output = run_shim("exit 1");
+    assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+    assert!(
+        stdout(&output).contains("unmeasured: cargo exited 1 without a D2 verdict line"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_cargo_that_prints_nothing_and_exits_0_makes_the_launcher_exit_2() {
+    let output = run_shim("exit 0");
+    assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+    assert!(
+        stdout(&output).contains("unmeasured: cargo exited 0 without a D2 verdict line"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_d2_passes_line_with_the_status_0_makes_the_launcher_exit_0() {
+    let output = run_shim("echo 2026-01-01T00:00:00Z\necho 'D2 passes: shim'\nexit 0");
+    assert_eq!(code(&output), 0, "{}{}", stdout(&output), stderr(&output));
+    assert!(
+        stdout(&output).contains("D2 passes: shim"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        !stdout(&output).contains("unmeasured"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_d2_fails_line_with_the_status_1_makes_the_launcher_exit_1() {
+    let output = run_shim("echo 'D2 fails: shim'\nexit 1");
+    assert_eq!(code(&output), 1, "{}{}", stdout(&output), stderr(&output));
+    assert!(
+        stdout(&output).contains("D2 fails: shim"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(
+        !stdout(&output).contains("unmeasured"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_verdict_line_that_does_not_match_the_status_is_not_a_verdict() {
+    for (body, status) in [
+        ("echo 'D2 passes: shim'\nexit 1", 1),
+        ("echo 'D2 fails: shim'\nexit 0", 0),
+        ("echo 'about D2 passes: shim'\nexit 0", 0),
+        ("echo ' D2 fails: shim'\nexit 1", 1),
+        ("echo 'D2 passes: shim' >&2\nexit 0", 0),
+        ("echo 'D2 fails: shim' >&2\nexit 1", 1),
+    ] {
+        let output = run_shim(body);
+        assert_eq!(
+            code(&output),
+            2,
+            "{body}: {}{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        assert!(
+            stdout(&output).contains(&format!(
+                "unmeasured: cargo exited {status} without a D2 verdict line"
+            )),
+            "{body}: {}",
+            stdout(&output)
+        );
+    }
+}
+
+#[test]
+fn the_status_2_is_passed_on_without_a_line_of_the_launcher() {
+    let output = run_shim("echo 'unmeasured: shim'\nexit 2");
+    assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+    assert_eq!(stdout(&output), "unmeasured: shim\n");
+}
+
+#[test]
+fn any_other_status_is_unmeasured_whatever_cargo_printed() {
+    for status in [3, 101, 127] {
+        let output = run_shim(&format!(
+            "echo 'D2 passes: shim'\necho 'D2 fails: shim'\nexit {status}"
+        ));
+        assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+        let out = stdout(&output);
+        assert!(
+            out.lines()
+                .any(|line| line == format!("unmeasured: cargo exited {status}")),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn the_launcher_prints_what_cargo_printed_to_the_streams_it_came_on() {
+    let output = run_shim("echo 'to stdout'\necho 'to stderr' >&2\necho 'D2 fails: shim'\nexit 1");
+    assert_eq!(code(&output), 1, "{}{}", stdout(&output), stderr(&output));
+    assert_eq!(stdout(&output), "to stdout\nD2 fails: shim\n");
+    assert_eq!(stderr(&output), "to stderr\n");
+}
+
+#[test]
+fn the_launcher_passes_its_arguments_to_the_program() {
+    let shim = shim_cargo("for arg in \"$@\"; do echo \"arg: $arg\"; done\necho 'D2 passes: shim'");
+    let output = run_with_shim(&shim, &["--root", "a b"]);
+    assert_eq!(code(&output), 0, "{}{}", stdout(&output), stderr(&output));
+    assert!(
+        stdout(&output).contains("arg: --\narg: --root\narg: a b\n"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn a_launcher_that_cannot_create_a_temporary_file_exits_2() {
+    let shim = shim_cargo("echo 'D2 passes: shim'");
+    let path = format!(
+        "{}:{}",
+        shim.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let missing = shim.path().join("no-such-directory");
+    let output = Command::new(repo().join("checks/d2"))
+        .env("PATH", path)
+        .env("TMPDIR", missing)
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+    assert!(
+        stdout(&output).contains("unmeasured: cannot create a temporary file"),
         "{}",
         stdout(&output)
     );
