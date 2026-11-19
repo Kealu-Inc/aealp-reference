@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B9 input evidence references",
+  "pointer": "/input_evidence_refs",
+  "change": "removed"
+}

@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A4 recipient: party",
+  "pointer": "/recipient/party_id",
+  "change": "removed"
+}

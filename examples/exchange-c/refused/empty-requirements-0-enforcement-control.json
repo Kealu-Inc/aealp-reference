@@ -1,0 +1,79 @@
+{
+  "protocol_version": "0.1",
+  "record_id": "rec-c-0001",
+  "task_id": "task-0003",
+  "intended_outcome": "The release 0.4 changelog entry for pull request 42 is corrected.",
+  "policy_authority": {
+    "party_id": "party-release-owner",
+    "capacity": "owner"
+  },
+  "recipient": {
+    "party_id": "agent-writer-2"
+  },
+  "delegated_scope": {
+    "description": "Edit the 0.4 section of the changelog of the repository docs-site.",
+    "may_change": [
+      "the 0.4 section of CHANGELOG.md"
+    ]
+  },
+  "policy": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "requirements": [
+    {
+      "requirement_id": "req-c1",
+      "text": "Every pull request merged for the release appears once.",
+      "scope": "The entry for pull request 42 in the 0.4 section of CHANGELOG.md",
+      "mandatory": true,
+      "reference": "policy-release-notes, rule 1",
+      "verification": "The list of merged pull requests used as input, compared with the entries of CHANGELOG.md",
+      "enforcement": {
+        "kind": "deterministic",
+        "control": ""
+      },
+      "origin": {
+        "policy_id": "policy-release-notes",
+        "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a",
+        "task_id": "task-0001",
+        "requirement_id": "req-1"
+      }
+    },
+    {
+      "requirement_id": "req-c2",
+      "text": "No entry names a change that was not merged.",
+      "scope": "The entry for pull request 42 in the 0.4 section of CHANGELOG.md",
+      "mandatory": true,
+      "reference": "policy-release-notes, rule 2",
+      "verification": "A diff of CHANGELOG.md read against the merged pull requests",
+      "origin": {
+        "policy_id": "policy-release-notes",
+        "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a",
+        "task_id": "task-0001",
+        "requirement_id": "req-2"
+      }
+    }
+  ],
+  "expected_evidence": [
+    {
+      "description": "The list of merged pull requests used as input.",
+      "requirement_ids": [
+        "req-c1"
+      ]
+    },
+    {
+      "description": "A diff of CHANGELOG.md.",
+      "requirement_ids": [
+        "req-c1",
+        "req-c2"
+      ]
+    }
+  ],
+  "derivation": "delegated",
+  "lineage": {
+    "parent_task_ref": "task-0001",
+    "prior_evidence_refs": [
+      "rec-b-0001"
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B3 issuer",
+  "pointer": "/issuer/party_id",
+  "change": "removed"
+}

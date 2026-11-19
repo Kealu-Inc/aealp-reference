@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B5 status for each requirement",
+  "pointer": "/requirement_statuses",
+  "change": "emptied"
+}

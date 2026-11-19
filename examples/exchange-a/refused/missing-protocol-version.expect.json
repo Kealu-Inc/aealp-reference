@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A1 protocol version",
+  "pointer": "/protocol_version",
+  "change": "removed"
+}

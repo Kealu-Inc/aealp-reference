@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A6 individually identified requirements: requirement text",
+  "pointer": "/requirements/0/text",
+  "change": "removed"
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:aealp-reference:schema:exchange-c-handoff",
+  "title": "Exchange C: handoff",
+  "description": "This repository's reading of Exchange C in AEALP 0.1 (https://aealp.org/specification). The site gives Exchange C no list of minimum items of its own. What the site says: a handoff reuses the Policy Package and the Evidence Record, or verifiable references to them (section 04); a child task carries the parent obligations that apply to it, each with its origin, cannot weaken them, and cannot receive more authority than the parent holds without an authorized, recorded policy change (section 08). This schema takes the Policy Package of the child task inline (Exchange A) and does not model references. That a child does not weaken a parent obligation and does not hold more authority than the parent is a comparison of two records, which this schema does not make. The additions to Exchange A are this repository's reading: derivation is required and is derived or delegated; lineage is required, with at least one of parent_task_ref and prior_evidence_refs; each requirement carries an origin that names a policy and an immutable reference to its version. It is not a statement of conformance to AEALP.",
+  "type": "object",
+  "allOf": [
+    { "$ref": "urn:aealp-reference:schema:exchange-a-task" }
+  ],
+  "required": ["derivation", "lineage"],
+  "properties": {
+    "derivation": {
+      "description": "This repository's reading: a handoff passes work on, so it is derived or delegated work.",
+      "enum": ["derived", "delegated"]
+    },
+    "lineage": {
+      "description": "Item 8 of the Policy Package, always present in a handoff in this repository's reading. As in Exchange A, at least one of parent_task_ref and prior_evidence_refs is present; the site's item 8 reads \"parent-task or prior-evidence references\"."
+    },
+    "requirements": {
+      "description": "Each requirement carries its origin.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["origin"],
+        "properties": {
+          "origin": {
+            "description": "Where the obligation comes from. The site says each obligation a child task carries has its origin and does not say what an origin consists of. This repository takes the policy and the version from the site's diagram, which writes \"origin: POLICY-01 v1\": policy_id and immutable_ref are required. task_id and requirement_id are optional: the task that stated the requirement and its ID there.",
+            "type": "object",
+            "required": ["policy_id", "immutable_ref"],
+            "properties": {
+              "policy_id": { "$ref": "#/$defs/identifier" },
+              "immutable_ref": {
+                "description": "The immutable version reference or digest of the policy the obligation comes from. The schema checks that it is present and non-blank, not that it is immutable.",
+                "$ref": "#/$defs/identifier"
+              },
+              "task_id": { "$ref": "#/$defs/identifier" },
+              "requirement_id": { "$ref": "#/$defs/identifier" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "description": "A non-empty string without whitespace.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S+$"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A1 record ID",
+  "pointer": "/record_id",
+  "change": "removed"
+}

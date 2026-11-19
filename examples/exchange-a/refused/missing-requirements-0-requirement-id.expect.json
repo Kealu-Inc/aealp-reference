@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A6 individually identified requirements: requirement ID",
+  "pointer": "/requirements/0/requirement_id",
+  "change": "removed"
+}

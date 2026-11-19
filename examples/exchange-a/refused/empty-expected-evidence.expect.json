@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A7 expected evidence",
+  "pointer": "/expected_evidence",
+  "change": "emptied"
+}

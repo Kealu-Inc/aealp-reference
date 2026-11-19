@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A6 individually identified requirements: implementing control of a deterministic obligation",
+  "pointer": "/requirements/0/enforcement/control",
+  "change": "removed"
+}

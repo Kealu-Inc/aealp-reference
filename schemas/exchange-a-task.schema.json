@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:aealp-reference:schema:exchange-a-task",
+  "title": "Exchange A: task plus Policy Package",
+  "description": "This repository's reading of the minimum information of Exchange A in AEALP 0.1 (https://aealp.org/specification, section 05). It is not a statement of conformance to AEALP. The site gives no schema; the field names are this repository's. The requirements of this schema that the site does not state are listed in the README under \"Chosen by this repository\".",
+  "type": "object",
+  "required": [
+    "protocol_version",
+    "record_id",
+    "task_id",
+    "intended_outcome",
+    "policy_authority",
+    "recipient",
+    "delegated_scope",
+    "policy",
+    "requirements",
+    "expected_evidence"
+  ],
+  "properties": {
+    "protocol_version": {
+      "description": "Item 1, protocol version. This schema reads version 0.1 and fixes the value to the string 0.1.",
+      "const": "0.1"
+    },
+    "record_id": {
+      "description": "Item 1, record ID.",
+      "$ref": "#/$defs/identifier"
+    },
+    "task_id": {
+      "description": "Item 2, task ID.",
+      "$ref": "#/$defs/identifier"
+    },
+    "intended_outcome": {
+      "description": "Item 2, intended outcome.",
+      "$ref": "#/$defs/text"
+    },
+    "policy_authority": {
+      "description": "Item 3, the policy owner or the authorized delegator who stands behind the Policy Package.",
+      "type": "object",
+      "required": ["party_id", "capacity"],
+      "properties": {
+        "party_id": { "$ref": "#/$defs/identifier" },
+        "capacity": {
+          "description": "Whether the party is the policy owner or an authorized delegator. The field and its two values are this repository's.",
+          "enum": ["owner", "authorized_delegator"]
+        }
+      }
+    },
+    "recipient": {
+      "description": "Item 4, the recipient of the task.",
+      "type": "object",
+      "required": ["party_id"],
+      "properties": {
+        "party_id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "delegated_scope": {
+      "description": "Item 4, the delegated scope.",
+      "type": "object",
+      "required": ["may_change"],
+      "properties": {
+        "description": { "$ref": "#/$defs/text" },
+        "may_change": {
+          "description": "An explicit statement of what the recipient may change; this repository requires it, the site does not state it. Each entry is one statement. A task that permits no change says so in one entry.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "policy": {
+      "description": "Item 5, the policy and an immutable reference to its version.",
+      "type": "object",
+      "required": ["policy_id", "immutable_ref"],
+      "properties": {
+        "policy_id": { "$ref": "#/$defs/identifier" },
+        "immutable_ref": {
+          "description": "An immutable version reference or a digest of the policy. The schema checks that a reference is present and non-blank. It does not check that the reference is immutable: a label such as latest is accepted.",
+          "$ref": "#/$defs/identifier"
+        }
+      }
+    },
+    "requirements": {
+      "description": "Item 6, individually identified requirements. Section 05 says each requirement identifies its task or artifact scope, whether it is mandatory, the instruction or policy reference, and the expected verification or evidence. The field names are this repository's.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "requirement_id",
+          "text",
+          "scope",
+          "mandatory",
+          "reference",
+          "verification"
+        ],
+        "properties": {
+          "requirement_id": { "$ref": "#/$defs/identifier" },
+          "text": {
+            "description": "The instruction.",
+            "$ref": "#/$defs/text"
+          },
+          "scope": {
+            "description": "The task or artifact scope of the requirement.",
+            "$ref": "#/$defs/text"
+          },
+          "mandatory": {
+            "description": "Whether the requirement is mandatory.",
+            "type": "boolean"
+          },
+          "reference": {
+            "description": "The instruction or policy reference of the requirement.",
+            "$ref": "#/$defs/text"
+          },
+          "verification": {
+            "description": "The expected verification or evidence of the requirement.",
+            "$ref": "#/$defs/text"
+          },
+          "enforcement": {
+            "description": "Optional; this repository's model of a sentence of section 05: an obligation that needs deterministic enforcement must identify the implementing control, or be escalated as unsupported. kind is narrative or deterministic. A deterministic obligation names its control. The schema checks that a control is named, not that it exists. Escalation as unsupported is carried by the status unsupported in Exchange B and is not checked across records.",
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": { "enum": ["narrative", "deterministic"] },
+              "control": {
+                "description": "The implementing control.",
+                "$ref": "#/$defs/text"
+              }
+            },
+            "if": {
+              "required": ["kind"],
+              "properties": {
+                "kind": { "const": "deterministic" }
+              }
+            },
+            "then": {
+              "required": ["control"]
+            }
+          }
+        }
+      }
+    },
+    "expected_evidence": {
+      "description": "Item 7, the evidence the recipient is expected to return.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["description"],
+        "properties": {
+          "description": { "$ref": "#/$defs/text" },
+          "requirement_ids": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/identifier" }
+          }
+        }
+      }
+    },
+    "derivation": {
+      "description": "Optional. Whether the work is original, derived from other work, or delegated. The field is this repository's: the site states item 8 as conditional (\"when work is derived or delegated\") and names no field for the condition. Absent means original work, which needs no lineage. A derived task that omits the field is read as original and accepted: the record states it, and the schema cannot tell.",
+      "enum": ["original", "derived", "delegated"]
+    },
+    "lineage": {
+      "description": "Item 8, parent-task or prior-evidence references. Required when derivation is derived or delegated; at least one of the two references is present. A reference must be resolvable by an authorized recipient; the schema does not check that.",
+      "type": "object",
+      "properties": {
+        "parent_task_ref": { "$ref": "#/$defs/identifier" },
+        "prior_evidence_refs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/identifier" }
+        }
+      },
+      "anyOf": [
+        { "required": ["parent_task_ref"] },
+        { "required": ["prior_evidence_refs"] }
+      ]
+    }
+  },
+  "if": {
+    "required": ["derivation"],
+    "properties": {
+      "derivation": { "enum": ["derived", "delegated"] }
+    }
+  },
+  "then": {
+    "required": ["lineage"]
+  },
+  "$defs": {
+    "identifier": {
+      "description": "A non-empty string without whitespace.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S+$"
+    },
+    "text": {
+      "description": "A string with at least one non-whitespace character.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "C derivation: a handoff is derived or delegated work",
+  "pointer": "/derivation",
+  "change": "removed"
+}

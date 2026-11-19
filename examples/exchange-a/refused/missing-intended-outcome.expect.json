@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A2 intended outcome",
+  "pointer": "/intended_outcome",
+  "change": "removed"
+}

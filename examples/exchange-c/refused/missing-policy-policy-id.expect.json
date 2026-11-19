@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A5 policy ID",
+  "pointer": "/policy/policy_id",
+  "change": "removed"
+}

@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A3 policy owner or authorized delegator: capacity",
+  "pointer": "/policy_authority/capacity",
+  "change": "removed"
+}

@@ -1,0 +1,19 @@
+[package]
+name = "aealp-checks"
+description = "Repository checks of a checker for records of the AEALP exchanges (version 0.1, Proposed), one binary per check"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aealp-check = { path = "../aealp-check" }
+serde_json = "1"
+time = { version = "0.3", features = ["formatting"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "d2"
+path = "src/bin/d2.rs"

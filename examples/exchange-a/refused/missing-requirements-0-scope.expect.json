@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A6 individually identified requirements: task or artifact scope",
+  "pointer": "/requirements/0/scope",
+  "change": "removed"
+}

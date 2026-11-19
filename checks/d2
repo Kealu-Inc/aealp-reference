@@ -1,0 +1,8 @@
+#!/bin/sh
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$here/.." || exit 2
+cargo run -q -p aealp-checks --bin d2 -- "$@"
+status=$?
+case $status in 0 | 1 | 2) exit "$status" ;; esac
+echo "unmeasured: cargo exited $status"
+exit 2

@@ -1,0 +1,6 @@
+{
+  "base": "task-original.json",
+  "item": "A6 individually identified requirements",
+  "pointer": "/requirements",
+  "change": "emptied"
+}
