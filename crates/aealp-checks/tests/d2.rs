@@ -828,6 +828,177 @@ fn a_keyword_that_is_not_followed_in_one_exchange_leaves_the_others_measured() {
     );
 }
 
+// A required that a keyword reaches through `$ref` or `$dynamicRef` is the same as an inline one.
+
+/// Adds the definition `name` to the schema of A.
+fn add_definition(dir: &Path, name: &str, definition: Value) {
+    let path = dir.join("schemas/exchange-a-task.schema.json");
+    let mut schema = read_json(&path);
+    schema["$defs"][name] = definition;
+    write_json(&path, &schema);
+}
+
+/// Adds the definition `required_description`, which requires the `description` of
+/// `delegated_scope`. `extra` holds more keywords of the definition.
+fn add_definition_that_requires_description(dir: &Path, extra: Value) {
+    let mut definition = json!({"required": ["description"]});
+    for (key, value) in extra.as_object().unwrap() {
+        definition[key] = value.clone();
+    }
+    add_definition(dir, "required_description", definition);
+}
+
+fn to_required_description() -> Value {
+    json!({"$ref": "#/$defs/required_description"})
+}
+
+#[test]
+fn a_required_reached_through_a_ref_below_a_keyword_that_is_not_followed_is_unmeasured() {
+    let cases = [
+        ("oneOf", json!([to_required_description()])),
+        ("anyOf", json!([to_required_description()])),
+        ("not", json!({"not": to_required_description()})),
+        (
+            "dependentSchemas",
+            json!({"may_change": to_required_description()}),
+        ),
+    ];
+    for (keyword, value) in cases {
+        let dir = scratch();
+        add_definition_that_requires_description(dir.path(), json!({}));
+        set_delegated_scope_keyword(dir.path(), keyword, value);
+        let report = run(dir.path());
+        let out = text(&report);
+        assert_eq!(report.exit_code, 2, "{keyword}: {out}");
+        assert_eq!(
+            report.lines,
+            vec![format!(
+                "unmeasured: schema keyword {keyword} at /delegated_scope carries required and is not followed"
+            )],
+            "{keyword}"
+        );
+    }
+}
+
+#[test]
+fn a_dynamic_ref_is_unmeasured_whatever_its_target_holds() {
+    let dir = scratch();
+    add_definition_that_requires_description(
+        dir.path(),
+        json!({"$dynamicAnchor": "required_description"}),
+    );
+    set_delegated_scope_keyword(dir.path(), "$dynamicRef", json!("#required_description"));
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "unmeasured: schema keyword $dynamicRef at /delegated_scope is not followed".to_owned()
+        ]
+    );
+
+    // A target without a required is no different: the reference is not followed.
+    let dir = scratch();
+    set_delegated_scope_keyword(dir.path(), "$recursiveRef", json!("#"));
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "unmeasured: schema keyword $recursiveRef at /delegated_scope is not followed"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn a_dynamic_ref_below_a_keyword_that_is_not_followed_is_unmeasured() {
+    let dir = scratch();
+    add_definition_that_requires_description(
+        dir.path(),
+        json!({"$dynamicAnchor": "required_description"}),
+    );
+    set_delegated_scope_keyword(
+        dir.path(),
+        "oneOf",
+        json!([{"$dynamicRef": "#required_description"}]),
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "unmeasured: schema keyword $dynamicRef at /delegated_scope is not followed".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn a_ref_below_a_keyword_that_is_not_followed_to_a_target_without_a_required_is_no_problem() {
+    // `an_object` has no required and every example satisfies it, so the schema still accepts
+    // and refuses what it did.
+    let to_object = || json!({"$ref": "#/$defs/an_object"});
+    for (keyword, value) in [
+        ("oneOf", json!([to_object()])),
+        ("anyOf", json!([to_object()])),
+        ("not", json!({"not": to_object()})),
+        ("dependentSchemas", json!({"may_change": to_object()})),
+    ] {
+        let dir = scratch();
+        add_definition(dir.path(), "an_object", json!({"type": "object"}));
+        set_delegated_scope_keyword(dir.path(), keyword, value);
+        let report = run(dir.path());
+        assert_eq!(report.exit_code, 0, "{keyword}: {}", text(&report));
+    }
+}
+
+#[test]
+fn alternatives_of_anyof_and_the_condition_of_if_stay_so_through_a_ref() {
+    let dir = scratch();
+    add_definition_that_requires_description(dir.path(), json!({}));
+    set_delegated_scope_keyword(
+        dir.path(),
+        "anyOf",
+        json!([to_required_description(), {"required": ["may_change"]}]),
+    );
+    set_delegated_scope_keyword(dir.path(), "if", to_required_description());
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn a_ref_in_then_is_followed_where_the_one_below_other_keywords_is_not() {
+    let dir = scratch();
+    add_definition_that_requires_description(dir.path(), json!({}));
+    set_delegated_scope_keyword(dir.path(), "then", to_required_description());
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: no refused example for /delegated_scope/description in exchange A"
+                .to_owned(),
+            "D2 fails: no refused example for /delegated_scope/description in exchange C"
+                .to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_loop_of_refs_below_a_keyword_that_is_not_followed_is_unmeasured() {
+    let dir = scratch();
+    add_definition(dir.path(), "ring", json!({"$ref": "#/$defs/ring"}));
+    set_delegated_scope_keyword(dir.path(), "oneOf", json!([{"$ref": "#/$defs/ring"}]));
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    let line = |letter: char| {
+        format!(
+            "unmeasured: cannot derive the required items of exchange {letter} from its schema: $ref \"#/$defs/ring\" below a keyword at \"/delegated_scope\" leads back to itself"
+        )
+    };
+    assert_eq!(report.lines, vec![line('A'), line('C')]);
+}
+
 // Entries that D2 would otherwise skip without a word.
 
 fn entry_fails(dir: &Path, entry: &str) {

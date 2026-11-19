@@ -1,7 +1,9 @@
 //! The corpus covers the schemas: every item a schema requires has a refused example, and one in
 //! which the item is removed. The required items are derived by the library function that D2
 //! itself calls. The list of items that the site states, `checks/site-items.json`, agrees with the
-//! lists of required items below.
+//! lists of required items below, and equals the lists of site pointers that this file pins: D2
+//! reads that list and cannot check its own input, so a pointer taken out of it, or put into it, is
+//! caught here.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -159,6 +161,78 @@ fn site_pointers(items: &site::SiteItems, exchange: Exchange) -> BTreeSet<String
         .iter()
         .map(|item| item.pointer.clone())
         .collect()
+}
+
+/// The pointers of the items that the site states for exchange A, in the order of
+/// `checks/site-items.json`. D2 demands that the schema of A requires each. The file is what D2
+/// reads and nothing in D2 checks it, so this list pins it: a change to the file changes what D2
+/// demands and fails the test below until this list changes with it, in the same review.
+const SITE_A: [&str; 20] = [
+    "/protocol_version",
+    "/record_id",
+    "/task_id",
+    "/intended_outcome",
+    "/policy_authority",
+    "/policy_authority/party_id",
+    "/recipient",
+    "/recipient/party_id",
+    "/delegated_scope",
+    "/policy",
+    "/policy/policy_id",
+    "/policy/immutable_ref",
+    "/requirements",
+    "/requirements/0/requirement_id",
+    "/requirements/0/scope",
+    "/requirements/0/mandatory",
+    "/requirements/0/reference",
+    "/requirements/0/verification",
+    "/expected_evidence",
+    "/lineage",
+];
+
+/// The same for exchange B. The site gives exchange C no list, and a handoff reuses the Policy
+/// Package, so the list of C is `SITE_A`.
+const SITE_B: [&str; 23] = [
+    "/record_id",
+    "/task_id",
+    "/run_id",
+    "/attempt_id",
+    "/policy_addressed",
+    "/policy_addressed/policy_id",
+    "/policy_addressed/immutable_ref",
+    "/issuer",
+    "/issuer/party_id",
+    "/issuer/relationship",
+    "/input_artifacts",
+    "/input_artifacts/0/artifact_id",
+    "/output_artifacts",
+    "/output_artifacts/0/artifact_id",
+    "/requirement_statuses",
+    "/requirement_statuses/0/requirement_id",
+    "/requirement_statuses/0/status",
+    "/method",
+    "/supporting_record_refs",
+    "/timestamps",
+    "/exceptions_and_limitations",
+    "/parent_evidence_refs",
+    "/input_evidence_refs",
+];
+
+/// The pointers of the site items of one exchange, in the order of the file.
+fn site_pointer_list(items: &site::SiteItems, exchange: Exchange) -> Vec<String> {
+    items[&exchange.letter()]
+        .iter()
+        .map(|item| item.pointer.clone())
+        .collect()
+}
+
+#[test]
+fn the_site_pointers_are_the_pinned_lists() {
+    let items = site_items();
+    let pinned = |list: &[&str]| list.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
+    assert_eq!(site_pointer_list(&items, Exchange::A), pinned(&SITE_A));
+    assert_eq!(site_pointer_list(&items, Exchange::B), pinned(&SITE_B));
+    assert_eq!(site_pointer_list(&items, Exchange::C), pinned(&SITE_A));
 }
 
 #[test]
