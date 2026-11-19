@@ -36,10 +36,15 @@
 //! The control restores the named item from the base into each refused example and expects
 //! acceptance. A control that is refused, a repository that cannot be read, a site list that is
 //! missing or invalid, a schema keyword that carries `required` and is not followed (also through
-//! a `$ref`), a `$dynamicRef` or `$recursiveRef`, a `$ref` that cannot be resolved, and an
-//! expect file that cannot be read are unmeasured. An expect file that cannot be read leaves the
-//! coverage of its exchange unmeasured: the check then does not say that an item has no refused
-//! example.
+//! a `$ref`), a `$dynamicRef` or `$recursiveRef`, a `$ref` that cannot be resolved or that D2
+//! cannot be sure to resolve to the node that the validator reaches (a percent-encoded fragment, a
+//! `$id` below the root), and an expect file that cannot be read are unmeasured. An expect file
+//! that cannot be read leaves the coverage of its exchange unmeasured: the check then does not say
+//! that an item has no refused example.
+//!
+//! Every file name and path that a line holds is written with its control characters escaped
+//! ([`crate::escape_name`]), and so is any other control character in a line
+//! ([`crate::escape_controls`]), so that a name cannot make a line of its own.
 //!
 //! The exit code follows what was observed. Any failure exits 1, even when something else could not
 //! be measured; the `unmeasured:` lines are printed as well. Exit 2 is for a run that observed no
@@ -55,6 +60,7 @@ use serde_json::Value;
 
 use crate::required::{required_pointers, Error as RequiredError};
 use crate::site::{self, SiteItems};
+use crate::{escape_controls, escape_name, show_path};
 
 /// What the check prints after the date line, and how it exits.
 #[derive(Debug)]
@@ -144,6 +150,8 @@ pub fn run(root: &Path) -> Report {
         ));
         0
     };
+    // Whatever a name or a text read from a file held, no line has a control character in it.
+    let lines = lines.iter().map(|line| escape_controls(line)).collect();
     Report { lines, exit_code }
 }
 
@@ -154,7 +162,7 @@ fn measure(root: &Path, found: &mut Findings, counts: &mut Counts) {
         if !dir.is_dir() {
             found
                 .unmeasured
-                .push(format!("cannot read {}: no such directory", dir.display()));
+                .push(format!("cannot read {}: no such directory", show_path(dir)));
         }
     }
     if !found.unmeasured.is_empty() {
@@ -163,7 +171,10 @@ fn measure(root: &Path, found: &mut Findings, counts: &mut Counts) {
     let checker = match Checker::from_dir(&schemas) {
         Ok(checker) => checker,
         Err(reason) => {
-            found.unmeasured.push(reason);
+            // The reason names a schema file by its path, which holds the root.
+            found
+                .unmeasured
+                .push(reason.replace(&schemas.display().to_string(), &show_path(&schemas)));
             return;
         }
     };
@@ -264,6 +275,7 @@ fn measure_exchange(
                 continue;
             }
         };
+        let base_name = escape_name(&expect.base);
         named.insert(expect.pointer.clone());
         if expect.change == Change::Removed {
             removed.insert(expect.pointer.clone());
@@ -273,9 +285,8 @@ fn measure_exchange(
         };
         if !accepted_list.examples.contains(&expect.base) {
             found.failures.push(format!(
-                "expect file {} names base {}, which is not an accepted example of exchange {letter}",
-                rel(root, &expect_path),
-                expect.base
+                "expect file {} names base {base_name}, which is not an accepted example of exchange {letter}",
+                rel(root, &expect_path)
             ));
             continue;
         }
@@ -303,10 +314,9 @@ fn measure_exchange(
         if let Some(base) = base {
             if base.pointer(&expect.pointer).is_none() {
                 found.failures.push(format!(
-                    "expect file {} names {}, which base {} does not have",
+                    "expect file {} names {}, which base {base_name} does not have",
                     rel(root, &expect_path),
-                    expect.pointer,
-                    expect.base
+                    expect.pointer
                 ));
                 continue;
             }
@@ -351,15 +361,14 @@ fn measure_exchange(
                     counts.control_ok += 1;
                     if restored != *base {
                         found.failures.push(format!(
-                            "refused example {here} differs from its base {} in more than {} ({})",
-                            expect.base, expect.pointer, expect.item
+                            "refused example {here} differs from its base {base_name} in more than {} ({})",
+                            expect.pointer, expect.item
                         ));
                     }
                 }
                 Err(violations) => found.unmeasured.push(format!(
-                    "control refused for {here}: {} restored from {}, still refused: {}",
+                    "control refused for {here}: {} restored from {base_name}, still refused: {}",
                     expect.pointer,
-                    expect.base,
                     summary(&violations)
                 )),
             },
@@ -643,11 +652,9 @@ fn summary(violations: &[Violation]) -> String {
         .join("; ")
 }
 
+/// The path of `path` under `root`, as a line prints it: with control characters escaped.
 fn rel(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string()
+    show_path(path.strip_prefix(root).unwrap_or(path))
 }
 
 #[cfg(test)]

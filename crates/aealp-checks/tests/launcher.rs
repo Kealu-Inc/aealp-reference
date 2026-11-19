@@ -6,7 +6,7 @@
 //! the `PATH`: a script that prints what the case needs and exits with the status it needs.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -111,12 +111,12 @@ fn the_launcher_passes_on_a_status_of_2() {
     );
 }
 
-/// The tools of the system that the launcher runs besides `cargo`.
-const TOOLS: [&str; 5] = ["dirname", "mktemp", "cat", "rm", "grep"];
+/// The tools of the system that the launcher runs besides `cargo`. `dirname` is not one: the
+/// launcher takes its directory from `$0`.
+const TOOLS: [&str; 4] = ["mktemp", "cat", "rm", "grep"];
 
-#[test]
-fn without_cargo_the_launcher_exits_2() {
-    // A PATH that holds the tools the launcher needs, and nothing else.
+/// A directory that holds the tools the launcher needs, and nothing else, for use as a `PATH`.
+fn tools_dir() -> tempfile::TempDir {
     let bin = tempfile::tempdir().unwrap();
     for tool in TOOLS {
         let found = ["/usr/bin", "/bin"]
@@ -126,6 +126,12 @@ fn without_cargo_the_launcher_exits_2() {
             .unwrap_or_else(|| panic!("this test needs {tool} in /usr/bin or /bin"));
         std::os::unix::fs::symlink(found, bin.path().join(tool)).unwrap();
     }
+    bin
+}
+
+#[test]
+fn without_cargo_the_launcher_exits_2() {
+    let bin = tools_dir();
     let output = Command::new(repo().join("checks/d2"))
         .env("PATH", bin.path())
         .output()
@@ -676,4 +682,258 @@ fn a_verdict_line_that_contradicts_the_status_0_is_unmeasured() {
             None,
         ),
     ]);
+}
+
+// Where the launcher finds the repository: in the path that started it, with no `dirname`.
+
+/// A `PATH` directory with the tools of the launcher, no `dirname`, and a `cargo` that prints the
+/// directory it was started in, with symbolic links resolved, and a pass line.
+fn path_that_prints_the_root() -> tempfile::TempDir {
+    let bin = tools_dir();
+    let path = bin.path().join("cargo");
+    fs::write(
+        &path,
+        "#!/bin/sh\necho \"root: $(pwd -P)\"\necho 'D2 passes: shim'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// The directory that `cargo` printed, if the launcher got as far as running it.
+fn root_printed(output: &Output) -> Option<String> {
+    stdout(output)
+        .lines()
+        .find_map(|line| line.strip_prefix("root: ").map(str::to_owned))
+}
+
+fn real_repo() -> String {
+    repo().canonicalize().unwrap().to_str().unwrap().to_owned()
+}
+
+/// How a test starts the launcher.
+#[derive(Clone, Copy)]
+enum How<'a> {
+    /// As a program, by the path given: `./checks/d2`. The system runs the `#!` line.
+    Program(&'a str),
+    /// As the script of a shell of the system, in every mode whose shell the system has:
+    /// `sh checks/d2`.
+    Script(&'a str),
+}
+
+/// Starts the launcher in `cwd` as `how` says, with `bin` as the whole of the `PATH`. It returns
+/// the name of each start and what the launcher did, and checks that it left nothing in `TMPDIR`.
+fn start(cwd: &Path, how: How, bin: &Path) -> Vec<(String, Output)> {
+    let mut commands: Vec<(String, Command)> = Vec::new();
+    match how {
+        How::Program(program) => {
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c").arg(format!("exec {program}"));
+            commands.push((format!("{program} (as a program)"), command));
+        }
+        How::Script(script) => {
+            for mode in &MODES {
+                let Some(shell) = find_shell(mode.shell) else {
+                    println!("skipped {}: the system has no {}", mode.name(), mode.shell);
+                    continue;
+                };
+                let mut command = Command::new(shell);
+                command.args(mode.options).arg(script);
+                for (key, value) in mode.env {
+                    command.env(key, value);
+                }
+                commands.push((format!("{} {script}", mode.name()), command));
+            }
+        }
+    }
+    commands
+        .into_iter()
+        .map(|(name, mut command)| {
+            let tmp = tempfile::tempdir().unwrap();
+            // zsh reads the `.zshenv` of the user, and one that puts the directory of the real
+            // `cargo` in front of the `PATH` would hide the `cargo` of the test.
+            let no_dotfiles = tempfile::tempdir().unwrap();
+            let output = command
+                .current_dir(cwd)
+                .env("PATH", bin)
+                .env("TMPDIR", tmp.path())
+                .env("ZDOTDIR", no_dotfiles.path())
+                .output()
+                .unwrap();
+            let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+            assert!(
+                left.is_empty(),
+                "{name}: the launcher left {left:?} in TMPDIR"
+            );
+            (name, output)
+        })
+        .collect()
+}
+
+fn assert_measures_the_repository(starts: Vec<(String, Output)>) {
+    assert!(!starts.is_empty());
+    for (name, output) in starts {
+        assert_eq!(
+            code(&output),
+            0,
+            "{name}: {}{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        assert_eq!(root_printed(&output), Some(real_repo()), "{name}");
+    }
+}
+
+fn assert_cannot_find_its_directory(starts: Vec<(String, Output)>) {
+    assert!(!starts.is_empty());
+    for (name, output) in starts {
+        assert_eq!(
+            code(&output),
+            2,
+            "{name}: {}{}",
+            stdout(&output),
+            stderr(&output)
+        );
+        assert_eq!(
+            stdout(&output),
+            "unmeasured: cannot find the directory of the launcher\n",
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn without_dirname_the_launcher_measures_the_repository_it_is_in() {
+    let bin = path_that_prints_the_root();
+    // From a directory that is not in the repository, where a launcher that lost its own directory
+    // would take the parent of the current directory for the repository.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let launcher = repo().join("checks/d2");
+    let launcher = launcher.to_str().unwrap();
+    assert_measures_the_repository(start(elsewhere.path(), How::Program(launcher), bin.path()));
+    assert_measures_the_repository(start(elsewhere.path(), How::Script(launcher), bin.path()));
+}
+
+#[test]
+fn the_launcher_measures_the_repository_whichever_way_it_is_started() {
+    let bin = path_that_prints_the_root();
+    let root = repo();
+    for (cwd, how) in [
+        (root.clone(), How::Program("./checks/d2")),
+        (root.clone(), How::Script("checks/d2")),
+        (root.clone(), How::Script("./checks/d2")),
+        (root.join("checks"), How::Script("d2")),
+        (root.join("checks"), How::Script("./d2")),
+        (root.join("checks"), How::Program("./d2")),
+        (root.join("crates"), How::Script("../checks/d2")),
+        (root.join("crates"), How::Program("../checks/d2")),
+        (
+            root.join("crates/aealp-checks"),
+            How::Script("../../checks/d2"),
+        ),
+    ] {
+        assert_measures_the_repository(start(&cwd, how, bin.path()));
+    }
+}
+
+#[test]
+fn a_launcher_in_a_directory_with_a_space_or_a_dash_is_found() {
+    let bin = path_that_prints_the_root();
+    let tmp = tempfile::tempdir().unwrap();
+    let launcher_dir = tmp.path().join("-a b").join("checks");
+    fs::create_dir_all(&launcher_dir).unwrap();
+    fs::copy(repo().join("checks/d2"), launcher_dir.join("d2")).unwrap();
+    for (how, cwd) in [
+        (How::Script("./d2"), launcher_dir.clone()),
+        (How::Script("d2"), launcher_dir.clone()),
+        (How::Script("./-a b/checks/d2"), tmp.path().to_owned()),
+    ] {
+        for (name, output) in start(&cwd, how, bin.path()) {
+            assert_eq!(
+                code(&output),
+                0,
+                "{name}: {}{}",
+                stdout(&output),
+                stderr(&output)
+            );
+            let expected = tmp.path().join("-a b").canonicalize().unwrap();
+            assert_eq!(
+                root_printed(&output),
+                Some(expected.to_str().unwrap().to_owned()),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_launcher_through_a_symbolic_link_to_it_exits_2_and_measures_nothing() {
+    let bin = path_that_prints_the_root();
+    let tmp = tempfile::tempdir().unwrap();
+    let real = repo().join("checks/d2");
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    // A link named d2 in another directory, and one with another name.
+    symlink(&real, elsewhere.join("d2")).unwrap();
+    symlink(&real, elsewhere.join("link")).unwrap();
+    // A link beside a launcher of its own, in the same directory, and one that goes to it.
+    let own = tmp.path().join("own/checks");
+    fs::create_dir_all(&own).unwrap();
+    fs::copy(&real, own.join("d2")).unwrap();
+    symlink("d2", own.join("link")).unwrap();
+    symlink(&real, own.join("other")).unwrap();
+    for (cwd, program, script) in [
+        (tmp.path().to_owned(), "./elsewhere/d2", "elsewhere/d2"),
+        (tmp.path().to_owned(), "./elsewhere/link", "elsewhere/link"),
+        (elsewhere.clone(), "./d2", "d2"),
+        (elsewhere.clone(), "./link", "link"),
+        (own.clone(), "./link", "link"),
+        (own.clone(), "./other", "other"),
+    ] {
+        assert_cannot_find_its_directory(start(&cwd, How::Program(program), bin.path()));
+        assert_cannot_find_its_directory(start(&cwd, How::Script(script), bin.path()));
+    }
+    // The launcher is started by its absolute path, through a link.
+    let link = elsewhere.join("d2");
+    assert_cannot_find_its_directory(start(
+        tmp.path(),
+        How::Script(link.to_str().unwrap()),
+        bin.path(),
+    ));
+}
+
+#[test]
+fn a_launcher_through_a_symbolic_link_to_its_directory_measures_the_real_repository() {
+    let bin = path_that_prints_the_root();
+    let tmp = tempfile::tempdir().unwrap();
+    symlink(repo().join("checks"), tmp.path().join("linked")).unwrap();
+    // The repository is the one that holds the real directory, and not the directory that holds
+    // the link.
+    for (how, cwd) in [
+        (How::Program("./linked/d2"), tmp.path().to_owned()),
+        (How::Script("linked/d2"), tmp.path().to_owned()),
+        (How::Script("d2"), tmp.path().join("linked")),
+    ] {
+        assert_measures_the_repository(start(&cwd, how, bin.path()));
+    }
+}
+
+#[test]
+fn a_launcher_in_a_directory_that_holds_no_d2_exits_2() {
+    // A copy of the launcher under another name, in a directory without a file `d2`.
+    let bin = path_that_prints_the_root();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("checks");
+    fs::create_dir(&dir).unwrap();
+    fs::copy(repo().join("checks/d2"), dir.join("launcher")).unwrap();
+    assert_cannot_find_its_directory(start(&dir, How::Script("launcher"), bin.path()));
+    assert_cannot_find_its_directory(start(&dir, How::Program("./launcher"), bin.path()));
+    assert_cannot_find_its_directory(start(
+        tmp.path(),
+        How::Script("checks/launcher"),
+        bin.path(),
+    ));
+    // A directory named d2 is not the launcher.
+    fs::create_dir(dir.join("d2")).unwrap();
+    assert_cannot_find_its_directory(start(&dir, How::Script("launcher"), bin.path()));
 }

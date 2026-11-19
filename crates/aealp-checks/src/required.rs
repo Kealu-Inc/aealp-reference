@@ -34,6 +34,22 @@
 //! depends on how the schema is reached. One that stands anywhere that the walk or a search reads,
 //! the positions passed over above included, is an [`Error::Unfollowed`] that names the keyword
 //! and the pointer of the schema it sits in, whatever its target holds.
+//!
+//! The walk resolves a `$ref` to the node that the validator reaches, or it is an
+//! [`Error::Other`]. Two things make that uncertain, and each is unmeasured:
+//!
+//! - A `$ref` with a `%` in its fragment. The validator decodes the fragment as a URI reference
+//!   does, and the walk reads it as a JSON pointer without decoding, so `#/$defs/a%41` is `aA` for
+//!   the one and `a%41` for the other. It is not followed.
+//! - A `$id` below the root of a schema, in any schema that the walk or a search reads or that a
+//!   `$ref` passes through on its way to its target. A `$id` sets the base that the `$ref`s inside
+//!   it resolve against, and the walk resolves them against the root. The `$id` that a schema
+//!   file has at its root is the name the other schemas refer to it by, and is not that.
+//!
+//! A `$anchor`, a `$dynamicAnchor` or a `$schema` below the root is not one of these. The walk
+//! resolves a `$ref` by a JSON pointer only, and an anchor name is not one, so a `$ref` to an
+//! anchor is an [`Error::Other`] (it does not resolve). The validator resolves a JSON pointer to
+//! the same node with or without an anchor or a `$schema` on the way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -42,6 +58,8 @@ use std::path::Path;
 
 use aealp_check::Exchange;
 use serde_json::Value;
+
+use crate::show_path;
 
 /// How deep the walk goes before it gives up. A schema that refers to itself in a loop is
 /// unmeasured, not an endless walk. A search below a keyword that is not followed counts the
@@ -125,14 +143,14 @@ pub fn required_pointers(schemas: &Path, exchange: Exchange) -> Result<BTreeSet<
     let mut start = None;
     for each in Exchange::ALL {
         let path = schemas.join(each.schema_file());
-        let text = fs::read_to_string(&path)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let doc: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+        let shown = show_path(&path);
+        let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {shown}: {e}"))?;
+        let doc: Value =
+            serde_json::from_str(&text).map_err(|e| format!("{shown} is not valid JSON: {e}"))?;
         let id = doc
             .get("$id")
             .and_then(Value::as_str)
-            .ok_or_else(|| format!("{} has no $id", path.display()))?
+            .ok_or_else(|| format!("{shown} has no $id"))?
             .to_owned();
         if each == exchange {
             start = Some(id.clone());
@@ -173,8 +191,11 @@ fn walk(
     let Some(object) = node.as_object() else {
         return Ok(());
     };
+    if has_id(object) && !is_root(docs, node) {
+        return Err(id_below_root(prefix));
+    }
     if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
-        let (target_id, target) = resolve(docs, id, reference)?;
+        let (target_id, target) = resolve(docs, id, reference, prefix)?;
         walk(docs, target_id, target, prefix, depth + 1, found)?;
     }
     if let Some(required) = object.get("required").and_then(Value::as_array) {
@@ -226,11 +247,16 @@ fn walk(
 
 /// The target of `reference`, written in the schema whose `$id` is `id`: the `$id` of the schema
 /// that holds it and the schema node. A reference names a schema of this repository by its `$id`,
-/// or `#` and a JSON pointer in the schema it is written in, or both.
+/// or `#` and a JSON pointer in the schema it is written in, or both. `at` is the pointer of the
+/// schema that holds the reference, for messages.
+///
+/// A fragment with a `%` is an error, as is a `$id` on the way to the target: the validator
+/// decodes the one and rebases on the other, and the walk does neither.
 fn resolve<'a>(
     docs: &'a BTreeMap<String, Value>,
     id: &str,
     reference: &str,
+    at: &str,
 ) -> Result<(&'a str, &'a Value), String> {
     let (target_id, fragment) = reference.split_once('#').unwrap_or((reference, ""));
     let target_id = if target_id.is_empty() { id } else { target_id };
@@ -240,10 +266,44 @@ fn resolve<'a>(
     let target = if fragment.is_empty() {
         root
     } else {
+        if fragment.contains('%') {
+            return Err(format!(
+                "$ref {reference:?} has a percent-encoded fragment, which is not followed"
+            ));
+        }
+        // Every schema between the root and the target, the target excluded: the walk or the
+        // search reads the target itself.
+        for (end, _) in fragment.match_indices('/').filter(|(end, _)| *end > 0) {
+            if root
+                .pointer(&fragment[..end])
+                .and_then(Value::as_object)
+                .is_some_and(has_id)
+            {
+                return Err(id_below_root(at));
+            }
+        }
         root.pointer(fragment)
             .ok_or_else(|| format!("$ref {reference:?} does not resolve"))?
     };
     Ok((key.as_str(), target))
+}
+
+/// True when the schema object has a `$id`. The value of `$id` is a string: a map of definitions
+/// or of properties that holds a name `$id` holds a schema under it.
+fn has_id(object: &serde_json::Map<String, Value>) -> bool {
+    object.get("$id").is_some_and(Value::is_string)
+}
+
+/// True when `node` is the root of one of the schemas, the one place a `$id` is the name of the
+/// schema file and not a base for the references inside it.
+fn is_root(docs: &BTreeMap<String, Value>, node: &Value) -> bool {
+    docs.values().any(|doc| std::ptr::eq(doc, node))
+}
+
+/// The reason for a `$id` that the walk or a search meets below the root, at the schema `at`.
+fn id_below_root(at: &str) -> String {
+    let at = if at.is_empty() { "(root)" } else { at };
+    format!("schema keyword $id at {at} below the root is not followed")
 }
 
 /// What the walk does with a keyword of a schema.
@@ -359,6 +419,9 @@ impl<'a> Search<'a> {
     fn schema(&mut self, id: &str, node: &Value) -> Result<(), String> {
         match node {
             Value::Object(map) => {
+                if has_id(map) && !is_root(self.docs, node) {
+                    return Err(id_below_root(self.prefix));
+                }
                 for (keyword, value) in map {
                     self.keyword(id, keyword, value)?;
                 }
@@ -376,7 +439,7 @@ impl<'a> Search<'a> {
     /// Searches the target of `reference`. A target that is already being searched is a loop, and a
     /// chain of more than [`MAX_DEPTH`] references is too deep: both are errors, not a pass.
     fn reference(&mut self, id: &str, reference: &str) -> Result<(), String> {
-        let (target_id, target) = resolve(self.docs, id, reference)?;
+        let (target_id, target) = resolve(self.docs, id, reference, self.prefix)?;
         if self.open.iter().any(|open| std::ptr::eq(*open, target)) {
             return Err(format!(
                 "$ref {reference:?} below a keyword at {:?} leads back to itself",
@@ -1036,5 +1099,254 @@ mod tests {
             "$ref": "urn:nowhere"
         })]);
         assert!(matches!(required_in(&docs, "urn:a"), Err(Error::Other(_))));
+    }
+
+    /// A schema with an object property `p`, which holds `keyword` with `value`, and the
+    /// definitions `a%41` (requires nothing) and `aA` (requires `q`): the validator reads
+    /// `#/$defs/a%41` as the second.
+    fn with_percent_defs(keyword: &str, value: Value) -> BTreeMap<String, Value> {
+        docs(vec![json!({
+            "$id": "urn:a",
+            "properties": {"p": {"properties": {"q": {}}, keyword: value}},
+            "$defs": {"a%41": {}, "aA": {"required": ["q"]}}
+        })])
+    }
+
+    fn percent_message(reference: &str) -> String {
+        format!("$ref {reference:?} has a percent-encoded fragment, which is not followed")
+    }
+
+    #[test]
+    fn a_ref_with_a_percent_encoded_fragment_is_an_error_wherever_it_is_resolved() {
+        let to = |reference: &str| reference_to(reference);
+        for reference in [
+            "#/$defs/a%41",
+            "#/$defs/a%7E0b",
+            "#/%24defs/a",
+            "#/$defs/a%2Fb",
+            "#/$defs/100%25",
+            "#/$defs/a%",
+            "urn:a#/$defs/a%41",
+        ] {
+            let cases = [
+                // Where the walk follows the `$ref`.
+                ("$ref", Value::from(reference)),
+                ("allOf", json!([to(reference)])),
+                ("then", to(reference)),
+                ("items", to(reference)),
+                // Below a keyword that is not followed, with a `required` or without.
+                ("oneOf", json!([to(reference)])),
+                ("not", json!({"not": to(reference)})),
+                ("else", to(reference)),
+                ("anyOf", json!([to(reference)])),
+                ("additionalProperties", to(reference)),
+            ];
+            for (keyword, value) in cases {
+                let docs = with_percent_defs(keyword, value.clone());
+                assert_eq!(
+                    error_text(&docs),
+                    percent_message(reference),
+                    "{keyword}: {value}"
+                );
+            }
+        }
+        // At the root.
+        let docs = docs(vec![
+            json!({"$id": "urn:a", "$ref": "#/$defs/a%41", "$defs": {"a%41": {}}}),
+        ]);
+        assert_eq!(error_text(&docs), percent_message("#/$defs/a%41"));
+    }
+
+    #[test]
+    fn a_percent_sign_in_a_ref_that_nothing_resolves_is_no_problem() {
+        let cases = [
+            ("if", reference_to("#/$defs/a%41")),
+            ("anyOf", json!([reference_to("#/$defs/a%41"), {}])),
+            ("$defs", json!({"d": reference_to("#/$defs/a%41")})),
+            ("definitions", json!({"d": reference_to("#/$defs/a%41")})),
+        ];
+        for (keyword, value) in cases {
+            let docs = with_percent_defs(keyword, value.clone());
+            assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
+        }
+    }
+
+    #[test]
+    fn a_percent_sign_outside_the_fragment_is_not_the_percent_error() {
+        // The part before the `#` is looked up by its text, and no schema has that `$id`.
+        let docs = with_defs("oneOf", json!([reference("urn:a%41#/$defs/plain")]));
+        let text = error_text(&docs);
+        assert!(
+            text.contains("names no schema of this repository"),
+            "{text}"
+        );
+    }
+
+    fn reference_to(target: &str) -> Value {
+        json!({"$ref": target})
+    }
+
+    fn id_message(at: &str) -> String {
+        format!("schema keyword $id at {at} below the root is not followed")
+    }
+
+    #[test]
+    fn an_id_below_the_root_is_an_error_wherever_the_walk_or_a_search_reads() {
+        let id = || json!({"$id": "urn:inner"});
+        let cases = [
+            // On a schema that the walk follows.
+            (json!({"properties": {"p": id()}}), "/p"),
+            (json!({"properties": {"p": {"items": id()}}}), "/p/0"),
+            (json!({"properties": {"p": {"allOf": [id()]}}}), "/p"),
+            (json!({"properties": {"p": {"then": id()}}}), "/p"),
+            (json!({"allOf": [id()]}), "(root)"),
+            // Below a keyword that is not followed, whether it carries a required or not.
+            (json!({"properties": {"p": {"oneOf": [id()]}}}), "/p"),
+            (json!({"properties": {"p": {"not": {"not": id()}}}}), "/p"),
+            (json!({"properties": {"p": {"else": id()}}}), "/p"),
+            (
+                json!({"properties": {"p": {"patternProperties": {"^x": id()}}}}),
+                "/p",
+            ),
+            (
+                json!({"properties": {"p": {"dependentSchemas": {"x": id()}}}}),
+                "/p",
+            ),
+            // Below the positions that the walk passes over.
+            (json!({"properties": {"p": {"if": id()}}}), "/p"),
+            (json!({"properties": {"p": {"anyOf": [id(), {}]}}}), "/p"),
+            (json!({"properties": {"p": {"$defs": {"d": id()}}}}), "/p"),
+            (
+                json!({"properties": {"p": {"definitions": {"d": id()}}}}),
+                "/p",
+            ),
+            (json!({"$defs": {"d": id()}}), "(root)"),
+            // At any depth below a definition.
+            (
+                json!({"$defs": {"d": {"items": {"allOf": [id()]}}}}),
+                "(root)",
+            ),
+        ];
+        for (case, at) in cases {
+            let mut doc = case.clone();
+            doc["$id"] = json!("urn:a");
+            let docs = docs(vec![doc]);
+            assert_eq!(error_text(&docs), id_message(at), "{case}");
+        }
+    }
+
+    #[test]
+    fn an_id_in_the_target_of_a_ref_is_an_error_from_where_the_walk_follows_and_from_a_search() {
+        for (keyword, value) in [
+            ("$ref", Value::from("#/$defs/held")),
+            ("allOf", json!([reference_to("#/$defs/held")])),
+            ("oneOf", json!([reference_to("#/$defs/held")])),
+            ("not", json!({"not": reference_to("#/$defs/held")})),
+        ] {
+            let docs = docs(vec![json!({
+                "$id": "urn:a",
+                "properties": {"p": {keyword: value.clone()}},
+                "$defs": {"held": {"$id": "urn:inner", "type": "object"}}
+            })]);
+            // The walk meets the reference before the search of `$defs` reads the definition.
+            assert_eq!(error_text(&docs), id_message("/p"), "{keyword}: {value}");
+        }
+        // The target is in another schema of this repository.
+        let docs = docs(vec![
+            json!({"$id": "urn:a", "properties": {"p": reference_to("urn:b#/$defs/held")}}),
+            json!({"$id": "urn:b", "$defs": {"held": {"$id": "urn:inner"}}}),
+        ]);
+        assert_eq!(error_text(&docs), id_message("/p"));
+    }
+
+    #[test]
+    fn an_id_on_the_way_to_the_target_of_a_ref_is_an_error() {
+        // `z` has no `$id`, and the `$ref`s inside it would resolve against the `$id` of `holder`.
+        for target in ["#/$defs/holder/$defs/z", "#/$defs/holder/$defs/z/items"] {
+            let docs = docs(vec![json!({
+                "$id": "urn:a",
+                "properties": {"p": reference_to(target)},
+                "$defs": {"holder": {"$id": "urn:inner", "$defs": {"z": {"items": {}}}}}
+            })]);
+            assert_eq!(error_text(&docs), id_message("/p"), "{target}");
+        }
+        // Below a keyword that is not followed.
+        let docs = docs(vec![json!({
+            "$id": "urn:a",
+            "properties": {"p": {"oneOf": [reference_to("#/$defs/holder/$defs/z")]}},
+            "$defs": {"holder": {"$id": "urn:inner", "$defs": {"z": {}}}}
+        })]);
+        assert_eq!(error_text(&docs), id_message("/p"));
+    }
+
+    #[test]
+    fn the_id_of_a_schema_at_its_root_is_not_below_the_root() {
+        // A reference to the whole of another schema, from where the walk follows and from below a
+        // keyword that is not followed, and a reference to a definition of it.
+        let docs = docs(vec![
+            json!({
+                "$id": "urn:a",
+                "properties": {
+                    "p": reference_to("urn:c"),
+                    "q": {"oneOf": [reference_to("urn:c")]},
+                    "r": reference_to("urn:b#/$defs/d")
+                }
+            }),
+            json!({"$id": "urn:b", "$defs": {"d": {"required": ["x"]}}}),
+            json!({"$id": "urn:c", "type": "object"}),
+        ]);
+        assert_eq!(pointers(&docs, "urn:a"), ["/r/x"].map(String::from));
+    }
+
+    #[test]
+    fn a_name_that_is_id_and_data_that_holds_one_are_not_the_keyword() {
+        // A property and a definition called `$id` are schemas under a name, and a `$ref` to the
+        // definition passes through the map that holds it.
+        let docs_named = docs(vec![json!({
+            "$id": "urn:a",
+            "properties": {"$id": {"type": "string"}, "p": reference_to("#/$defs/$id")},
+            "$defs": {"$id": {"type": "string"}},
+            "required": ["x"]
+        })]);
+        assert_eq!(pointers(&docs_named, "urn:a"), ["/x"].map(String::from));
+        for (keyword, value) in [
+            ("const", json!({"$id": "urn:inner"})),
+            ("enum", json!([{"$id": "urn:inner"}])),
+            ("default", json!({"$id": "urn:inner"})),
+            ("examples", json!([{"$id": "urn:inner"}])),
+            ("description", json!("$id")),
+            (
+                "oneOf",
+                json!([{"properties": {"$id": {"type": "string"}}}]),
+            ),
+        ] {
+            let docs = with_keyword_at_p(keyword, value.clone());
+            assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
+        }
+    }
+
+    #[test]
+    fn an_anchor_or_a_schema_below_the_root_changes_nothing_that_is_resolved() {
+        // Nothing refers to them, and they are no problem. A `$ref` by JSON pointer reaches the
+        // node that it names, with an anchor of the same name beside it.
+        let docs_with = docs(vec![json!({
+            "$id": "urn:a",
+            "properties": {"p": reference_to("#/$defs/y")},
+            "$defs": {
+                "y": {},
+                "h": {"$anchor": "y", "$dynamicAnchor": "y", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["q"]}
+            }
+        })]);
+        assert!(pointers(&docs_with, "urn:a").is_empty());
+        // A reference by anchor name is not a JSON pointer: it does not resolve.
+        for anchor in ["$anchor", "$dynamicAnchor"] {
+            let docs = docs(vec![json!({
+                "$id": "urn:a",
+                "properties": {"p": reference_to("#n")},
+                "$defs": {"n": {anchor: "n", "required": ["q"]}}
+            })]);
+            let text = error_text(&docs);
+            assert!(text.contains("\"#n\" does not resolve"), "{anchor}: {text}");
+        }
     }
 }
