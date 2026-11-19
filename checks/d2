@@ -1,8 +1,36 @@
 #!/bin/sh
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-cd "$here/.." || exit 2
-cargo run -q -p aealp-checks --bin d2 -- "$@"
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || {
+    echo "unmeasured: cannot find the directory of the launcher"
+    exit 2
+}
+cd "$here/.." || {
+    echo "unmeasured: cannot enter the repository root"
+    exit 2
+}
+out=
+err=
+trap 'rm -f "$out" "$err"' EXIT
+trap 'exit 2' HUP INT TERM
+out=$(mktemp "${TMPDIR:-/tmp}/d2-out.XXXXXXXX") || {
+    echo "unmeasured: cannot create a temporary file"
+    exit 2
+}
+err=$(mktemp "${TMPDIR:-/tmp}/d2-err.XXXXXXXX") || {
+    echo "unmeasured: cannot create a temporary file"
+    exit 2
+}
+cargo run -q -p aealp-checks --bin d2 -- "$@" >"$out" 2>"$err"
 status=$?
-case $status in 0 | 1 | 2) exit "$status" ;; esac
-echo "unmeasured: cargo exited $status"
+cat "$out"
+cat "$err" >&2
+case $status in
+0) grep -q '^D2 passes:' "$out" && exit 0 ;;
+1) grep -q '^D2 fails:' "$out" && exit 1 ;;
+2) exit 2 ;;
+*)
+    echo "unmeasured: cargo exited $status"
+    exit 2
+    ;;
+esac
+echo "unmeasured: cargo exited $status without a D2 verdict line"
 exit 2

@@ -125,7 +125,7 @@
       "items": { "$ref": "#/$defs/text" }
     },
     "parent_evidence_refs": {
-      "description": "Item 9, the parent evidence references. An empty list states that there are none. A reference must be resolvable by an authorized recipient.",
+      "description": "Item 9, the parent evidence references. An empty list states that there are none.",
       "type": "array",
       "items": { "$ref": "#/$defs/identifier" }
     },

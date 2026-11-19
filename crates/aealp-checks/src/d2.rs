@@ -1,7 +1,8 @@
 //! D2: the validator over every accepted and every refused example of each exchange.
 //!
-//! The corpus is `examples/<exchange>/accepted/*.json` and `examples/<exchange>/refused/*.json`.
-//! Each refused example `<name>.json` has a sibling `<name>.expect.json`:
+//! The corpus is `examples/<exchange>/accepted/<name>.json` and
+//! `examples/<exchange>/refused/<name>.json`. Each refused example `<name>.json` has a sibling
+//! `<name>.expect.json`:
 //!
 //! ```json
 //! {
@@ -18,12 +19,26 @@
 //!
 //! The check fails when an accepted example is refused, when a refused example is accepted or is
 //! refused for another item than the one it names, when an exchange has no example of either kind,
-//! when an expect file is missing, orphaned or untrue, or when an item that the schema of an
-//! exchange requires is named by no expect file of that exchange. The required items are derived
-//! from the schema ([`crate::required::required_pointers`]).
+//! when an expect file is missing, orphaned or untrue, or when `accepted/` or `refused/` holds an
+//! entry that is not a regular file of the names above (`accepted/` holds `<name>.json` only,
+//! `refused/` holds `<name>.json` and `<name>.expect.json`; another extension or case, a
+//! directory and a symlink are `unexpected entry`).
+//!
+//! The required items of each exchange are derived from its schema
+//! ([`crate::required::required_pointers`]). The check fails when such an item is named by no
+//! expect file of the exchange, and when no expect file of the exchange names it as `removed`: a
+//! required item has a refused example in which it is absent.
+//!
+//! The items that the site states are read from `checks/site-items.json` ([`crate::site`]). The
+//! check fails when the schema of an exchange does not require one of them, which is what a schema
+//! that quietly stops requiring an item, and loses that item's refused examples with it, looks like.
 //!
 //! The control restores the named item from the base into each refused example and expects
-//! acceptance. A control that is refused, or a repository that cannot be read, is unmeasured.
+//! acceptance. A control that is refused, a repository that cannot be read, a site list that is
+//! missing or invalid, a schema keyword that carries `required` and is not followed, and an
+//! expect file that cannot be read are unmeasured. An expect file that cannot be read leaves the
+//! coverage of its exchange unmeasured: the check then does not say that an item has no refused
+//! example.
 //!
 //! The exit code follows what was observed. Any failure exits 1, even when something else could not
 //! be measured; the `unmeasured:` lines are printed as well. Exit 2 is for a run that observed no
@@ -37,7 +52,8 @@ use std::path::Path;
 use aealp_check::{Checker, Exchange, Violation};
 use serde_json::Value;
 
-use crate::required::required_pointers;
+use crate::required::{required_pointers, Error as RequiredError};
+use crate::site::{self, SiteItems};
 
 /// What the check prints after the date line, and how it exits.
 #[derive(Debug)]
@@ -51,6 +67,16 @@ pub struct Report {
 struct Findings {
     failures: Vec<String>,
     unmeasured: Vec<String>,
+}
+
+impl Findings {
+    /// Records an unmeasured reason that two exchanges can share, such as a keyword of the schema
+    /// of A that the schema of C takes in. It is printed once.
+    fn unmeasured_once(&mut self, reason: String) {
+        if !self.unmeasured.contains(&reason) {
+            self.unmeasured.push(reason);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -140,14 +166,22 @@ fn measure(root: &Path, found: &mut Findings, counts: &mut Counts) {
             return;
         }
     };
+    let site = match site::read(root) {
+        Ok(site) => Some(site),
+        Err(reason) => {
+            found.unmeasured.push(reason);
+            None
+        }
+    };
     for exchange in Exchange::ALL {
-        measure_exchange(root, &checker, exchange, found, counts);
+        measure_exchange(root, &checker, site.as_ref(), exchange, found, counts);
     }
 }
 
 fn measure_exchange(
     root: &Path,
     checker: &Checker,
+    site: Option<&SiteItems>,
     exchange: Exchange,
     found: &mut Findings,
     counts: &mut Counts,
@@ -157,8 +191,8 @@ fn measure_exchange(
     let accepted_dir = dir.join("accepted");
     let refused_dir = dir.join("refused");
     let (Some(accepted_list), Some(refused_list)) = (
-        list(&accepted_dir, root, found),
-        list(&refused_dir, root, found),
+        list(&accepted_dir, root, Kind::Accepted, found),
+        list(&refused_dir, root, Kind::Refused, found),
     ) else {
         return;
     };
@@ -178,7 +212,7 @@ fn measure_exchange(
     let mut accepted: BTreeMap<String, Value> = BTreeMap::new();
     for name in &accepted_list.examples {
         let path = accepted_dir.join(name);
-        let Some(doc) = load(&path, root, "accepted example", found) else {
+        let Ok(doc) = load(&path, root, "accepted example", found) else {
             continue;
         };
         match checker.validate(exchange, &doc) {
@@ -196,6 +230,8 @@ fn measure_exchange(
     // Every refused example is refused for the item it names, and the control accepts it with
     // that item restored.
     let mut named: BTreeSet<String> = BTreeSet::new();
+    let mut removed: BTreeSet<String> = BTreeSet::new();
+    let mut expect_unreadable = false;
     for name in &refused_list.examples {
         let path = refused_dir.join(name);
         let here = rel(root, &path);
@@ -209,8 +245,13 @@ fn measure_exchange(
             ));
             continue;
         }
-        let Some(expect_doc) = load(&expect_path, root, "expect file", found) else {
-            continue;
+        let expect_doc = match load(&expect_path, root, "expect file", found) {
+            Ok(doc) => doc,
+            Err(Skipped::Unreadable) => {
+                expect_unreadable = true;
+                continue;
+            }
+            Err(Skipped::Invalid) => continue,
         };
         let expect = match parse_expect(&expect_doc) {
             Ok(expect) => expect,
@@ -223,7 +264,10 @@ fn measure_exchange(
             }
         };
         named.insert(expect.pointer.clone());
-        let Some(refused) = load(&path, root, "refused example", found) else {
+        if expect.change == Change::Removed {
+            removed.insert(expect.pointer.clone());
+        }
+        let Ok(refused) = load(&path, root, "refused example", found) else {
             continue;
         };
         if !accepted_list.examples.contains(&expect.base) {
@@ -334,16 +378,47 @@ fn measure_exchange(
         }
     }
 
-    // Every item the schema requires is named by an expect file of this exchange.
+    // Every item the schema requires is named by an expect file of this exchange, and one of
+    // them removes it. An expect file that cannot be read may be the one that names an item, so
+    // the coverage of the exchange is then not measured.
     match required_pointers(&root.join("schemas"), exchange) {
         Ok(required) => {
-            for pointer in required.difference(&named) {
-                found.failures.push(format!(
-                    "no refused example for {pointer} in exchange {letter}"
+            if expect_unreadable {
+                found.unmeasured.push(format!(
+                    "refused-example coverage of the required items of exchange {letter}, because an expect file cannot be read"
                 ));
+            } else {
+                for pointer in &required {
+                    if !named.contains(pointer) {
+                        found.failures.push(format!(
+                            "no refused example for {pointer} in exchange {letter}"
+                        ));
+                    } else if !removed.contains(pointer) {
+                        found.failures.push(format!(
+                            "no removed example for {pointer} in exchange {letter}"
+                        ));
+                    }
+                }
+            }
+            // Every item the site states is required by the schema.
+            if let Some(items) = site.and_then(|site| site.get(&letter)) {
+                for item in items
+                    .iter()
+                    .filter(|item| !required.contains(&item.pointer))
+                {
+                    found.failures.push(format!(
+                        "site item {} ({}) is not required by the exchange {letter} schema",
+                        item.item, item.pointer
+                    ));
+                }
             }
         }
-        Err(why) => found.unmeasured.push(format!(
+        Err(RequiredError::Unfollowed(list)) => {
+            for keyword in list {
+                found.unmeasured_once(keyword.to_string());
+            }
+        }
+        Err(RequiredError::Other(why)) => found.unmeasured.push(format!(
             "cannot derive the required items of exchange {letter} from its schema: {why}"
         )),
     }
@@ -355,9 +430,43 @@ fn measure_exchange(
     ));
 }
 
-/// Lists the `*.json` files of `dir`. A directory that does not exist lists as empty; one that
-/// cannot be read is unmeasured.
-fn list(dir: &Path, root: &Path, found: &mut Findings) -> Option<Listing> {
+/// Which directory of an exchange is listed.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Accepted,
+    Refused,
+}
+
+/// What a name in `accepted/` or `refused/` is.
+#[derive(PartialEq)]
+enum Entry {
+    Example,
+    Expect,
+    Unexpected,
+}
+
+/// A file named `<name>.json` is an example, and in `refused/` a file named `<name>.expect.json`
+/// is an expect file. An empty `<name>`, another extension or case, and `<name>.expect.json` in
+/// `accepted/` are unexpected. Whether the entry is a regular file is decided by the caller.
+fn classify(name: &str, kind: Kind) -> Entry {
+    if let Some(stem) = name.strip_suffix(".expect.json") {
+        return if kind == Kind::Refused && !stem.is_empty() {
+            Entry::Expect
+        } else {
+            Entry::Unexpected
+        };
+    }
+    match name.strip_suffix(".json") {
+        Some(stem) if !stem.is_empty() => Entry::Example,
+        _ => Entry::Unexpected,
+    }
+}
+
+/// Lists the examples and expect files of `dir`. A directory that does not exist lists as empty;
+/// one that cannot be read is unmeasured. Every entry that is not a regular file of an allowed name
+/// is a failure, `unexpected entry`: the check would otherwise skip it without a word. A symlink is
+/// not a regular file, whether it dangles or not, and `entry.file_type()` does not follow it.
+fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) -> Option<Listing> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Some(Listing::default()),
@@ -369,6 +478,7 @@ fn list(dir: &Path, root: &Path, found: &mut Findings) -> Option<Listing> {
         }
     };
     let mut listing = Listing::default();
+    let mut unexpected = Vec::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -379,40 +489,65 @@ fn list(dir: &Path, root: &Path, found: &mut Findings) -> Option<Listing> {
                 return None;
             }
         };
-        if !entry.path().is_file() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".expect.json") {
-            listing.expects.push(name);
-        } else if name.ends_with(".json") {
-            listing.examples.push(name);
+        let regular = match entry.file_type() {
+            Ok(file_type) => file_type.is_file(),
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot read {}: {e}", rel(root, &entry.path())));
+                return None;
+            }
+        };
+        let file_name = entry.file_name();
+        let kind_of = match file_name.to_str() {
+            Some(name) if regular => classify(name, kind),
+            _ => Entry::Unexpected,
+        };
+        let name = file_name.to_string_lossy().into_owned();
+        match kind_of {
+            Entry::Example => listing.examples.push(name),
+            Entry::Expect => listing.expects.push(name),
+            Entry::Unexpected => unexpected.push(rel(root, &entry.path())),
         }
     }
+    unexpected.sort();
+    found.failures.extend(
+        unexpected
+            .into_iter()
+            .map(|path| format!("unexpected entry {path}")),
+    );
     listing.examples.sort();
     listing.expects.sort();
     Some(listing)
 }
 
+/// Why a file gave no document.
+enum Skipped {
+    /// It cannot be read. That is unmeasured.
+    Unreadable,
+    /// It is not JSON. That is a failure, already recorded.
+    Invalid,
+}
+
 /// Reads and parses a JSON file. A file that cannot be read is unmeasured; one that is not JSON
 /// is a failure.
-fn load(path: &Path, root: &Path, what: &str, found: &mut Findings) -> Option<Value> {
+fn load(path: &Path, root: &Path, what: &str, found: &mut Findings) -> Result<Value, Skipped> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
             found
                 .unmeasured
                 .push(format!("cannot read {}: {e}", rel(root, path)));
-            return None;
+            return Err(Skipped::Unreadable);
         }
     };
     match serde_json::from_str(&text) {
-        Ok(doc) => Some(doc),
+        Ok(doc) => Ok(doc),
         Err(e) => {
             found
                 .failures
                 .push(format!("{what} {} is not valid JSON: {e}", rel(root, path)));
-            None
+            Err(Skipped::Invalid)
         }
     }
 }
