@@ -1,9 +1,9 @@
 //! The corpus covers the schemas: every item a schema requires has a refused example, and one in
 //! which the item is removed. The required items are derived by the library function that D2
 //! itself calls. The list of items that the site states, `checks/site-items.json`, agrees with the
-//! lists of required items below, and equals the lists of site pointers that this file pins: D2
-//! reads that list and cannot check its own input, so a pointer taken out of it, or put into it, is
-//! caught here.
+//! lists of required items below, and equals the lists of site labels and pointers that this file
+//! pins: D2 reads that list and cannot check its own input, so a pointer taken out of it, or put
+//! into it, or a label changed in it, is caught here.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -163,76 +163,135 @@ fn site_pointers(items: &site::SiteItems, exchange: Exchange) -> BTreeSet<String
         .collect()
 }
 
-/// The pointers of the items that the site states for exchange A, in the order of
-/// `checks/site-items.json`. D2 demands that the schema of A requires each. The file is what D2
-/// reads and nothing in D2 checks it, so this list pins it: a change to the file changes what D2
-/// demands and fails the test below until this list changes with it, in the same review.
-const SITE_A: [&str; 20] = [
-    "/protocol_version",
-    "/record_id",
-    "/task_id",
-    "/intended_outcome",
-    "/policy_authority",
-    "/policy_authority/party_id",
-    "/recipient",
-    "/recipient/party_id",
-    "/delegated_scope",
-    "/policy",
-    "/policy/policy_id",
-    "/policy/immutable_ref",
-    "/requirements",
-    "/requirements/0/requirement_id",
-    "/requirements/0/scope",
-    "/requirements/0/mandatory",
-    "/requirements/0/reference",
-    "/requirements/0/verification",
-    "/expected_evidence",
-    "/lineage",
+/// The label and the pointer of each item that the site states for exchange A, in the order of
+/// `checks/site-items.json`. D2 demands that the schema of A requires each pointer, and prints
+/// each label in its reports. The file is what D2 reads and nothing in D2 checks it, so this list
+/// pins it: a change to the file, to a label as much as to a pointer, changes what D2 demands or
+/// says and fails the test below until this list changes with it, in the same review.
+const SITE_A: [(&str, &str); 20] = [
+    ("A1 protocol version", "/protocol_version"),
+    ("A1 record ID", "/record_id"),
+    ("A2 task ID", "/task_id"),
+    ("A2 intended outcome", "/intended_outcome"),
+    (
+        "A3 policy owner or authorized delegator",
+        "/policy_authority",
+    ),
+    (
+        "A3 policy owner or authorized delegator: party",
+        "/policy_authority/party_id",
+    ),
+    ("A4 recipient", "/recipient"),
+    ("A4 recipient: party", "/recipient/party_id"),
+    ("A4 delegated scope", "/delegated_scope"),
+    (
+        "A5 policy ID with immutable version reference or digest",
+        "/policy",
+    ),
+    ("A5 policy ID", "/policy/policy_id"),
+    (
+        "A5 immutable version reference or digest",
+        "/policy/immutable_ref",
+    ),
+    ("A6 individually identified requirements", "/requirements"),
+    (
+        "A6 individually identified requirements: requirement ID",
+        "/requirements/0/requirement_id",
+    ),
+    (
+        "A6 individually identified requirements: task or artifact scope",
+        "/requirements/0/scope",
+    ),
+    (
+        "A6 individually identified requirements: whether mandatory",
+        "/requirements/0/mandatory",
+    ),
+    (
+        "A6 individually identified requirements: instruction or policy reference",
+        "/requirements/0/reference",
+    ),
+    (
+        "A6 individually identified requirements: expected verification or evidence",
+        "/requirements/0/verification",
+    ),
+    ("A7 expected evidence", "/expected_evidence"),
+    ("A8 parent-task or prior-evidence references", "/lineage"),
 ];
 
 /// The same for exchange B. The site gives exchange C no list, and a handoff reuses the Policy
 /// Package, so the list of C is `SITE_A`.
-const SITE_B: [&str; 23] = [
-    "/record_id",
-    "/task_id",
-    "/run_id",
-    "/attempt_id",
-    "/policy_addressed",
-    "/policy_addressed/policy_id",
-    "/policy_addressed/immutable_ref",
-    "/issuer",
-    "/issuer/party_id",
-    "/issuer/relationship",
-    "/input_artifacts",
-    "/input_artifacts/0/artifact_id",
-    "/output_artifacts",
-    "/output_artifacts/0/artifact_id",
-    "/requirement_statuses",
-    "/requirement_statuses/0/requirement_id",
-    "/requirement_statuses/0/status",
-    "/method",
-    "/supporting_record_refs",
-    "/timestamps",
-    "/exceptions_and_limitations",
-    "/parent_evidence_refs",
-    "/input_evidence_refs",
+const SITE_B: [(&str, &str); 23] = [
+    ("B1 record ID", "/record_id"),
+    ("B1 task ID", "/task_id"),
+    ("B1 run ID", "/run_id"),
+    ("B1 attempt ID", "/attempt_id"),
+    ("B2 policy version addressed", "/policy_addressed"),
+    (
+        "B2 policy version addressed: policy ID",
+        "/policy_addressed/policy_id",
+    ),
+    (
+        "B2 policy version addressed: immutable version reference or digest",
+        "/policy_addressed/immutable_ref",
+    ),
+    ("B3 issuer", "/issuer"),
+    ("B3 issuer: party", "/issuer/party_id"),
+    ("B3 issuer relationship", "/issuer/relationship"),
+    (
+        "B4 exact input artifact identifiers or digests",
+        "/input_artifacts",
+    ),
+    (
+        "B4 exact input artifact identifiers or digests: artifact",
+        "/input_artifacts/0/artifact_id",
+    ),
+    (
+        "B4 exact output artifact identifiers or digests",
+        "/output_artifacts",
+    ),
+    (
+        "B4 exact output artifact identifiers or digests: artifact",
+        "/output_artifacts/0/artifact_id",
+    ),
+    ("B5 status for each requirement", "/requirement_statuses"),
+    (
+        "B5 status for each requirement: requirement ID",
+        "/requirement_statuses/0/requirement_id",
+    ),
+    (
+        "B5 status for each requirement: status",
+        "/requirement_statuses/0/status",
+    ),
+    ("B6 method", "/method"),
+    ("B6 supporting record references", "/supporting_record_refs"),
+    ("B7 timestamps", "/timestamps"),
+    (
+        "B8 exceptions and limitations",
+        "/exceptions_and_limitations",
+    ),
+    ("B9 parent evidence references", "/parent_evidence_refs"),
+    ("B9 input evidence references", "/input_evidence_refs"),
 ];
 
-/// The pointers of the site items of one exchange, in the order of the file.
-fn site_pointer_list(items: &site::SiteItems, exchange: Exchange) -> Vec<String> {
+/// The label and the pointer of each site item of one exchange, in the order of the file.
+fn site_pairs(items: &site::SiteItems, exchange: Exchange) -> Vec<(String, String)> {
     items[&exchange.letter()]
         .iter()
-        .map(|item| item.pointer.clone())
+        .map(|item| (item.item.clone(), item.pointer.clone()))
         .collect()
 }
 
 #[test]
-fn the_site_pointers_are_the_pinned_lists() {
+fn the_site_items_are_the_pinned_lists() {
     let items = site_items();
-    let pinned = |list: &[&str]| list.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
-    assert_eq!(site_pointer_list(&items, Exchange::A), pinned(&SITE_A));
-    assert_eq!(site_pointer_list(&items, Exchange::B), pinned(&SITE_B));
-    assert_eq!(site_pointer_list(&items, Exchange::C), pinned(&SITE_A));
+    let pinned = |list: &[(&str, &str)]| {
+        list.iter()
+            .map(|(label, pointer)| ((*label).to_owned(), (*pointer).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(site_pairs(&items, Exchange::A), pinned(&SITE_A));
+    assert_eq!(site_pairs(&items, Exchange::B), pinned(&SITE_B));
+    assert_eq!(site_pairs(&items, Exchange::C), pinned(&SITE_A));
 }
 
 #[test]

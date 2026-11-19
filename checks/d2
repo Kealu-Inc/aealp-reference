@@ -1,8 +1,23 @@
 #!/bin/sh
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || {
+# The directory of the launcher is taken from $0 by parameter expansion, so that no tool of the
+# system stands between the launcher and the repository it measures. It must hold the launcher
+# itself, and the launcher must not be a symbolic link: through a link, $0 names a directory that
+# can be another repository's parent. A symbolic link to a directory is followed (pwd -P).
+case $0 in
+*/*) dir=${0%/*} ;;
+*) dir=. ;;
+esac
+case $dir in
+'') dir=/ ;;
+esac
+here=
+if [ -f "$dir/d2" ] && [ ! -L "$0" ]; then
+    here=$(CDPATH= cd -- "$dir" && pwd -P) || here=
+fi
+if [ -z "$here" ]; then
     echo "unmeasured: cannot find the directory of the launcher"
     exit 2
-}
+fi
 cd "$here/.." || {
     echo "unmeasured: cannot enter the repository root"
     exit 2

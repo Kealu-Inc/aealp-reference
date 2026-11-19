@@ -27,16 +27,22 @@ fn copy_tree(from: &Path, to: &Path) {
 /// A scratch copy of `schemas/`, `examples/` and the site list of `checks/`.
 fn scratch() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
+    fill_scratch(dir.path());
+    dir
+}
+
+/// Copies `schemas/`, `examples/` and the site list of `checks/` into the directory `root`, which
+/// exists.
+fn fill_scratch(root: &Path) {
     for part in ["schemas", "examples"] {
-        copy_tree(&repo().join(part), &dir.path().join(part));
+        copy_tree(&repo().join(part), &root.join(part));
     }
-    fs::create_dir(dir.path().join("checks")).unwrap();
+    fs::create_dir(root.join("checks")).unwrap();
     fs::copy(
         repo().join("checks/site-items.json"),
-        dir.path().join("checks/site-items.json"),
+        root.join("checks/site-items.json"),
     )
     .unwrap();
-    dir
 }
 
 fn text(report: &Report) -> String {
@@ -997,6 +1003,467 @@ fn a_loop_of_refs_below_a_keyword_that_is_not_followed_is_unmeasured() {
         )
     };
     assert_eq!(report.lines, vec![line('A'), line('C')]);
+}
+
+// A `$ref` that D2 cannot be sure to resolve to the node that the validator reaches is unmeasured.
+
+/// A change to the schema of A.
+type Edit = Box<dyn Fn(&mut Value)>;
+
+/// Applies `edit` to the schema of A in a scratch copy.
+fn edit_schema_of_a(dir: &Path, edit: impl FnOnce(&mut Value)) {
+    let path = dir.join("schemas/exchange-a-task.schema.json");
+    let mut schema = read_json(&path);
+    edit(&mut schema);
+    write_json(&path, &schema);
+}
+
+/// The lines of D2 for a cause that is unmeasured in the schema of A, which the schema of C takes
+/// in, so that the line is printed for both.
+fn cannot_derive(why: &str) -> Vec<String> {
+    ['A', 'C']
+        .map(|letter| {
+            format!(
+                "unmeasured: cannot derive the required items of exchange {letter} from its schema: {why}"
+            )
+        })
+        .to_vec()
+}
+
+#[test]
+fn a_ref_with_a_percent_encoded_fragment_is_unmeasured() {
+    let required_description = || json!({"required": ["description"]});
+    // Each case: the `$ref`, and what to add to the schema so that the validator reads it as a
+    // definition that requires `description` where D2, reading it without decoding, finds one that
+    // requires nothing.
+    let cases: Vec<(&str, Edit)> = vec![
+        (
+            "#/$defs/a%41",
+            Box::new(move |schema| {
+                schema["$defs"]["a%41"] = json!({});
+                schema["$defs"]["aA"] = required_description();
+            }),
+        ),
+        (
+            "#/$defs/a%7E0b",
+            Box::new(move |schema| {
+                schema["$defs"]["a%7E0b"] = json!({});
+                schema["$defs"]["a~b"] = required_description();
+            }),
+        ),
+        (
+            "#/%24defs/x",
+            Box::new(move |schema| {
+                schema["%24defs"] = json!({"x": {}});
+                schema["$defs"]["x"] = required_description();
+            }),
+        ),
+        (
+            "#/$defs/a%2Fb",
+            Box::new(move |schema| {
+                schema["$defs"]["a%2Fb"] = json!({});
+                schema["$defs"]["a"] = json!({"b": required_description()});
+            }),
+        ),
+    ];
+    for (reference, add_definitions) in cases {
+        // Where D2 follows the `$ref`: on the schema itself and in `allOf`. Below a keyword that
+        // it does not follow: `oneOf`.
+        let positions: [(&str, Value); 3] = [
+            ("$ref", json!(reference)),
+            ("allOf", json!([{"$ref": reference}])),
+            ("oneOf", json!([{"$ref": reference}])),
+        ];
+        for (keyword, value) in positions {
+            let dir = scratch();
+            edit_schema_of_a(dir.path(), |schema| {
+                add_definitions(schema);
+                schema["properties"]["delegated_scope"][keyword] = value;
+            });
+            let report = run(dir.path());
+            let out = text(&report);
+            assert_eq!(report.exit_code, 2, "{reference} in {keyword}: {out}");
+            assert_eq!(
+                report.lines,
+                cannot_derive(&format!(
+                    "$ref {reference:?} has a percent-encoded fragment, which is not followed"
+                )),
+                "{reference} in {keyword}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_percent_sign_in_a_ref_that_d2_does_not_resolve_is_no_problem() {
+    let dir = scratch();
+    edit_schema_of_a(dir.path(), |schema| {
+        schema["$defs"]["a%41"] = json!({});
+        schema["$defs"]["aA"] = json!({});
+        schema["$defs"]["unused"] = json!({"$ref": "#/$defs/a%41"});
+        schema["properties"]["delegated_scope"]["if"] = json!({"$ref": "#/$defs/a%41"});
+    });
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+/// What the validator makes of a `$id` below the root: it rebases the `$ref`s inside it. In each
+/// case the schema of A is changed so that the validator reads `#/$defs/y` inside `holder` as the
+/// definition that requires `description`, where D2, resolving against the root, finds the one that
+/// requires nothing.
+fn add_holder_with_id(schema: &mut Value) {
+    schema["$defs"]["y"] = json!({});
+    schema["$defs"]["holder"] = json!({
+        "$id": "urn:inner:holder",
+        "$defs": {"y": {"required": ["description"]}, "z": {"oneOf": [{"$ref": "#/$defs/y"}]}},
+        "oneOf": [{"$ref": "#/$defs/y"}]
+    });
+}
+
+#[test]
+fn an_id_below_the_root_is_unmeasured() {
+    let id = || json!({"$id": "urn:inner:x"});
+    let cases: Vec<(&str, &str, Edit)> = vec![
+        (
+            "the rebased reference of the repro, through a $ref to the holder",
+            "/delegated_scope",
+            Box::new(|schema| {
+                add_holder_with_id(schema);
+                schema["properties"]["delegated_scope"]["$ref"] = json!("#/$defs/holder");
+            }),
+        ),
+        (
+            "a $ref to a schema on the way to which there is a $id",
+            "/delegated_scope",
+            Box::new(|schema| {
+                add_holder_with_id(schema);
+                schema["properties"]["delegated_scope"]["$ref"] = json!("#/$defs/holder/$defs/z");
+            }),
+        ),
+        (
+            "a $id on a schema that the walk follows",
+            "/delegated_scope/note",
+            Box::new(move |schema| {
+                schema["properties"]["delegated_scope"]["properties"]["note"] =
+                    json!({"$id": "urn:inner:x", "type": "string"});
+            }),
+        ),
+        (
+            "a $id below a keyword that is not followed",
+            "/delegated_scope",
+            Box::new(move |schema| {
+                schema["properties"]["delegated_scope"]["oneOf"] = json!([id()]);
+            }),
+        ),
+        (
+            "a $id below an if",
+            "/delegated_scope",
+            Box::new(move |schema| {
+                schema["properties"]["delegated_scope"]["if"] = id();
+            }),
+        ),
+        (
+            "a $id in a definition that nothing refers to",
+            "(root)",
+            Box::new(move |schema| {
+                schema["$defs"]["unused"] = id();
+            }),
+        ),
+    ];
+    for (what, at, change) in cases {
+        let dir = scratch();
+        edit_schema_of_a(dir.path(), change);
+        let report = run(dir.path());
+        let out = text(&report);
+        assert_eq!(report.exit_code, 2, "{what}: {out}");
+        assert_eq!(
+            report.lines,
+            cannot_derive(&format!(
+                "schema keyword $id at {at} below the root is not followed"
+            )),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn the_ids_at_the_roots_of_the_schemas_are_not_below_the_root() {
+    // The schemas of the repository have a `$id` at the root of each, and the schema of C refers
+    // to the one of A by it. Nothing else of them has one.
+    let report = run(&repo());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+    for file in ["exchange-a-task", "exchange-b-report", "exchange-c-handoff"] {
+        let schema = read_json(&repo().join(format!("schemas/{file}.schema.json")));
+        assert_eq!(
+            count_ids(&schema),
+            1,
+            "{file} has a $id below its root, or none at its root"
+        );
+        assert!(schema["$id"].is_string(), "{file}");
+    }
+}
+
+/// How many times the key `$id` stands in a schema with a string value, at any depth.
+fn count_ids(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, entry)| usize::from(key == "$id" && entry.is_string()) + count_ids(entry))
+            .sum(),
+        Value::Array(list) => list.iter().map(count_ids).sum(),
+        _ => 0,
+    }
+}
+
+#[test]
+fn a_ref_to_an_anchor_is_unmeasured_and_a_ref_by_pointer_ignores_the_anchors() {
+    // D2 resolves a `$ref` as a JSON pointer only, so the name of an anchor does not resolve.
+    for anchor in ["$anchor", "$dynamicAnchor"] {
+        let dir = scratch();
+        edit_schema_of_a(dir.path(), |schema| {
+            schema["$defs"]["n"] = json!({anchor: "n", "required": ["description"]});
+            schema["properties"]["delegated_scope"]["$ref"] = json!("#n");
+        });
+        let report = run(dir.path());
+        assert_eq!(report.exit_code, 2, "{anchor}: {}", text(&report));
+        assert_eq!(
+            report.lines,
+            cannot_derive("$ref \"#n\" does not resolve"),
+            "{anchor}"
+        );
+    }
+    // An anchor and a `$schema` below the root change nothing that a pointer reaches.
+    let dir = scratch();
+    edit_schema_of_a(dir.path(), |schema| {
+        schema["$defs"]["y"] = json!({});
+        schema["$defs"]["h"] = json!({
+            "$anchor": "y",
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "required": ["description"]
+        });
+        schema["properties"]["delegated_scope"]["$ref"] = json!("#/$defs/y");
+    });
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn a_schema_below_the_root_that_makes_the_validator_ignore_a_sibling_of_a_ref_fails() {
+    // Under a `$schema` of draft 7 the validator ignores the keywords beside a `$ref`, which D2
+    // reads. D2 then derives an item that the validator does not require, and the refused
+    // example of that item is accepted: a failure, not a pass.
+    let dir = scratch();
+    edit_schema_of_a(dir.path(), |schema| {
+        schema["$defs"]["an_object"] = json!({"type": "object"});
+        let scope = &mut schema["properties"]["delegated_scope"];
+        scope["$schema"] = json!("http://json-schema.org/draft-07/schema#");
+        scope["$ref"] = json!("#/$defs/an_object");
+    });
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{out}");
+    assert!(
+        out.contains("D2 fails: refused example examples/exchange-a/refused/missing-delegated-scope-may-change.json is accepted, but it lacks /delegated_scope/may_change"),
+        "{out}"
+    );
+}
+
+// A name or text that holds a control character cannot make a line of its own.
+
+/// A name that holds a newline, then a line that D2 prints only on success, a carriage return, an
+/// escape and a backslash.
+const NASTY: &str = "x\nD2 passes: A 1 accepted 1 refused\r\u{1b}[2J\\n";
+/// What a line prints of [`NASTY`].
+const NASTY_SHOWN: &str = "x\\nD2 passes: A 1 accepted 1 refused\\r\\x1b[2J\\\\n";
+
+/// Asserts that no line of the report holds a control character, and that none begins with a
+/// verdict that D2 did not give.
+fn assert_lines_are_safe(report: &Report) {
+    for line in &report.lines {
+        assert!(!line.chars().any(char::is_control), "{line:?}");
+    }
+    let out = text(report);
+    assert!(
+        !out.lines().any(|line| line.starts_with("D2 passes:")),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_name_in_accepted_with_control_characters_is_printed_escaped() {
+    let dir = scratch();
+    let accepted = dir.path().join("examples/exchange-a/accepted");
+    fs::write(accepted.join(format!("{NASTY}.txt")), "").unwrap();
+    // A name that is a valid example, with content that is not JSON.
+    fs::write(accepted.join(format!("{NASTY}.json")), "{").unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_lines_are_safe(&report);
+    let shown = format!("examples/exchange-a/accepted/{NASTY_SHOWN}");
+    assert!(
+        report
+            .lines
+            .contains(&format!("D2 fails: unexpected entry {shown}.txt")),
+        "{}",
+        text(&report)
+    );
+    assert!(
+        report.lines.iter().any(|line| line.starts_with(&format!(
+            "D2 fails: accepted example {shown}.json is not valid JSON: "
+        ))),
+        "{}",
+        text(&report)
+    );
+}
+
+#[test]
+fn a_name_in_refused_with_control_characters_is_printed_escaped() {
+    let dir = scratch();
+    let refused = dir.path().join("examples/exchange-a/refused");
+    let shown = format!("examples/exchange-a/refused/{NASTY_SHOWN}");
+    // An example with no expect file, an expect file with no example, and an entry that is neither.
+    fs::write(refused.join(format!("{NASTY}.json")), "{}").unwrap();
+    fs::write(refused.join(format!("other-{NASTY}.expect.json")), "{}").unwrap();
+    fs::create_dir(refused.join(format!("dir-{NASTY}"))).unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_lines_are_safe(&report);
+    let lines = &report.lines;
+    let other = format!("examples/exchange-a/refused/other-{NASTY_SHOWN}");
+    let dir_shown = format!("examples/exchange-a/refused/dir-{NASTY_SHOWN}");
+    for expected in [
+        format!("D2 fails: refused example {shown}.json has no expect file {shown}.expect.json"),
+        format!("D2 fails: expect file {other}.expect.json has no refused example"),
+        format!("D2 fails: unexpected entry {dir_shown}"),
+    ] {
+        assert!(lines.contains(&expected), "{expected}\n{}", text(&report));
+    }
+}
+
+#[test]
+fn an_expect_file_name_and_its_base_with_control_characters_are_printed_escaped() {
+    let dir = scratch();
+    let refused = dir.path().join("examples/exchange-a/refused");
+    let name = "missing-task-id";
+    // The expect file has a name of its own that no example answers to, and names a base that is
+    // not an example.
+    fs::rename(
+        refused.join(format!("{name}.expect.json")),
+        refused.join(format!("{NASTY}.expect.json")),
+    )
+    .unwrap();
+    fs::rename(
+        refused.join(format!("{name}.json")),
+        refused.join(format!("{NASTY}.json")),
+    )
+    .unwrap();
+    let path = refused.join(format!("{NASTY}.expect.json"));
+    let mut expect = read_json(&path);
+    expect["base"] = json!(format!("task-original.json{NASTY}"));
+    write_json(&path, &expect);
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_lines_are_safe(&report);
+    let shown = format!("examples/exchange-a/refused/{NASTY_SHOWN}");
+    let expected = format!(
+        "D2 fails: expect file {shown}.expect.json names base task-original.json{NASTY_SHOWN}, which is not an accepted example of exchange A"
+    );
+    assert!(
+        report.lines.contains(&expected),
+        "{expected}\n{}",
+        text(&report)
+    );
+}
+
+#[test]
+fn text_read_from_a_file_with_control_characters_is_escaped_in_the_line() {
+    // The label of an expect file is text, not the name of a file. A backslash in it is the
+    // text's own and stays.
+    let dir = scratch();
+    let path = dir
+        .path()
+        .join("examples/exchange-a/refused/missing-task-id.expect.json");
+    let mut expect = read_json(&path);
+    expect["item"] = json!("A2 task\nD2 passes: fake\\d");
+    write_json(&path, &expect);
+    // The schema no longer requires `task_id`, so the refused example is accepted and the line
+    // prints the label.
+    drop_required(dir.path(), "exchange-a-task.schema.json", "task_id");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_lines_are_safe(&report);
+    assert!(
+        report.lines.contains(
+            &"D2 fails: refused example examples/exchange-a/refused/missing-task-id.json is accepted, but it lacks /task_id (A2 task\\nD2 passes: fake\\d)".to_owned()
+        ),
+        "{}",
+        text(&report)
+    );
+}
+
+#[test]
+fn a_repository_whose_own_name_has_control_characters_is_printed_escaped() {
+    let outer = tempfile::tempdir().unwrap();
+    let shown = |suffix: &str| format!("{}/{NASTY_SHOWN}{suffix}", outer.path().display());
+
+    // Nothing in it: the directories that D2 reads are missing.
+    let empty = outer.path().join(NASTY);
+    fs::create_dir(&empty).unwrap();
+    let report = run(&empty);
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_lines_are_safe(&report);
+    assert_eq!(
+        report.lines,
+        vec![
+            format!(
+                "unmeasured: cannot read {}/schemas: no such directory",
+                shown("")
+            ),
+            format!(
+                "unmeasured: cannot read {}/examples: no such directory",
+                shown("")
+            ),
+        ]
+    );
+
+    // A schema file that cannot be read.
+    let missing = outer.path().join(format!("{NASTY}-missing"));
+    fs::create_dir(&missing).unwrap();
+    fill_scratch(&missing);
+    fs::remove_file(missing.join("schemas/exchange-b-report.schema.json")).unwrap();
+    let report = run(&missing);
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_lines_are_safe(&report);
+    assert_eq!(report.lines.len(), 1, "{}", text(&report));
+    assert!(
+        report.lines[0].starts_with(&format!(
+            "unmeasured: cannot read {}/schemas/exchange-b-report.schema.json: ",
+            shown("-missing")
+        )),
+        "{}",
+        text(&report)
+    );
+
+    // A schema file that has no `$id`, which the derivation of the required items reads.
+    let no_id = outer.path().join(format!("{NASTY}-no-id"));
+    fs::create_dir(&no_id).unwrap();
+    fill_scratch(&no_id);
+    let path = no_id.join("schemas/exchange-b-report.schema.json");
+    let mut schema = read_json(&path);
+    schema.as_object_mut().unwrap().remove("$id");
+    write_json(&path, &schema);
+    let report = run(&no_id);
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_lines_are_safe(&report);
+    assert_eq!(
+        report.lines,
+        ['A', 'B', 'C']
+            .map(|letter| format!(
+                "unmeasured: cannot derive the required items of exchange {letter} from its schema: {}/schemas/exchange-b-report.schema.json has no $id",
+                shown("-no-id")
+            ))
+            .to_vec()
+    );
 }
 
 // Entries that D2 would otherwise skip without a word.
