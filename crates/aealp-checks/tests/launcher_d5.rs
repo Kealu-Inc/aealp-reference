@@ -129,7 +129,10 @@ fn scratch_workspace() -> tempfile::TempDir {
     let manifest = dir.path().join("Cargo.toml");
     let text = fs::read_to_string(&manifest).unwrap();
     let listed = format!(", \"{SECOND}\"");
-    assert!(text.contains(&listed), "the workspace does not list {SECOND}");
+    assert!(
+        text.contains(&listed),
+        "the workspace does not list {SECOND}"
+    );
     fs::write(&manifest, text.replace(&listed, "")).unwrap();
     dir
 }
