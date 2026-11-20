@@ -137,6 +137,18 @@ fn scratch_workspace() -> tempfile::TempDir {
     dir
 }
 
+/// A scratch copy of the clone as it is: the root manifest lists the second crate, which is there.
+fn scratch_clone() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::copy(repo().join(file), dir.path().join(file)).unwrap();
+    }
+    for part in ["crates", "checks", "schemas", "examples"] {
+        copy_tree(&repo().join(part), &dir.path().join(part));
+    }
+    dir
+}
+
 /// A scratch copy that has the stand-in where the second crate of the repository stands.
 fn scratch_with_second() -> tempfile::TempDir {
     let dir = scratch_workspace();
@@ -229,6 +241,43 @@ fn the_launcher_passes_on_a_status_of_2() {
         "the program's own status of 2 is passed on as it is: {}",
         stdout(&output)
     );
+}
+
+#[test]
+fn a_clone_that_lists_its_second_crate_and_has_lost_the_directory_is_unmeasured_through_cargo() {
+    let dir = scratch_clone();
+    fs::remove_dir_all(dir.path().join(SECOND)).unwrap();
+    let output = run_launcher(dir.path());
+    let text = format!("{}{}", stdout(&output), stderr(&output));
+    assert_eq!(code(&output), 2, "{text}");
+    assert!(text.contains("unmeasured: cargo exited 101"), "{text}");
+    assert!(
+        text.contains("failed to load manifest for workspace member"),
+        "{text}"
+    );
+    assert!(!text.contains("D5 passes: "), "{text}");
+}
+
+#[test]
+fn a_clone_that_lists_its_second_crate_under_the_name_of_the_first_is_unmeasured_through_cargo() {
+    let dir = scratch_clone();
+    let manifest = dir.path().join(SECOND).join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    assert!(text.contains("name = \"aealp-second-check\""));
+    fs::write(
+        &manifest,
+        text.replace("name = \"aealp-second-check\"", "name = \"aealp-check\""),
+    )
+    .unwrap();
+    let output = run_launcher(dir.path());
+    let text = format!("{}{}", stdout(&output), stderr(&output));
+    assert_eq!(code(&output), 2, "{text}");
+    assert!(text.contains("unmeasured: cargo exited 101"), "{text}");
+    assert!(
+        text.contains("two packages named `aealp-check` in this workspace"),
+        "{text}"
+    );
+    assert!(!text.contains("D5 passes: "), "{text}");
 }
 
 /// The tools of the system that the launcher runs besides `cargo`. `dirname` is not one: the

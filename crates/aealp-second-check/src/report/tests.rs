@@ -177,14 +177,17 @@ fn of_two_findings_that_rank_the_same_the_later_one_is_printed() {
 }
 
 #[test]
-fn entries_with_the_same_name_and_the_same_fault_give_one_line() {
+fn entries_with_the_same_name_and_the_same_fault_give_a_line_each() {
     let found = vec![
         violation(&["requirements", "0", "text"], wrong(pattern())),
         violation(&["requirements", "1", "text"], wrong(pattern())),
     ];
     assert_eq!(
         lines(found, &names()),
-        vec!["refused: invalid A6 requirements: text: does not match the pattern \\S"]
+        vec![
+            "refused: invalid A6 requirements: text: does not match the pattern \\S",
+            "refused: invalid A6 requirements: text: does not match the pattern \\S",
+        ]
     );
 }
 
