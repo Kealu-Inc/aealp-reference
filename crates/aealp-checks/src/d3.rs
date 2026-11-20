@@ -42,10 +42,11 @@
 //!
 //! The check fails when the binary prints another line or exits with another code, when a required
 //! item of A or C (derived from its schema with [`crate::required::required_pointers`]) has no
-//! refusal case of `refused/` in which it is removed (a case counts when its file is its base with
-//! the item removed, whatever its expect file claims), when an exchange has no accepted case or no
-//! refused case, and when a case or its expect file is not valid. It does not check how the work of
-//! an agent was done, and it does not compare a report with the limits statement of a task.
+//! refusal case of `refused/` in which it is removed (a case counts only when its file bears out
+//! the pointer and the change that its expect file names: the case is its base with that item
+//! removed or emptied), when an exchange has no accepted case or no refused case, and when a case
+//! or its expect file is not valid. It does not check how the work of an agent was done, and it
+//! does not compare a report with the limits statement of a task.
 //!
 //! It is unmeasured when the binary cannot be built or started, when a case or schema cannot be
 //! read, and where D2 is unmeasured for the same reasons about the schemas. An unmeasured reason
@@ -172,7 +173,9 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
 }
 
 /// Builds the binary and returns its path: the `compiler-artifact` message of `cargo build` names
-/// it, wherever the target directory is.
+/// it, wherever the target directory is. The `Cargo.toml` that is built is the one in `workspace`
+/// itself: without `--manifest-path` cargo takes the nearest one in a parent directory, so a
+/// directory with no manifest that lies inside another clone would build that clone's command.
 pub fn build_cli(workspace: &Path) -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(&cargo)
@@ -184,6 +187,8 @@ pub fn build_cli(workspace: &Path) -> Result<PathBuf, String> {
             "--bin",
             "aealp-check",
             "--message-format=json",
+            "--manifest-path",
+            "Cargo.toml",
         ])
         .current_dir(workspace)
         .stdin(Stdio::null())

@@ -1050,14 +1050,48 @@ fn a_workspace_that_cannot_be_built_is_unmeasured() {
     let report = run(dir.path(), &Cli::Build(empty.path().to_owned()));
     assert_eq!(report.exit_code, 2, "{}", text(&report));
     assert!(
-        text(&report).starts_with("unmeasured: cannot build the checker: "),
+        text(&report).starts_with("unmeasured: cannot build the checker: cargo build exited 101"),
         "{}",
         text(&report)
     );
     assert!(!text(&report).contains("D3 passes:"));
-    assert!(build_cli(empty.path()).is_err());
+    let error = build_cli(empty.path()).unwrap_err();
+    assert!(error.starts_with("cargo build exited 101"), "{error}");
     // A directory that does not exist.
     assert!(build_cli(&empty.path().join("none")).is_err());
+}
+
+#[test]
+fn an_empty_directory_inside_a_clone_is_not_built_as_that_clone() {
+    // `cargo build` without `--manifest-path` takes the nearest `Cargo.toml` of a parent
+    // directory, so the empty directory below would build the checker of the stand-in clone that
+    // holds it, wherever the temporary directory of the test run is.
+    let clone = tempfile::tempdir().unwrap();
+    fs::write(
+        clone.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/aealp-check\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    let member = clone.path().join("crates/aealp-check");
+    fs::create_dir_all(member.join("src")).unwrap();
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname = \"aealp-check\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(member.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let nested = clone.path().join("a/b");
+    fs::create_dir_all(&nested).unwrap();
+    let error = build_cli(&nested).unwrap_err();
+    assert!(error.starts_with("cargo build exited 101"), "{error}");
+    let report = run(scratch().path(), &Cli::Build(nested));
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert!(
+        text(&report).starts_with("unmeasured: cannot build the checker: cargo build exited 101"),
+        "{}",
+        text(&report)
+    );
+    assert!(!text(&report).contains("D3 passes:"));
 }
 
 #[test]
