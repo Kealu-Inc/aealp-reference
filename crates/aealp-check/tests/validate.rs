@@ -339,6 +339,96 @@ fn an_immutable_reference_is_checked_for_presence_and_not_for_being_immutable() 
     }
 }
 
+/// Which identifiers of a record to hold to the rule, and in which schema.
+struct IdentifierCase {
+    schema: &'static str,
+    exchange: Exchange,
+    level: Level,
+    /// A record that is accepted at `level`, in `examples/<exchange>/accepted/`.
+    example: &'static str,
+    /// Fields of it that hold an identifier, as JSON pointers.
+    pointers: &'static [&'static str],
+}
+
+/// An identifier is a string of at least one character and no whitespace. The rule is written in
+/// `$defs/identifier` of the schema of A, of the schema of B and of the schema of B at the lighter
+/// level, and the schema of C reads the four identifiers of an origin through the one of A. A
+/// blank, a whitespace and a value that is not a string is refused for an identifier of each of
+/// them, so that weakening the rule in any one of the four schemas fails here.
+#[test]
+fn every_identifier_is_a_string_of_one_character_or_more_without_whitespace() {
+    let cases = [
+        IdentifierCase {
+            schema: "A",
+            exchange: Exchange::A,
+            level: Level::Detailed,
+            example: "task-original.json",
+            pointers: &["/record_id", "/task_id", "/policy/policy_id"],
+        },
+        IdentifierCase {
+            schema: "B",
+            exchange: Exchange::B,
+            level: Level::Detailed,
+            example: "report-minimal.json",
+            pointers: &["/record_id", "/policy_addressed/immutable_ref"],
+        },
+        IdentifierCase {
+            schema: "B at the lighter level",
+            exchange: Exchange::B,
+            level: Level::Light,
+            example: "report-minimal.json",
+            pointers: &["/record_id", "/policy_addressed/immutable_ref"],
+        },
+        IdentifierCase {
+            schema: "C",
+            exchange: Exchange::C,
+            level: Level::Detailed,
+            example: "handoff-delegated.json",
+            pointers: &[
+                "/requirements/0/origin/policy_id",
+                "/requirements/0/origin/immutable_ref",
+                "/requirements/0/origin/task_id",
+                "/requirements/0/origin/requirement_id",
+            ],
+        },
+    ];
+    // Every case is run, so that a weakened rule shows each schema that reads it.
+    let mut wrong = Vec::new();
+    for case in cases {
+        let accepted = example(case.exchange, "accepted", case.example);
+        assert_eq!(
+            validate_at(case.exchange, case.level, &accepted),
+            Ok(()),
+            "{}",
+            case.schema
+        );
+        for pointer in case.pointers {
+            for (value, kind) in [
+                (json!(""), ViolationKind::Empty),
+                (json!(" "), ViolationKind::Invalid),
+                (json!("a b"), ViolationKind::Invalid),
+                (json!("\t"), ViolationKind::Invalid),
+                (json!(5), ViolationKind::Invalid),
+            ] {
+                let mut record = accepted.clone();
+                *record.pointer_mut(pointer).expect("pointer") = value.clone();
+                let found: Vec<(String, ViolationKind)> =
+                    match validate_at(case.exchange, case.level, &record) {
+                        Ok(()) => Vec::new(),
+                        Err(violations) => violations
+                            .into_iter()
+                            .map(|v| (v.pointer, v.kind))
+                            .collect(),
+                    };
+                if found != [((*pointer).to_owned(), kind)] {
+                    wrong.push(format!("{}: {pointer} {value}: {found:?}", case.schema));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn a_handoff_is_derived_or_delegated_and_names_a_parent_task_or_prior_evidence() {
     let handoff = example(Exchange::C, "accepted", "handoff-delegated.json");
@@ -715,6 +805,53 @@ fn both_levels_require_the_nine_items_of_the_evidence_record() {
             vec![(pointer.to_owned(), ViolationKind::Missing)],
             "{pointer} of a bare followed"
         );
+    }
+}
+
+/// The lists of a report that may be empty: an empty list states that there are none, and a list
+/// that is absent says nothing. Both levels hold the rule.
+const LISTS_THAT_MAY_BE_EMPTY: [&str; 6] = [
+    "/input_artifacts",
+    "/output_artifacts",
+    "/supporting_record_refs",
+    "/exceptions_and_limitations",
+    "/parent_evidence_refs",
+    "/input_evidence_refs",
+];
+
+#[test]
+fn an_empty_list_states_that_there_are_none_and_an_absent_list_is_missing_at_both_levels() {
+    let report = example(Exchange::B, "accepted", "report-minimal.json");
+    for level in Level::ALL {
+        assert_eq!(
+            validate_at(Exchange::B, level, &report),
+            Ok(()),
+            "{level:?}"
+        );
+        for pointer in LISTS_THAT_MAY_BE_EMPTY {
+            let mut empty = report.clone();
+            *empty.pointer_mut(pointer).expect("pointer") = json!([]);
+            assert_eq!(
+                validate_at(Exchange::B, level, &empty),
+                Ok(()),
+                "{pointer} at {level:?}"
+            );
+            assert_eq!(
+                validate_at(Exchange::B, level, &without(report.clone(), pointer))
+                    .unwrap_err()
+                    .iter()
+                    .map(|v| (v.pointer.as_str(), v.kind))
+                    .collect::<Vec<_>>(),
+                [(pointer, ViolationKind::Missing)],
+                "{pointer} at {level:?}"
+            );
+        }
+        // All six together are empty in one report.
+        let mut none = report.clone();
+        for pointer in LISTS_THAT_MAY_BE_EMPTY {
+            *none.pointer_mut(pointer).expect("pointer") = json!([]);
+        }
+        assert_eq!(validate_at(Exchange::B, level, &none), Ok(()), "{level:?}");
     }
 }
 

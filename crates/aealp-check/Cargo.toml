@@ -3,6 +3,7 @@ name = "aealp-check"
 description = "A checker for records of the AEALP exchanges (version 0.1, Proposed)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 

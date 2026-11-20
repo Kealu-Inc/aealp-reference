@@ -7,21 +7,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use aealp_check::{Exchange, Level};
 use aealp_checks::required::{required_pointers, required_pointers_at};
 use aealp_checks::site;
 use serde_json::{json, Value};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn read_json(path: &Path) -> Value {
-    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
+mod common;
+use common::{read_json, repo};
 
 fn required_of(exchange: Exchange) -> BTreeSet<String> {
     required_pointers(&repo().join("schemas"), exchange).expect("the schemas can be walked")
@@ -560,6 +553,9 @@ fn the_site_items_do_not_hold_what_this_repository_chose() {
 
 #[test]
 fn accepted_examples_name_only_requirements_of_their_own_record() {
+    // The test names nothing and passes for a corpus in which no example has a `requirement_ids`,
+    // so each example must name at least one requirement.
+    let mut examples = 0;
     for exchange in [Exchange::A, Exchange::C] {
         let dir = repo()
             .join("examples")
@@ -574,6 +570,7 @@ fn accepted_examples_name_only_requirements_of_their_own_record() {
                 .iter()
                 .map(|r| r["requirement_id"].as_str().expect("requirement_id"))
                 .collect();
+            let mut named = 0;
             for evidence in record["expected_evidence"].as_array().expect("evidence") {
                 for id in evidence["requirement_ids"].as_array().into_iter().flatten() {
                     let id = id.as_str().expect("requirement id");
@@ -582,8 +579,19 @@ fn accepted_examples_name_only_requirements_of_their_own_record() {
                         "{} names {id}, which is not one of its requirements {own:?}",
                         path.display()
                     );
+                    named += 1;
                 }
             }
+            assert!(
+                named > 0,
+                "{} names no requirement in its expected evidence",
+                path.display()
+            );
+            examples += 1;
         }
     }
+    assert!(
+        examples > 0,
+        "no accepted example of exchange A or C was read"
+    );
 }

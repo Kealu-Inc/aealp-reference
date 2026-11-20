@@ -5,5 +5,8 @@ members = ["crates/aealp-check", "crates/aealp-checks", "crates/aealp-install", 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+# The lowest version that builds the workspace with Cargo.lock: time 0.3.55 requires 1.88.
+# jsonschema 0.61.2 requires 1.85, and the code of this repository, Option::is_none_or, 1.82.
+rust-version = "1.88"
 license = "Apache-2.0"
 publish = false

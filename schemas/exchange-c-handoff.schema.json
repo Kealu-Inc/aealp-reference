@@ -29,25 +29,17 @@
             "type": "object",
             "required": ["policy_id", "immutable_ref"],
             "properties": {
-              "policy_id": { "$ref": "#/$defs/identifier" },
+              "policy_id": { "$ref": "urn:aealp-reference:schema:exchange-a-task#/$defs/identifier" },
               "immutable_ref": {
                 "description": "The immutable version reference or digest of the policy the obligation comes from. The schema checks that it is present and non-blank, not that it is immutable.",
-                "$ref": "#/$defs/identifier"
+                "$ref": "urn:aealp-reference:schema:exchange-a-task#/$defs/identifier"
               },
-              "task_id": { "$ref": "#/$defs/identifier" },
-              "requirement_id": { "$ref": "#/$defs/identifier" }
+              "task_id": { "$ref": "urn:aealp-reference:schema:exchange-a-task#/$defs/identifier" },
+              "requirement_id": { "$ref": "urn:aealp-reference:schema:exchange-a-task#/$defs/identifier" }
             }
           }
         }
       }
-    }
-  },
-  "$defs": {
-    "identifier": {
-      "description": "A non-empty string without whitespace.",
-      "type": "string",
-      "minLength": 1,
-      "pattern": "^\\S+$"
     }
   }
 }

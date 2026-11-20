@@ -450,16 +450,112 @@ fn an_argument_that_is_not_utf_8_exits_2_with_error_and_no_panic() {
     }
 }
 
+const USAGE: &str = "usage: aealp-check --exchange a|b|c [--level light|detailed] <file>";
+
 #[test]
 fn help_prints_the_usage_and_exits_0() {
+    for flag in ["--help", "-h"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert_eq!(code(&output), 0, "{flag}");
+        assert_eq!(stdout(&output), format!("{USAGE}\n"), "{flag}");
+        assert_eq!(stderr(&output), "", "{flag}");
+    }
+}
+
+/// The error of a run: the exit code is 2, nothing is on standard output, and standard error is
+/// one line.
+fn error_of(args: &[&std::ffi::OsStr]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
-        .arg("--help")
+        .args(args)
         .output()
         .unwrap();
-    assert_eq!(code(&output), 0);
+    assert_eq!(code(&output), 2, "{args:?}: {}", stderr(&output));
+    assert_eq!(stdout(&output), "", "{args:?}");
+    let message = stderr(&output);
+    assert_eq!(message.lines().count(), 1, "{args:?}: {message}");
+    assert!(message.ends_with('\n'), "{args:?}: {message:?}");
+    message.trim_end().to_owned()
+}
+
+#[test]
+fn a_usage_error_is_one_line_that_says_what_is_wrong() {
+    let file = example("a", "accepted", "task-original.json");
+    let file = file.as_os_str();
+    let a = std::ffi::OsStr::new("a");
+    let exchange = std::ffi::OsStr::new("--exchange");
     assert_eq!(
-        stdout(&output),
-        "usage: aealp-check --exchange a|b|c [--level light|detailed] <file>\n"
+        error_of(&[]),
+        format!("error: --exchange is required. {USAGE}")
+    );
+    assert_eq!(
+        error_of(&[file]),
+        format!("error: --exchange is required. {USAGE}")
+    );
+    assert_eq!(
+        error_of(&[exchange]),
+        format!("error: --exchange needs a value. {USAGE}")
+    );
+    assert_eq!(
+        error_of(&[exchange, std::ffi::OsStr::new("d"), file]),
+        "error: unknown exchange \"d\", use a, b or c"
+    );
+    assert_eq!(
+        error_of(&[exchange, a]),
+        format!("error: a file is required. {USAGE}")
+    );
+    assert_eq!(
+        error_of(&[std::ffi::OsStr::new("--nope"), exchange, a, file]),
+        format!("error: unknown option --nope. {USAGE}")
+    );
+    assert_eq!(
+        error_of(&[exchange, a, file, file]),
+        format!("error: one file only. {USAGE}")
+    );
+}
+
+#[test]
+fn a_file_that_cannot_be_read_as_json_text_is_an_error_of_one_line_that_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let exchange = std::ffi::OsStr::new("--exchange");
+    let a = std::ffi::OsStr::new("a");
+    // A file that is not text, and a directory.
+    let binary = dir.path().join("binary.json");
+    std::fs::write(&binary, b"\xff\xfe{}").unwrap();
+    assert_eq!(
+        error_of(&[exchange, a, binary.as_os_str()]),
+        format!(
+            "error: cannot read {}: stream did not contain valid UTF-8",
+            binary.display()
+        )
+    );
+    let message = error_of(&[exchange, a, dir.path().as_os_str()]);
+    assert!(
+        message.starts_with(&format!("error: cannot read {}: ", dir.path().display())),
+        "{message}"
+    );
+    // A file that is not JSON, and one that is empty.
+    for (name, text) in [("broken.json", "{not json"), ("empty.json", "")] {
+        let file = dir.path().join(name);
+        std::fs::write(&file, text).unwrap();
+        let message = error_of(&[exchange, a, file.as_os_str()]);
+        assert!(
+            message.starts_with(&format!("error: {} is not valid JSON: ", file.display())),
+            "{name}: {message}"
+        );
+    }
+}
+
+#[test]
+fn a_string_that_is_not_a_date_time_is_invalid_and_says_what_format_it_is_not() {
+    // The pattern lets a date that does not exist through, and the format of the schema does not.
+    let mut record = read(&example("b", "accepted", "report-minimal.json"));
+    record["timestamps"]["started_at"] = json!("2026-13-45T25:61:61Z");
+    assert_eq!(
+        refusal(&check_record("b", &record)),
+        ["refused: invalid B7 timestamps: started: is not a valid date-time"]
     );
 }
 
