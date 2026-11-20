@@ -15,11 +15,11 @@
 //!    compared again when its trial has ended, since the agent could write there.
 //! 4. The trials: for each prompt, an agent with the skill, and then, after all three, an agent
 //!    without it. Each trial has a fresh folder below the temporary directory, which is its current
-//!    directory and is removed when the trial is done. A with-skill trial has a directory first in
-//!    its `PATH` that holds the checker as the file `aealp-check`; a without-skill trial has the
-//!    `PATH` of this program.
-//! 5. The count of `sk-ant-` in what every `claude` process of the run printed, and in each
-//!    `task.json`.
+//!    directory and is removed when the trial is done. A trial with the skill and a trial without it
+//!    have the same `PATH`: a directory first that holds the checker as the file `aealp-check`, then
+//!    the `PATH` of this program. The two differ in the skill folder and in nothing else.
+//! 5. The count of `sk-ant-` in what every `claude` process of the run printed, and in every regular
+//!    file below the folder of each trial once its agent has ended.
 //! 6. The verdict: any trial with the skill that was not accepted fails; a run without the skill that
 //!    was accepted 3 of 3 does not measure the skill and is unmeasured; otherwise D6 passes.
 //!
@@ -205,8 +205,24 @@ pub fn count_token_prefixes(bytes: &[u8]) -> usize {
         .count()
 }
 
-/// The `PATH` of a trial with the skill: `dir` first, then the `PATH` of this program.
-fn path_with(dir: &Path) -> Result<OsString, String> {
+/// The number of times the files below `dir` hold the prefix of a token. Only regular files are read,
+/// so a symbolic link is not followed.
+fn count_tokens_in_tree(dir: &Path) -> io::Result<usize> {
+    let mut count = 0;
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.is_dir() {
+            count += count_tokens_in_tree(&path)?;
+        } else if meta.is_file() {
+            count += count_token_prefixes(&fs::read(&path)?);
+        }
+    }
+    Ok(count)
+}
+
+/// The `PATH` of a trial: `dir` first, then the `PATH` of this program.
+fn trial_path(dir: &Path) -> Result<OsString, String> {
     let old = std::env::var_os("PATH").unwrap_or_default();
     let rest = std::env::split_paths(&old).filter(|entry| !entry.as_os_str().is_empty());
     std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(rest))
@@ -468,10 +484,11 @@ fn skill_difference(folder: &Path, wrote: &[SkillFile]) -> Option<String> {
         .map(|have| format!("{} is new", show_path(&have.path)))
 }
 
-/// The failure of a trial folder whose skill is not what `install.sh` wrote.
-fn skill_differs(n: usize) -> Stop {
+/// The failure of a trial folder whose skill is not what `install.sh` wrote, with the first
+/// difference that [`skill_difference`] found.
+fn skill_differs(n: usize, difference: &str) -> Stop {
     Stop::Fail(format!(
-        "the skill file in trial folder {n} differs from the file install.sh wrote"
+        "the skill file in trial folder {n} differs from the file install.sh wrote: {difference}"
     ))
 }
 
@@ -483,7 +500,7 @@ fn prepare_folder(n: usize, folder: &Path, wrote: &[SkillFile]) -> Result<(), St
     }
     match skill_difference(folder, wrote) {
         None => Ok(()),
-        Some(_) => Err(skill_differs(n)),
+        Some(difference) => Err(skill_differs(n, &difference)),
     }
 }
 
@@ -749,18 +766,27 @@ impl Run<'_> {
             .args(["--allowedTools", ALLOWED_TOOLS])
             .args(["--disallowedTools", DISALLOWED_TOOLS])
             .current_dir(folder);
-        if arm == Arm::With {
-            match path_with(&tools.bin) {
-                Ok(path) => command.env("PATH", path),
-                Err(e) => return unmeasured(e),
-            };
-        }
+        match trial_path(&tools.bin) {
+            Ok(path) => command.env("PATH", path),
+            Err(e) => return unmeasured(e),
+        };
         let ran = match self.spawn(&mut command, self.options.time_limit) {
             Ok(ran) => ran,
             Err(_) => return Err(did_not_complete(arm, n, "could not start")),
         };
-        if arm == Arm::With && skill_difference(folder, wrote).is_some() {
-            return Err(skill_differs(n));
+        match count_tokens_in_tree(folder) {
+            Ok(found) => self.tokens += found,
+            Err(e) => {
+                return unmeasured(format!(
+                    "cannot read the files of the folder of trial {} {n}: {e}",
+                    arm.word()
+                ))
+            }
+        }
+        if arm == Arm::With {
+            if let Some(difference) = skill_difference(folder, wrote) {
+                return Err(skill_differs(n, &difference));
+            }
         }
         match ran.how {
             How::TimeLimit => return Err(did_not_complete(arm, n, "time limit")),
@@ -801,10 +827,6 @@ impl Run<'_> {
                 ))
             }
             Ok(_) => {}
-        }
-        match fs::read(&task) {
-            Ok(bytes) => self.tokens += count_token_prefixes(&bytes),
-            Err(e) => return unmeasured(format!("cannot read task.json of a trial: {e}")),
         }
         let mut command = Command::new(checker);
         command
@@ -1118,8 +1140,8 @@ mod tests {
     }
 
     #[test]
-    fn the_path_of_a_trial_with_the_skill_has_the_directory_first() {
-        let path = path_with(Path::new("/tools/bin")).unwrap();
+    fn the_path_of_a_trial_has_the_directory_first() {
+        let path = trial_path(Path::new("/tools/bin")).unwrap();
         let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
         assert_eq!(dirs[0], PathBuf::from("/tools/bin"));
         let old = std::env::var_os("PATH").unwrap_or_default();
@@ -1127,7 +1149,7 @@ mod tests {
             .filter(|entry| !entry.as_os_str().is_empty())
             .collect();
         assert_eq!(dirs[1..], rest[..]);
-        assert!(path_with(Path::new("/a:b")).is_err());
+        assert!(trial_path(Path::new("/a:b")).is_err());
     }
 
     #[test]
@@ -1266,7 +1288,7 @@ mod tests {
         };
         assert_eq!(
             reason,
-            "the skill file in trial folder 2 differs from the file install.sh wrote"
+            "the skill file in trial folder 2 differs from the file install.sh wrote: SKILL.md has other bytes"
         );
     }
 
@@ -1394,7 +1416,7 @@ mod tests {
     }
 
     /// A folder with a task of `text`, and a checker that runs `body`.
-    fn judged(text: Option<&str>, body: &str) -> (Result<Verdict, Stop>, usize, Scratch) {
+    fn judged(text: Option<&str>, body: &str) -> (Result<Verdict, Stop>, Scratch) {
         let scratch = Scratch::new().unwrap();
         let folder = scratch.path().join("folder");
         fs::create_dir(&folder).unwrap();
@@ -1409,18 +1431,18 @@ mod tests {
             tokens: 0,
         };
         let verdict = run.judge(Arm::Without, 2, &folder, &checker);
-        (verdict, run.tokens, scratch)
+        (verdict, scratch)
     }
 
     #[test]
     fn a_task_is_accepted_when_the_checker_prints_accepted_and_exits_0() {
-        let (verdict, _, _scratch) = judged(Some("{}"), "echo accepted");
+        let (verdict, _scratch) = judged(Some("{}"), "echo accepted");
         assert_eq!(verdict.unwrap(), Verdict::Accepted);
     }
 
     #[test]
     fn a_task_is_refused_with_the_first_refused_line_of_the_checker() {
-        let (verdict, _, _scratch) = judged(
+        let (verdict, _scratch) = judged(
             Some("{}"),
             "echo 'refused: missing A2 task ID'; echo 'refused: missing A6 x'; exit 1",
         );
@@ -1450,7 +1472,7 @@ mod tests {
             ("exit 101", "it exited 101, which is no judgement"),
             ("kill -9 $$", "it was ended by a signal"),
         ] {
-            let (verdict, _, _scratch) = judged(Some("{}"), body);
+            let (verdict, _scratch) = judged(Some("{}"), body);
             let Err(Stop::Unmeasured(reason)) = verdict else {
                 panic!("{body}: {verdict:?}");
             };
@@ -1464,7 +1486,7 @@ mod tests {
 
     #[test]
     fn the_checker_is_started_in_the_folder_on_task_json_as_a_task_of_exchange_a() {
-        let (verdict, _, scratch) = judged(
+        let (verdict, scratch) = judged(
             Some("{}"),
             "echo \"$@\" >args.txt; pwd -P >cwd.txt; echo accepted",
         );
@@ -1484,7 +1506,7 @@ mod tests {
 
     #[test]
     fn a_trial_that_left_no_task_or_no_file_is_a_refused_task_and_the_checker_is_not_asked() {
-        let (verdict, _, _scratch) = judged(None, "echo accepted");
+        let (verdict, _scratch) = judged(None, "echo accepted");
         assert_eq!(
             verdict.unwrap(),
             Verdict::Refused("no task.json was written".to_owned())
@@ -1511,10 +1533,36 @@ mod tests {
     }
 
     #[test]
-    fn the_prefixes_of_a_token_in_a_task_are_counted_whether_or_not_it_is_accepted() {
-        let (verdict, tokens, _scratch) = judged(Some("sk-ant-a sk-ant-b"), "echo accepted");
-        assert_eq!(verdict.unwrap(), Verdict::Accepted);
-        assert_eq!(tokens, 2);
+    fn the_prefixes_of_a_token_in_any_regular_file_below_a_folder_are_counted() {
+        let scratch = Scratch::new().unwrap();
+        let folder = scratch.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        assert_eq!(count_tokens_in_tree(&folder).unwrap(), 0);
+        file(&folder.join("task.json"), "sk-ant-a sk-ant-b");
+        assert_eq!(count_tokens_in_tree(&folder).unwrap(), 2);
+        file(&folder.join("notes.md"), "a sk-ant-c");
+        file(&folder.join("one/two/deep.txt"), "sk-ant-d");
+        file(&folder.join(".claude/skills/aealp/SKILL.md"), "clean");
+        assert_eq!(count_tokens_in_tree(&folder).unwrap(), 4);
+        // A link is not followed: it could lead out of the folder.
+        file(&scratch.path().join("elsewhere"), "sk-ant-secret");
+        std::os::unix::fs::symlink(scratch.path().join("elsewhere"), folder.join("link")).unwrap();
+        std::os::unix::fs::symlink(scratch.path(), folder.join("up")).unwrap();
+        assert_eq!(count_tokens_in_tree(&folder).unwrap(), 4);
+        assert!(count_tokens_in_tree(&folder.join("missing")).is_err());
+    }
+
+    #[test]
+    fn a_file_below_a_folder_that_cannot_be_read_is_an_error() {
+        let scratch = Scratch::new().unwrap();
+        let path = scratch.path().join("closed.txt");
+        file(&path, "sk-ant-a");
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        // A process that may read any file reads this one.
+        if fs::read(&path).is_ok() {
+            return;
+        }
+        assert!(count_tokens_in_tree(scratch.path()).is_err());
     }
 
     #[test]

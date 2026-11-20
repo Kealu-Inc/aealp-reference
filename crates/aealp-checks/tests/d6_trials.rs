@@ -187,6 +187,8 @@ if [ "$fault" = token-task ]; then
     # An added member, so that the task is still a JSON document.
     sed '$s/^}$/,"note": "sk-ant-x"}/' task.json >task.tmp && mv task.tmp task.json
 fi
+if [ "$fault" = token-note ]; then echo 'sk-ant-x' >notes.md; fi
+if [ "$fault" = unreadable-note ]; then echo 'x' >notes.md && chmod 000 notes.md; fi
 if [ "$arm" = with ] && [ "${STAND_IN_TAMPER_WITH:-}" = "$n" ]; then
     # One byte of the copy, the first, and the length stays the same.
     printf x | dd of=.claude/skills/aealp/SKILL.md bs=1 count=1 conv=notrunc 2>/dev/null
@@ -616,7 +618,7 @@ fn a_skill_file_that_differs_from_the_file_install_sh_wrote_exits_1() {
         assert_eq!(run.code, 1, "{n}: {}", run.report());
         assert_eq!(
             run.last(),
-            format!("D6 fails: the skill file in trial folder {n} differs from the file install.sh wrote"),
+            format!("D6 fails: the skill file in trial folder {n} differs from the file install.sh wrote: SKILL.md has other bytes"),
             "{n}"
         );
         // The trials after it are not run.
@@ -721,8 +723,9 @@ fn a_trial_with_the_skill_that_is_refused_outranks_a_run_without_it_that_is_acce
 
 #[test]
 fn a_token_prefix_in_what_claude_printed_exits_1_and_the_output_is_not_printed() {
-    // One prefix in each of the six trials, on the stream that the fault names or in the task.
-    for fault in ["token-out", "token-err", "token-task"] {
+    // One prefix in each of the six trials, on the stream that the fault names, in the task or in
+    // another file of the folder of the trial.
+    for fault in ["token-out", "token-err", "token-task", "token-note"] {
         let case = Case::new()
             .env("STAND_IN_FAULT_WITH", fault)
             .env("STAND_IN_FAULT_WITHOUT", fault);
@@ -745,6 +748,27 @@ fn a_token_prefix_in_what_claude_printed_exits_1_and_the_output_is_not_printed()
         );
         assert!(!run.text.contains("D6 passes"), "{fault}");
     }
+}
+
+#[test]
+fn a_file_of_a_trial_folder_that_cannot_be_read_is_unmeasured() {
+    // A process that may read any file reads this one too, and the fault does nothing.
+    let root = Command::new("id").arg("-u").output().unwrap();
+    if root.stdout == b"0\n" {
+        return;
+    }
+    let case = Case::new().env("STAND_IN_FAULT_WITH", "unreadable-note");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    let last = run.last();
+    assert!(
+        last.starts_with("unmeasured: cannot read the files of the folder of trial with 1: "),
+        "{}",
+        run.report()
+    );
+    assert!(!run.text.contains("D6 passes"), "{}", run.report());
+    assert_eq!(case.stand_in.calls().len(), 2, "{}", run.report());
+    assert_eq!(case.left(), Vec::<String>::new(), "{}", run.report());
 }
 
 #[test]
@@ -949,12 +973,13 @@ fn the_folders_are_removed_whether_the_run_passes_fails_or_cannot_measure() {
 }
 
 #[test]
-fn a_trial_with_the_skill_has_the_checker_first_on_its_path_and_one_without_has_none() {
+fn a_trial_with_the_skill_and_a_trial_without_it_have_the_checker_first_on_the_same_path() {
     let case = Case::new();
     let run = case.run();
     assert_eq!(run.code, 0, "{}", run.report());
     let calls = case.stand_in.calls();
-    for call in &calls[1..4] {
+    assert_eq!(calls.len(), 7, "{}", run.report());
+    for call in &calls[1..] {
         let found = PathBuf::from(&call.aealp_check);
         assert_eq!(found.file_name().unwrap(), "aealp-check", "{}", call.title);
         assert_eq!(
@@ -969,14 +994,23 @@ fn a_trial_with_the_skill_has_the_checker_first_on_its_path_and_one_without_has_
             call.title,
             call.aealp_check
         );
-        // The program on the path is the checker, and it accepts what the agent wrote.
+    }
+    // The program on the path is the checker: it accepts what an agent with the skill wrote and
+    // refuses what one without it wrote.
+    for call in &calls[1..4] {
         assert_eq!(call.check, "accepted", "{}", call.title);
     }
     for call in &calls[4..] {
-        assert_eq!(call.aealp_check, "none", "{}", call.title);
-        assert_eq!(call.path_first, "/usr/bin", "{}", call.title);
-        assert_eq!(call.check, "", "{}", call.title);
+        assert!(
+            call.check.starts_with("refused"),
+            "{}: {}",
+            call.title,
+            call.check
+        );
     }
+    // Both start from the first directory and have the rest of the path of the program.
+    assert_eq!(calls[1].aealp_check, calls[6].aealp_check);
+    assert_eq!(calls[1].path_first, calls[6].path_first);
 }
 
 #[test]
