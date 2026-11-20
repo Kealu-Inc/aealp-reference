@@ -17,14 +17,18 @@
 //!   package of the repository checks, by its key, by a `package` rename, or by a `path` that lies
 //!   inside the directory of either. Every table that can hold a dependency is read: the three
 //!   dependency tables (with the spelling that cargo accepts for each), the same under
-//!   `target.<cfg>`, `workspace.dependencies`, every `patch.<source>` and `replace`.
+//!   `target.<cfg>`, `workspace.dependencies`, every `patch.<source>` and `replace`. A dependency
+//!   with `workspace = true` is the entry of the same key in `[workspace.dependencies]` of the
+//!   manifest of the workspace, read as a dependency is.
 //! - No source reference: no `.rs` file under the second directory names `aealp_check`,
 //!   `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, in code, a comment or a
 //!   string; none holds `include!`, `include_str!`, `include_bytes!` or a `path` attribute with a
 //!   string that lies, resolved against the directory of the file (or of the manifest, for the
 //!   macros), inside the directory of either package; and no symbolic link under the second
-//!   directory leads into either. A path into `schemas/`, `examples/` or the data files of
-//!   `checks/` is allowed.
+//!   directory leads into either. The `path` of `[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` and
+//!   `[[example]]` and the `build` of the package lie inside neither package, and a `.rs` file
+//!   among them outside the second directory is read as the files of the tree are. A path into
+//!   `schemas/`, `examples/` or the data files of `checks/` is allowed.
 //!
 //! Each reading states its first no in one `D5 fails:` line that names the file and, where the file
 //! has one, the line and the key. A reading that holds is yes. They are readings of files, so they do
@@ -361,6 +365,20 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> Readings {
         None => None,
     };
     if let Some(manifest) = &manifest {
+        // A source file that the manifest names outside the second directory is read with the tree.
+        let second = resolve(dir);
+        for (_, _, text) in target_paths(manifest) {
+            let path = dir.join(text);
+            let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+            if is_rust
+                && path.is_file()
+                && !resolve(&path).starts_with(&second)
+                && holding(&protected, &path).is_none()
+                && !tree.sources.contains(&path)
+            {
+                tree.sources.push(path);
+            }
+        }
         readings.rust = rust_reading(manifest, root, dir, &tree);
         readings.package = package_name(manifest).map(|(name, _)| name.to_owned());
         readings.manifest = manifest_reading(manifest, root, dir, &protected, found);
@@ -469,11 +487,14 @@ fn lexical(path: &Path) -> PathBuf {
     for part in path.components() {
         match part {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(part.as_os_str());
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
                 }
-            }
+                // `/..` is `/`.
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(".."),
+            },
             other => out.push(other.as_os_str()),
         }
     }
@@ -861,24 +882,53 @@ fn inherited_hits(
     hits
 }
 
-/// The first no of the reading of the files that the manifest names: the `path` of the library, of
-/// a binary, a test, a benchmark or an example, and `build`, when it lies inside the directory of
-/// the first package or of the package of the repository checks. A path that stands under the
-/// second directory by its text is not read: the walk of that directory reads what is there.
+/// The files that the manifest names with a `path` or `build`: for each, the key as a line says it,
+/// its value and its text. The `path` of the library, of a binary, a test, a benchmark and an
+/// example, and `build` of the package.
+fn target_paths<'m, 'a>(
+    manifest: &'m Manifest<'a>,
+) -> Vec<(String, &'m Spanned<DeValue<'a>>, &'m str)> {
+    let mut named = Vec::new();
+    let mut add = |label: String, value: Option<&'m Spanned<DeValue<'a>>>| {
+        if let Some((value, text)) = value.and_then(|value| Some((value, string_of(value)?))) {
+            named.push((label, value, text));
+        }
+    };
+    add(
+        "[package] build".to_owned(),
+        sub_table(&manifest.doc, "package").and_then(|package| package.get("build")),
+    );
+    add(
+        "[lib] path".to_owned(),
+        sub_table(&manifest.doc, "lib").and_then(|lib| lib.get("path")),
+    );
+    for kind in ["bin", "test", "bench", "example"] {
+        let entries = manifest
+            .doc
+            .get(kind)
+            .and_then(|value| value.get_ref().as_array());
+        for entry in entries.into_iter().flatten() {
+            let path = entry
+                .get_ref()
+                .as_table()
+                .and_then(|table| table.get("path"));
+            add(format!("[[{kind}]] path"), path);
+        }
+    }
+    named
+}
+
+/// The first no of the reading of the files that the manifest names: the one of `target_paths` that
+/// lies, with its symbolic links resolved, inside the directory of the first package or of the
+/// package of the repository checks. A path that resolves to a place under the second directory is
+/// not read: the walk of that directory reads what is there.
 fn target_reading(manifest: &Manifest<'_>, dir: &Path, protected: &[Protected]) -> Option<String> {
+    let second = resolve(dir);
     let mut hits: Vec<(usize, String)> = Vec::new();
-    let mut check = |label: &str, value: Option<&Spanned<DeValue<'_>>>| {
-        let Some(value) = value else {
-            return;
-        };
-        let Some(text) = string_of(value) else {
-            return;
-        };
-        // A file of the second directory is read with the tree, and the reading of a separate crate
-        // says where that directory stands.
+    for (label, value, text) in target_paths(manifest) {
         let path = dir.join(text);
-        if lexical(&path).starts_with(lexical(dir)) {
-            return;
+        if resolve(&path).starts_with(&second) {
+            continue;
         }
         if let Some(package) = holding(protected, &path) {
             let offset = value.span().start;
@@ -891,24 +941,6 @@ fn target_reading(manifest: &Manifest<'_>, dir: &Path, protected: &[Protected]) 
                     package.name
                 ),
             ));
-        }
-    };
-    check(
-        "[package] build",
-        sub_table(&manifest.doc, "package").and_then(|package| package.get("build")),
-    );
-    check(
-        "[lib] path",
-        sub_table(&manifest.doc, "lib").and_then(|lib| lib.get("path")),
-    );
-    for kind in ["bin", "test", "bench", "example"] {
-        let entries = manifest
-            .doc
-            .get(kind)
-            .and_then(|value| value.get_ref().as_array());
-        for entry in entries.into_iter().flatten() {
-            let path = entry.get_ref().as_table().and_then(|t| t.get("path"));
-            check(&format!("[[{kind}]] path"), path);
         }
     }
     hits.into_iter()
@@ -1066,16 +1098,16 @@ fn reference_in(
 /// The first whole-word occurrence in `text` of one of `words`: its offset and the word. A word
 /// stands whole where the characters on both sides of it are not letters, digits or underscores.
 fn first_word<'w>(text: &str, words: &'w [String]) -> Option<(usize, &'w str)> {
-    let bytes = text.as_bytes();
-    let in_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let in_word = |c: char| c.is_alphanumeric() || c == '_';
     let mut first: Option<(usize, &str)> = None;
     for word in words {
         let mut from = 0;
         while let Some(at) = text.get(from..).and_then(|rest| rest.find(word.as_str())) {
             let start = from + at;
             let end = start + word.len();
-            let whole = (start == 0 || !in_word(bytes[start - 1]))
-                && bytes.get(end).is_none_or(|byte| !in_word(*byte));
+            let before = text.get(..start).and_then(|head| head.chars().next_back());
+            let after = text.get(end..).and_then(|tail| tail.chars().next());
+            let whole = !before.is_some_and(in_word) && !after.is_some_and(in_word);
             if whole {
                 if first.is_none_or(|(offset, _)| start < offset) {
                     first = Some((start, word));
@@ -1226,13 +1258,47 @@ fn string_literal(text: &str, start: usize) -> Option<(String, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_word, header_key, includes, line_of, resolve, same_name, string_literal};
+    use super::{
+        first_word, header_key, includes, lexical, line_of, resolve, same_name, string_literal,
+    };
     use std::path::Path;
 
     fn words() -> Vec<String> {
         ["aealp-check", "aealp_check", "aealp-checks", "aealp_checks"]
             .map(str::to_owned)
             .to_vec()
+    }
+
+    #[test]
+    fn a_letter_that_is_not_ascii_makes_the_word_another_word() {
+        let words = words();
+        for text in [
+            "éaealp_check",
+            "aealp_checké",
+            "中aealp_check",
+            "aealp-check中",
+        ] {
+            assert_eq!(first_word(text, &words), None, "{text}");
+        }
+        assert_eq!(
+            first_word("é aealp_check", &words),
+            Some(("é ".len(), "aealp_check"))
+        );
+    }
+
+    #[test]
+    fn a_path_is_folded_by_its_text_and_never_above_where_it_starts() {
+        for (path, expected) in [
+            ("a/b/../c", "a/c"),
+            ("a/./b/", "a/b"),
+            ("../..", "../.."),
+            ("a/../../..", "../.."),
+            ("../a/..", ".."),
+            ("/a/../..", "/"),
+            ("/x/y/../../z", "/z"),
+        ] {
+            assert_eq!(lexical(Path::new(path)), Path::new(expected), "{path}");
+        }
     }
 
     #[test]

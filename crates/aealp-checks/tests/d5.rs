@@ -1185,6 +1185,51 @@ fn a_target_path_through_a_link_to_the_first_crate_is_found_as_the_link() {
 }
 
 #[test]
+fn a_target_path_through_a_link_to_a_directory_above_both_crates_is_found_by_where_it_ends() {
+    let dir = scratch();
+    symlink("../..", second_file(dir.path(), "up")).unwrap();
+    let start = append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[lib]\npath = \"up/crates/aealp-check/src/lib.rs\"\n",
+    ) + 2;
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/Cargo.toml:{start}: [lib] path \"up/crates/aealp-check/src/lib.rs\" is inside the package aealp-check"),
+    );
+}
+
+#[test]
+fn a_source_file_that_a_target_names_outside_the_second_directory_is_read() {
+    let dir = scratch();
+    fs::create_dir_all(dir.path().join("crates/helper")).unwrap();
+    let helper = dir.path().join("crates/helper/lib.rs");
+    fs::write(&helper, "// helper\nuse aealp_check::validate;\n").unwrap();
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[lib]\npath = \"../helper/lib.rs\"\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/../helper/lib.rs:2: names aealp_check",
+    );
+    fs::write(
+        &helper,
+        "// helper\ninclude!(\"../aealp-check/src/lib.rs\");\n",
+    )
+    .unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/../helper/lib.rs:2: include! of \"../aealp-check/src/lib.rs\" reaches the package aealp-check",
+    );
+    fs::write(&helper, "// helper\n").unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+}
+
+#[test]
 fn a_build_script_in_the_first_crate_is_found() {
     let dir = scratch();
     let manifest = second_file(dir.path(), "Cargo.toml");
