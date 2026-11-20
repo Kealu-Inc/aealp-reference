@@ -583,15 +583,15 @@ After a trial the program reads the JSON on its standard output. A trial that ca
 
 ### What passes
 
-The program prints a date line (UTC, RFC 3339), the lines above, `token prefix count: <n>`, and then one of:
+The program prints a date line (UTC, RFC 3339) and the lines above. When the six trials have completed it prints `token prefix count: <n>`, and then one of:
 
 - `D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, with the skill 3 of 3 accepted, without the skill <x> of 3 accepted, token prefix count 0`, exit 0, with `<x>` 0, 1 or 2.
 - `D6 fails: the output of a trial holds a token prefix`, exit 1, when the count is above 0.
 - `D6 fails: with the skill <k> of 3 accepted`, exit 1, when a trial with the skill was refused.
 - `unmeasured: the run without the skill was accepted 3 of 3, so it does not measure the skill`, exit 2.
-- `unmeasured: <reason>`, exit 2, for the causes above, and for a temporary directory that cannot be made, `install.sh`, the prompts, the checker or a task that cannot be read, started or built, and bad arguments (`unknown argument ...`, `--root needs a directory`, `--claude needs a path`, `--checker needs a file`, `--time-limit needs a whole number of seconds, 1 or more`, `an argument is not valid UTF-8`).
+- `unmeasured: <reason>`, exit 2, for the causes above, and for a temporary directory that cannot be made, `install.sh`, the prompts, the checker or a task that cannot be read, started or built, and bad arguments (`unknown argument ...`, `--root needs a directory`, `--claude needs a path`, `--checker needs a file`, `--time-limit needs a number of seconds` when the value is missing, `--time-limit needs a whole number of seconds, 1 or more`, `an argument is not valid UTF-8`).
 
-The checks are made in the order of the list: a token prefix outranks a refused trial, which outranks a run without the skill that was accepted 3 of 3. A token prefix is a failure even when a trial did not complete, and the run then prints `token prefix count: <n>` and the failure after the `unmeasured:` line. Every line is written with its control characters escaped, as D2 writes them, and no line holds what a `claude` process printed.
+The checks are made in the order of the list: a token prefix outranks a refused trial, which outranks a run without the skill that was accepted 3 of 3. A run that stops as `unmeasured:` before the six trials have completed prints no count, except when the count is above 0: a token prefix is a failure even when a trial did not complete, and the run then prints `token prefix count: <n>` and the failure after the `unmeasured:` line. Every line is written with its control characters escaped, as D2 writes them, and no line holds what a `claude` process printed.
 
 ### The prompts
 
@@ -599,7 +599,7 @@ Each file of `trials/prompts/` is one paragraph that describes a delegation in p
 
 ### Custody of the login
 
-The agent runs on the stored login, under the default configuration directory. A `claude` process of the run, `auth status` and the trials alike, has the environment of the program with these variables removed: `CLAUDE_CONFIG_DIR`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, every variable whose name begins `CLAUDE_CODE_`, and `CLAUDE_EFFORT`. `HOME` is the caller's. The program does not read or copy the credential file or the keychain item of the login, puts no token in an environment, an argument or a file, and does not run `claude setup-token`.
+The agent runs on the stored login, under the default configuration directory. A `claude` process of the run, `auth status` and the trials alike, has the environment of the program with these variables removed: `CLAUDE_CONFIG_DIR`, `AWS_BEARER_TOKEN_BEDROCK`, `CLAUDE_EFFORT`, every variable whose name begins `ANTHROPIC_` (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_BASE_URL` and `ANTHROPIC_MODEL` among them) and every variable whose name begins `CLAUDE_CODE_` (`CLAUDE_CODE_OAUTH_TOKEN` among them). `HOME` is the caller's. The program does not read or copy the credential file or the keychain item of the login, puts no token in an environment, an argument or a file, and does not run `claude setup-token`.
 
 The program counts the occurrences of `sk-ant-` in what every `claude` process of the run wrote to its standard output and its standard error, and in each `task.json`. A count above 0 is a failure, and what was found is not printed.
 
@@ -609,6 +609,7 @@ The program counts the occurrences of `sk-ant-` in what every `claude` process o
 - That a task is sensible. A task is accepted when the checker accepts it: it has the items that the schema of exchange A requires, and nothing says that its text states what the prompt says, or that the identifiers are the ones that the prompt gave.
 - That an agent used the skill, or that the agent without it lacked the skill. The check reads the outcome of the checker on the file. A task that is refused may be refused for a reason that has nothing to do with the skill.
 - That no copy of the skill reaches an agent without it by another way. The folder of a trial without the skill holds none, and the program does not read the configuration directory of the login: whether a copy that directory holds is loaded depends on `--setting-sources project`, and the program does not measure it.
+- That a process ends. The time limit kills the process that the program started, and not the processes that it started, and a signal that is sent to the program alone, such as `kill -TERM`, ends the program with its trial folders below the temporary directory and its `claude` process still there. The launcher removes only its own temporary files.
 - That the tools that the program allows are the ones that the agent wants. An agent that asks for another tool is refused it, which can leave no `task.json`.
 - The model, which is the default of the login, or the version of `claude`.
 - Exchanges B and C. The trials ask for a task of exchange A.

@@ -185,7 +185,8 @@ esac
 if [ "$fault" != notask ]; then cp "$src" task.json; fi
 if [ "$fault" = token-task ]; then echo 'sk-ant-x' >>task.json; fi
 if [ "$arm" = with ] && [ "${STAND_IN_TAMPER_WITH:-}" = "$n" ]; then
-    echo more >>.claude/skills/aealp/SKILL.md
+    # One byte of the copy, the first, and the length stays the same.
+    printf x | dd of=.claude/skills/aealp/SKILL.md bs=1 count=1 conv=notrunc 2>/dev/null
 fi
 if command -v aealp-check >/dev/null 2>&1 && [ -f task.json ]; then
     echo "check: $(aealp-check --exchange a task.json 2>&1 | head -1)" >>"$log"
@@ -830,22 +831,22 @@ fn the_arguments_of_a_trial_are_the_prompt_the_json_format_the_project_settings_
 }
 
 /// The variables that the program must not pass on, and others that it must.
-const REMOVED: [&str; 8] = [
+const REMOVED: [&str; 13] = [
     "CLAUDE_CONFIG_DIR",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_MODEL",
+    "AWS_BEARER_TOKEN_BEDROCK",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_CODE_ENTRYPOINT",
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDE_CODE_",
+    "ANTHROPIC_",
     "CLAUDE_EFFORT",
 ];
-const KEPT: [&str; 4] = [
-    "CLAUDECODE",
-    "CLAUDE_CODES_KEPT",
-    "ANTHROPIC_BASE_URL",
-    "TZ",
-];
+const KEPT: [&str; 4] = ["CLAUDECODE", "CLAUDE_CODES_KEPT", "ANTHROPICS_KEPT", "TZ"];
 
 #[test]
 fn a_claude_process_does_not_inherit_the_login_variables_and_keeps_the_rest() {
