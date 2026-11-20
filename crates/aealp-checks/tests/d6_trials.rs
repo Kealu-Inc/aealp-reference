@@ -183,7 +183,10 @@ sleep)
     ;;
 esac
 if [ "$fault" != notask ]; then cp "$src" task.json; fi
-if [ "$fault" = token-task ]; then echo 'sk-ant-x' >>task.json; fi
+if [ "$fault" = token-task ]; then
+    # An added member, so that the task is still a JSON document.
+    sed '$s/^}$/,"note": "sk-ant-x"}/' task.json >task.tmp && mv task.tmp task.json
+fi
 if [ "$arm" = with ] && [ "${STAND_IN_TAMPER_WITH:-}" = "$n" ]; then
     # One byte of the copy, the first, and the length stays the same.
     printf x | dd of=.claude/skills/aealp/SKILL.md bs=1 count=1 conv=notrunc 2>/dev/null
@@ -1183,6 +1186,74 @@ fn what_an_agent_wrote_cannot_make_a_line_of_its_own() {
         .text
         .lines()
         .all(|line| !line.chars().any(char::is_control)));
+}
+
+#[test]
+fn a_checker_that_gives_no_judgement_is_unmeasured_in_either_arm_and_the_run_never_passes() {
+    // The stand-in checker finds the arm of a task by the skill folder beside it. In the arm it is
+    // not asked to break in, it judges as the real checker does: it accepts a task of an agent that
+    // has the skill and refuses one of an agent that has not.
+    for (arm, body, why) in [
+        ("with", "exit 2", "it exited 2, which is no judgement"),
+        ("with", "exit 101", "it exited 101, which is no judgement"),
+        ("with", "kill -9 $$", "it was ended by a signal"),
+        (
+            "with",
+            "echo accepted; exit 1",
+            "it exited 1 and printed no refusal",
+        ),
+        (
+            "with",
+            "echo accepted; exit 3",
+            "it exited 3, which is no judgement",
+        ),
+        ("without", "exit 2", "it exited 2, which is no judgement"),
+        (
+            "without",
+            "exit 101",
+            "it exited 101, which is no judgement",
+        ),
+        ("without", "kill -9 $$", "it was ended by a signal"),
+        (
+            "without",
+            "echo accepted; exit 1",
+            "it exited 1 and printed no refusal",
+        ),
+        (
+            "without",
+            "exit 0",
+            "it exited 0 and did not print accepted",
+        ),
+    ] {
+        let mut case = Case::new();
+        let fake = case.stand_in.dir.path().join("checker");
+        write(
+            &fake,
+            &format!(
+                "#!/bin/sh\nif [ -d .claude/skills/aealp ]; then arm=with; else arm=without; fi\nif [ \"$arm\" = {arm} ]; then {body}; fi\nif [ \"$arm\" = with ]; then echo accepted; exit 0; fi\necho 'refused: missing X'\nexit 1\n"
+            ),
+            0o755,
+        );
+        case.args = vec!["--checker".into(), fake.to_str().unwrap().into()];
+        let run = case.run();
+        let label = format!("{arm} {body}");
+        assert_eq!(run.code, 2, "{label}: {}", run.report());
+        assert_eq!(
+            run.last(),
+            format!("unmeasured: the checker gave no verdict on the task of trial {arm} 1: {why}"),
+            "{label}"
+        );
+        assert!(
+            !run.text.lines().any(|line| line.starts_with("D6 passes")),
+            "{label}: {}",
+            run.report()
+        );
+        // The run stops at that trial: the stand-in claude was asked once for the login, and then
+        // for the trials up to it.
+        let calls = if arm == "with" { 2 } else { 5 };
+        assert_eq!(case.stand_in.calls().len(), calls, "{label}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{label}");
+    }
 }
 
 #[test]

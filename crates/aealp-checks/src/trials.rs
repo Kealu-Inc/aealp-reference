@@ -35,8 +35,8 @@
 //! is passed.
 //!
 //! Exit 0: passes. Exit 1: fails. Exit 2: unmeasured: not logged in, `claude` cannot be run, a trial
-//! did not complete, the run without the skill was accepted 3 of 3, or something else could not be
-//! read, started or made. A token prefix is a failure that is reported even when something else could
+//! did not complete, the checker gave no judgement on a task, the run without the skill was accepted
+//! 3 of 3, or something else could not be read, started or made. A token prefix is a failure that is reported even when something else could
 //! not be measured.
 //!
 //! Every line is written with its control characters escaped ([`crate::escape_controls`]), and no
@@ -498,17 +498,23 @@ fn failed_step(lines: &[String]) -> Option<u32> {
         .ok()
 }
 
-/// The reason of the first line of what the checker printed that refuses a record, without the word
-/// `refused:` that the line begins with, or a sentence about its exit status when it printed none.
-fn refusal_reason(code: Option<i32>, stdout: &str) -> String {
+/// What the checker said about a task, or why it said nothing that is a judgement. Exit 0 with the
+/// line `accepted` is an acceptance. Exit 1 with a line `refused: <reason>` is a refusal, and its
+/// reason is the first such line without its first word. Every other result is no judgement: exit 2
+/// (the checker judged nothing), a crash, a signal, exit 0 without `accepted` and exit 1 without a
+/// refusal.
+fn judgement(code: Option<i32>, stdout: &str) -> Result<Verdict, String> {
     let refusal = stdout
         .lines()
         .find_map(|line| line.strip_prefix("refused: "))
         .filter(|reason| !reason.trim().is_empty());
-    match (refusal, code) {
-        (Some(reason), _) => reason.to_owned(),
-        (None, Some(code)) => format!("the checker printed no refusal and exited {code}"),
-        (None, None) => "the checker printed no refusal and was ended by a signal".to_owned(),
+    match (code, refusal) {
+        (Some(0), _) if stdout.trim_end() == "accepted" => Ok(Verdict::Accepted),
+        (Some(1), Some(reason)) => Ok(Verdict::Refused(reason.to_owned())),
+        (Some(0), _) => Err("it exited 0 and did not print accepted".to_owned()),
+        (Some(1), None) => Err("it exited 1 and printed no refusal".to_owned()),
+        (Some(code), _) => Err(format!("it exited {code}, which is no judgement")),
+        (None, _) => Err("it was ended by a signal".to_owned()),
     }
 }
 
@@ -769,12 +775,20 @@ impl Run<'_> {
             Some(true) => return Err(did_not_complete(arm, n, "agent error")),
             Some(false) => {}
         }
-        self.judge(folder, &tools.checker)
+        self.judge(arm, n, folder, &tools.checker)
     }
 
-    /// The task of a trial that completed: accepted when the checker prints `accepted` and exits 0. A
-    /// trial that left no task, or a task that is not a file, is refused.
-    fn judge(&mut self, folder: &Path, checker: &Path) -> Result<Verdict, Stop> {
+    /// The task of trial `n` of `arm`, which completed: accepted when the checker prints `accepted` and
+    /// exits 0, refused when it exits 1 and prints a refusal. A trial that left no task, or a task that
+    /// is not a file, is refused without asking the checker. Any other result of the checker is
+    /// unmeasured.
+    fn judge(
+        &mut self,
+        arm: Arm,
+        n: usize,
+        folder: &Path,
+        checker: &Path,
+    ) -> Result<Verdict, Stop> {
         let task = folder.join("task.json");
         match fs::symlink_metadata(&task) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -804,11 +818,12 @@ impl Run<'_> {
             return unmeasured("cannot run the checker: it did not end");
         };
         let out = String::from_utf8_lossy(&ran.stdout);
-        if status.code() == Some(0) && out.trim_end() == "accepted" {
-            Ok(Verdict::Accepted)
-        } else {
-            Ok(Verdict::Refused(refusal_reason(status.code(), &out)))
-        }
+        judgement(status.code(), &out).or_else(|why| {
+            unmeasured(format!(
+                "the checker gave no verdict on the task of trial {} {n}: {why}",
+                arm.word()
+            ))
+        })
     }
 
     fn report_trial(&mut self, arm: Arm, n: usize, verdict: &Verdict) {
@@ -1298,31 +1313,57 @@ mod tests {
     #[test]
     fn the_reason_of_a_refusal_is_the_first_refused_line_without_its_first_word() {
         assert_eq!(
-            refusal_reason(
+            judgement(
                 Some(1),
                 "refused: missing A2 task ID\nrefused: missing A6 x\n"
             ),
-            "missing A2 task ID"
+            Ok(Verdict::Refused("missing A2 task ID".to_owned()))
         );
         assert_eq!(
-            refusal_reason(
+            judgement(
                 Some(1),
                 "note\nrefused: invalid A1 protocol version: expected the value \"0.1\"\n"
             ),
-            "invalid A1 protocol version: expected the value \"0.1\""
+            Ok(Verdict::Refused(
+                "invalid A1 protocol version: expected the value \"0.1\"".to_owned()
+            ))
         );
-        assert_eq!(
-            refusal_reason(Some(2), ""),
-            "the checker printed no refusal and exited 2"
-        );
-        assert_eq!(
-            refusal_reason(Some(1), "accepted\n"),
-            "the checker printed no refusal and exited 1"
-        );
-        assert_eq!(
-            refusal_reason(None, "refused: \n"),
-            "the checker printed no refusal and was ended by a signal"
-        );
+        assert_eq!(judgement(Some(0), "accepted\n"), Ok(Verdict::Accepted));
+    }
+
+    #[test]
+    fn a_result_of_the_checker_that_is_not_accepted_or_refused_is_no_judgement() {
+        for (code, out, why) in [
+            (Some(2), "", "it exited 2, which is no judgement"),
+            (
+                Some(101),
+                "refused: x\n",
+                "it exited 101, which is no judgement",
+            ),
+            (Some(127), "", "it exited 127, which is no judgement"),
+            (None, "accepted\n", "it was ended by a signal"),
+            (None, "refused: x\n", "it was ended by a signal"),
+            (Some(0), "", "it exited 0 and did not print accepted"),
+            (
+                Some(0),
+                "accept\n",
+                "it exited 0 and did not print accepted",
+            ),
+            (
+                Some(0),
+                "refused: x\n",
+                "it exited 0 and did not print accepted",
+            ),
+            (Some(1), "accepted\n", "it exited 1 and printed no refusal"),
+            (Some(1), "refused: \n", "it exited 1 and printed no refusal"),
+            (Some(1), "", "it exited 1 and printed no refusal"),
+        ] {
+            assert_eq!(
+                judgement(code, out),
+                Err(why.to_owned()),
+                "{code:?} {out:?}"
+            );
+        }
     }
 
     #[test]
@@ -1367,7 +1408,7 @@ mod tests {
             lines: Vec::new(),
             tokens: 0,
         };
-        let verdict = run.judge(&folder, &checker);
+        let verdict = run.judge(Arm::Without, 2, &folder, &checker);
         (verdict, run.tokens, scratch)
     }
 
@@ -1390,26 +1431,32 @@ mod tests {
     }
 
     #[test]
-    fn a_checker_that_does_not_say_accepted_and_exit_0_has_not_accepted() {
-        for (body, reason) in [
+    fn a_checker_that_gives_no_judgement_leaves_the_task_unmeasured_and_names_the_arm_and_the_trial(
+    ) {
+        for (body, why) in [
             (
                 "echo accepted; exit 1",
-                "the checker printed no refusal and exited 1",
+                "it exited 1 and printed no refusal",
             ),
             (
                 "echo accept; exit 0",
-                "the checker printed no refusal and exited 0",
+                "it exited 0 and did not print accepted",
             ),
             (
                 "echo error >&2; exit 2",
-                "the checker printed no refusal and exited 2",
+                "it exited 2, which is no judgement",
             ),
-            ("exit 0", "the checker printed no refusal and exited 0"),
+            ("exit 0", "it exited 0 and did not print accepted"),
+            ("exit 101", "it exited 101, which is no judgement"),
+            ("kill -9 $$", "it was ended by a signal"),
         ] {
             let (verdict, _, _scratch) = judged(Some("{}"), body);
+            let Err(Stop::Unmeasured(reason)) = verdict else {
+                panic!("{body}: {verdict:?}");
+            };
             assert_eq!(
-                verdict.unwrap(),
-                Verdict::Refused(reason.to_owned()),
+                reason,
+                format!("the checker gave no verdict on the task of trial without 2: {why}"),
                 "{body}"
             );
         }
@@ -1457,7 +1504,7 @@ mod tests {
             tokens: 0,
         };
         assert_eq!(
-            run.judge(&folder, &checker).unwrap(),
+            run.judge(Arm::With, 1, &folder, &checker).unwrap(),
             Verdict::Refused("task.json is not a regular file".to_owned())
         );
         assert_eq!(run.tokens, 0);
@@ -1481,7 +1528,9 @@ mod tests {
             lines: Vec::new(),
             tokens: 0,
         };
-        let Err(Stop::Unmeasured(reason)) = run.judge(&folder, &scratch.path().join("none")) else {
+        let Err(Stop::Unmeasured(reason)) =
+            run.judge(Arm::With, 1, &folder, &scratch.path().join("none"))
+        else {
             panic!("a checker that cannot be started is unmeasured");
         };
         assert!(reason.starts_with("cannot run the checker: "), "{reason}");
