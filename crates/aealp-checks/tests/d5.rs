@@ -832,6 +832,102 @@ fn the_first_dependency_in_the_file_is_the_one_that_is_named() {
     );
 }
 
+// A dependency that the second manifest takes over from the workspace.
+
+/// The second manifest of a copy whose root has the workspace `workspace`, with `inheriting`
+/// appended to it. The stand-in manifest is a workspace root of its own, so the line is removed.
+fn scratch_in_workspace(workspace: &str, inheriting: &str) -> (tempfile::TempDir, usize) {
+    let dir = scratch();
+    fs::write(dir.path().join("Cargo.toml"), workspace).unwrap();
+    let manifest = second_file(dir.path(), "Cargo.toml");
+    replace(&manifest, "[workspace]\n", "");
+    let start = append(&manifest, &format!("\n{inheriting}")) + 1;
+    (dir, start)
+}
+
+#[test]
+fn a_dependency_taken_over_from_a_workspace_entry_that_renames_the_first_package_is_found() {
+    let (dir, start) = scratch_in_workspace(
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nfirst = { package = \"aealp-check\", path = \"crates/aealp-check\" }\n",
+        "[dependencies]\nfirst.workspace = true\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/Cargo.toml:{}: [dependencies] key first takes the entry of the workspace: Cargo.toml:5: [workspace.dependencies] key first renames the package aealp-check (package = \"aealp-check\")", start + 1),
+    );
+}
+
+#[test]
+fn a_dependency_taken_over_from_a_workspace_entry_with_a_path_into_the_first_crate_is_found() {
+    let (dir, start) = scratch_in_workspace(
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nfirst = { path = \"crates/aealp-check\" }\n",
+        "[dev-dependencies]\nfirst = { workspace = true }\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/Cargo.toml:{}: [dev-dependencies] key first takes the entry of the workspace: Cargo.toml:5: [workspace.dependencies] key first has the path \"crates/aealp-check\", which is inside the package aealp-check", start + 1),
+    );
+}
+
+#[test]
+fn a_dependency_taken_over_from_the_workspace_that_the_package_names_is_found() {
+    let (dir, start) = scratch_in_workspace(
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nfirst = { package = \"aealp-checks\", path = \"crates/aealp-checks\" }\n",
+        "[target.'cfg(unix)'.dependencies]\nfirst.workspace = true\n",
+    );
+    let manifest = second_file(dir.path(), "Cargo.toml");
+    replace(
+        &manifest,
+        "[package]\nname = \"aealp-second-stand-in\"",
+        "[package]\nname = \"aealp-second-stand-in\"\nworkspace = \"../..\"",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/Cargo.toml:{}: [target.'cfg(unix)'.dependencies] key first takes the entry of the workspace: Cargo.toml:5: [workspace.dependencies] key first renames the package aealp-checks (package = \"aealp-checks\")", start + 2),
+    );
+}
+
+#[test]
+fn a_dependency_taken_over_from_a_workspace_entry_on_another_package_is_no_finding() {
+    let (dir, _) = scratch_in_workspace(
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nserde_json = \"1\"\nfirst = { path = \"crates/aealp-check\" }\n",
+        "[dependencies]\nserde_json.workspace = true\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
+}
+
+#[test]
+fn a_workspace_manifest_that_is_not_toml_is_unmeasured_when_the_second_manifest_takes_over_from_it()
+{
+    let (dir, _) = scratch_in_workspace(
+        "[workspace\nmembers = \n",
+        "[dependencies]\nfirst.workspace = true\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    assert_eq!(run.unmeasured().len(), 1, "{}", run.text());
+    assert!(
+        run.unmeasured()[0].starts_with("unmeasured: Cargo.toml is not valid TOML: "),
+        "{}",
+        run.text()
+    );
+}
+
+#[test]
+fn a_workspace_manifest_that_is_not_toml_is_not_read_when_nothing_is_taken_over() {
+    let dir = scratch();
+    fs::write(dir.path().join("Cargo.toml"), "[workspace\nmembers = \n").unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
+}
+
 // The source files refer to the first crate.
 
 /// Appends `text` to a file of the second crate and expects the failure that names the file, the
@@ -1022,6 +1118,98 @@ fn a_symbolic_link_into_the_first_crate_is_found() {
         &run,
         "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/src/shared.rs is a symbolic link into the package aealp-check",
     );
+}
+
+/// Appends `snippet` to the second manifest and expects the failure that names the line that
+/// `key_line` lines below the first line of the snippet, and `tail`.
+fn assert_target(snippet: &str, key_line: usize, tail: &str) {
+    let dir = scratch();
+    let start = append(
+        &second_file(dir.path(), "Cargo.toml"),
+        &format!("\n{snippet}"),
+    ) + 1;
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!(
+            "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/Cargo.toml:{}: {tail}",
+            start + key_line
+        ),
+    );
+}
+
+#[test]
+fn a_library_whose_path_is_the_source_of_the_first_crate_is_found() {
+    assert_target(
+        "[lib]\nname = \"second\"\npath = \"../aealp-check/src/lib.rs\"\n",
+        2,
+        "[lib] path \"../aealp-check/src/lib.rs\" is inside the package aealp-check",
+    );
+}
+
+#[test]
+fn a_binary_a_test_a_benchmark_and_an_example_with_a_path_into_the_checks_crate_are_found() {
+    for kind in ["bin", "test", "bench", "example"] {
+        assert_target(
+            &format!("[[{kind}]]\nname = \"x\"\npath = \"../aealp-checks/src/lib.rs\"\n"),
+            2,
+            &format!(
+                "[[{kind}]] path \"../aealp-checks/src/lib.rs\" is inside the package aealp-checks"
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_target_path_that_goes_into_the_second_crate_and_out_to_the_first_is_found() {
+    assert_target(
+        "[lib]\npath = \"src/../../aealp-check/src/lib.rs\"\n",
+        1,
+        "[lib] path \"src/../../aealp-check/src/lib.rs\" is inside the package aealp-check",
+    );
+}
+
+#[test]
+fn a_target_path_through_a_link_to_the_first_crate_is_found_as_the_link() {
+    let dir = scratch();
+    symlink("../aealp-check", second_file(dir.path(), "first")).unwrap();
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[lib]\npath = \"first/src/lib.rs\"\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/first is a symbolic link into the package aealp-check",
+    );
+}
+
+#[test]
+fn a_build_script_in_the_first_crate_is_found() {
+    let dir = scratch();
+    let manifest = second_file(dir.path(), "Cargo.toml");
+    replace(
+        &manifest,
+        "[package]\nname = \"aealp-second-stand-in\"",
+        "[package]\nname = \"aealp-second-stand-in\"\nbuild = \"../aealp-check/build.rs\"",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/Cargo.toml:3: [package] build \"../aealp-check/build.rs\" is inside the package aealp-check",
+    );
+}
+
+#[test]
+fn a_target_with_a_path_inside_the_second_crate_or_in_the_schemas_is_no_reference() {
+    let dir = scratch();
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[lib]\npath = \"src/lib.rs\"\n\n[[test]]\nname = \"t\"\npath = \"../../schemas/t.rs\"\n\n[[bin]]\nname = false\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
 }
 
 #[test]

@@ -363,10 +363,14 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> Readings {
     if let Some(manifest) = &manifest {
         readings.rust = rust_reading(manifest, root, dir, &tree);
         readings.package = package_name(manifest).map(|(name, _)| name.to_owned());
-        readings.manifest = manifest_reading(manifest, dir, &protected);
+        readings.manifest = manifest_reading(manifest, root, dir, &protected, found);
     }
     readings.separate = separate_reading(root, dir, manifest.as_ref(), &protected);
-    readings.source = source_reading(root, dir, &tree, &protected, found);
+    readings.source = source_reading(root, dir, &tree, &protected, found).or_else(|| {
+        manifest
+            .as_ref()
+            .and_then(|manifest| target_reading(manifest, dir, &protected))
+    });
     readings
 }
 
@@ -457,6 +461,23 @@ fn package_name<'x>(manifest: &'x Manifest<'_>) -> Option<(&'x str, usize)> {
 fn same_name(a: &str, b: &str) -> bool {
     a.replace('-', "_")
         .eq_ignore_ascii_case(&b.replace('-', "_"))
+}
+
+/// The path with its `.` and `..` components folded by their text, with no look at the disk.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(part.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// The path with its `.` and `..` components and the symbolic links on its way resolved as far as it
@@ -685,13 +706,18 @@ fn named<'p>(protected: &'p [Protected], key: &str, replace: bool) -> Option<&'p
 }
 
 /// The first no of the reading of the manifest: the dependency of the second manifest on the first
-/// package or on the package of the repository checks that stands first in the file.
+/// package or on the package of the repository checks that stands first in the file. A dependency
+/// that the manifest takes over from the workspace with `workspace = true` is the entry of the same
+/// key in `[workspace.dependencies]` of the manifest of the workspace.
 fn manifest_reading(
     manifest: &Manifest<'_>,
+    root: &Path,
     dir: &Path,
     protected: &[Protected],
+    found: &mut Findings,
 ) -> Option<String> {
     let mut hits: Vec<(usize, String)> = Vec::new();
+    let mut inheriting = Vec::new();
     for DependencyTable {
         label,
         table,
@@ -702,11 +728,194 @@ fn manifest_reading(
             hits.extend(dependency_hit(
                 &label, key, value, replace, dir, protected, manifest,
             ));
+            let inherits = value
+                .get_ref()
+                .as_table()
+                .and_then(|entry| entry.get("workspace"))
+                .and_then(|flag| flag.get_ref().as_bool());
+            if inherits == Some(true) && !replace {
+                inheriting.push((label.clone(), key));
+            }
         }
+    }
+    if !inheriting.is_empty() {
+        hits.extend(inherited_hits(
+            &inheriting,
+            manifest,
+            root,
+            dir,
+            protected,
+            found,
+        ));
     }
     hits.into_iter()
         .min_by_key(|(offset, _)| *offset)
         .map(|(_, hit)| format!("the second manifest depends on the first crate: {hit}"))
+}
+
+/// The manifest of the workspace of the second crate and its text: the directory that `workspace`
+/// of the package names, or the first manifest with a `[workspace]` in the directories above the
+/// second crate, up to the root. A manifest that cannot be parsed counts as one, so that it is
+/// reported. A second manifest with a `[workspace]` of its own is the root of
+/// its workspace, and its `[workspace.dependencies]` is read with the rest of it.
+fn workspace_manifest(
+    manifest: &Manifest<'_>,
+    root: &Path,
+    dir: &Path,
+    found: &mut Findings,
+) -> Option<(PathBuf, String)> {
+    if sub_table(&manifest.doc, "workspace").is_some() {
+        return None;
+    }
+    let explicit = sub_table(&manifest.doc, "package")
+        .and_then(|package| package.get("workspace"))
+        .and_then(string_of);
+    let candidates: Vec<PathBuf> = match explicit {
+        Some(text) => vec![lexical(&dir.join(text)).join("Cargo.toml")],
+        None => {
+            let top = resolve(root);
+            let mut list = Vec::new();
+            for ancestor in dir.ancestors().skip(1) {
+                list.push(ancestor.join("Cargo.toml"));
+                if resolve(ancestor) == top {
+                    break;
+                }
+            }
+            list
+        }
+    };
+    for path in candidates {
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                let is_workspace = explicit.is_some()
+                    || DeTable::parse(&text)
+                        .map_or(true, |doc| doc.get_ref().get("workspace").is_some());
+                if is_workspace {
+                    return Some((path, text));
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => found
+                .unmeasured
+                .push(format!("cannot read {}: {e}", under(root, &path))),
+        }
+    }
+    None
+}
+
+/// The dependencies of `inheriting`, a table label and a key each, whose entry of the same key in
+/// `[workspace.dependencies]` is the first package or the package of the repository checks, with the
+/// offset of the key in the second manifest.
+fn inherited_hits(
+    inheriting: &[(String, &Spanned<DeString<'_>>)],
+    manifest: &Manifest<'_>,
+    root: &Path,
+    dir: &Path,
+    protected: &[Protected],
+    found: &mut Findings,
+) -> Vec<(usize, String)> {
+    let Some((path, text)) = workspace_manifest(manifest, root, dir, found) else {
+        return Vec::new();
+    };
+    let workspace = match parse_manifest(&under(root, &path), &text) {
+        Ok(workspace) => workspace,
+        Err(why) => {
+            found.unmeasured.push(why);
+            return Vec::new();
+        }
+    };
+    let Some(table) = sub_table(&workspace.doc, "workspace")
+        .and_then(|section| sub_table(section, "dependencies"))
+    else {
+        return Vec::new();
+    };
+    let workspace_dir = path.parent().unwrap_or(dir);
+    let mut hits = Vec::new();
+    for (label, key) in inheriting {
+        for (entry_key, value) in table.iter() {
+            if text_of(entry_key) != text_of(key) {
+                continue;
+            }
+            let hit = dependency_hit(
+                "workspace.dependencies",
+                entry_key,
+                value,
+                false,
+                workspace_dir,
+                protected,
+                &workspace,
+            );
+            if let Some((_, hit)) = hit {
+                let offset = key.span().start;
+                hits.push((
+                    offset,
+                    format!(
+                        "{}: [{label}] key {} takes the entry of the workspace: {hit}",
+                        manifest.at(offset),
+                        escape_name(text_of(key))
+                    ),
+                ));
+            }
+        }
+    }
+    hits
+}
+
+/// The first no of the reading of the files that the manifest names: the `path` of the library, of
+/// a binary, a test, a benchmark or an example, and `build`, when it lies inside the directory of
+/// the first package or of the package of the repository checks. A path that stands under the
+/// second directory by its text is not read: the walk of that directory reads what is there.
+fn target_reading(manifest: &Manifest<'_>, dir: &Path, protected: &[Protected]) -> Option<String> {
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    let mut check = |label: &str, value: Option<&Spanned<DeValue<'_>>>| {
+        let Some(value) = value else {
+            return;
+        };
+        let Some(text) = string_of(value) else {
+            return;
+        };
+        // A file of the second directory is read with the tree, and the reading of a separate crate
+        // says where that directory stands.
+        let path = dir.join(text);
+        if lexical(&path).starts_with(lexical(dir)) {
+            return;
+        }
+        if let Some(package) = holding(protected, &path) {
+            let offset = value.span().start;
+            hits.push((
+                offset,
+                format!(
+                    "{}: {label} \"{}\" is inside the package {}",
+                    manifest.at(offset),
+                    escape_name(text),
+                    package.name
+                ),
+            ));
+        }
+    };
+    check(
+        "[package] build",
+        sub_table(&manifest.doc, "package").and_then(|package| package.get("build")),
+    );
+    check(
+        "[lib] path",
+        sub_table(&manifest.doc, "lib").and_then(|lib| lib.get("path")),
+    );
+    for kind in ["bin", "test", "bench", "example"] {
+        let entries = manifest
+            .doc
+            .get(kind)
+            .and_then(|value| value.get_ref().as_array());
+        for entry in entries.into_iter().flatten() {
+            let path = entry.get_ref().as_table().and_then(|t| t.get("path"));
+            check(&format!("[[{kind}]] path"), path);
+        }
+    }
+    hits.into_iter()
+        .min_by_key(|(offset, _)| *offset)
+        .map(|(_, hit)| {
+            format!("the second program refers to the source of the first crate: {hit}")
+        })
 }
 
 /// What is wrong with one dependency, with the offset of the key, the rename or the path that says

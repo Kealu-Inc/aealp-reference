@@ -100,7 +100,8 @@ fn an_empty_object_is_refused_for_a_handoff_and_names_what_a_handoff_adds() {
 }
 
 #[test]
-fn faults_in_several_places_each_give_a_line_and_the_same_fault_in_two_entries_gives_one() {
+fn faults_in_several_places_each_give_a_line_and_the_same_fault_in_two_entries_gives_a_line_for_each(
+) {
     let mut record = load("exchange-a/accepted/task-original.json");
     record["record_id"] = json!("has a space");
     record["requirements"][0]["text"] = json!("  ");
@@ -110,6 +111,7 @@ fn faults_in_several_places_each_give_a_line_and_the_same_fault_in_two_entries_g
     let expected = "\
 refused: missing A5 immutable version reference or digest (empty)
 refused: invalid A1 record ID: does not match the pattern ^\\S+$
+refused: invalid A6 individually identified requirements: requirement text: does not match the pattern \\S
 refused: invalid A6 individually identified requirements: requirement text: does not match the pattern \\S
 ";
     assert_eq!(stdout, expected);
