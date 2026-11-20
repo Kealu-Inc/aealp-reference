@@ -57,3 +57,20 @@ pub fn first_program(name: &str) -> PathBuf {
     })
     .clone()
 }
+
+/// The file `cargo build` writes is gone for a moment each time it runs. The copy stays where it
+/// is: with the built file moved aside, the copy still starts and prints its usage.
+#[test]
+fn the_copy_of_the_checker_starts_while_the_built_file_is_gone() {
+    let copy = first_program("launcher-support");
+    let _building = building();
+    let built = build_cli(&repo()).expect("the checker builds");
+    assert_ne!(copy, built, "the copy is the built file itself");
+    let aside = built.with_extension("aside");
+    fs::rename(&built, &aside).unwrap();
+    let output = Command::new(&copy).arg("--help").output();
+    fs::rename(&aside, &built).unwrap();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("usage: aealp-check"));
+}
