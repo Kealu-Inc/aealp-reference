@@ -200,8 +200,7 @@ fn read_run(output: &Output) -> Run {
 /// The program `d5` on `root`, with the real checker as the first program and the environment
 /// that the stand-in needs. `second` is the second program as an executable, or `None` for D5 to
 /// build the crate of the root.
-fn run_with(root: &Path, second: Option<&Path>, more: &[&OsStr]) -> Run {
-    let _in_use = checker_in_use();
+fn d5_command(root: &Path, second: Option<&Path>, more: &[&OsStr]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_d5"));
     command
         .arg("--root")
@@ -215,7 +214,24 @@ fn run_with(root: &Path, second: Option<&Path>, more: &[&OsStr]) -> Run {
     if let Some(second) = second {
         command.arg("--second-bin").arg(second);
     }
-    read_run(&command.output().unwrap())
+    command
+}
+
+fn run_with(root: &Path, second: Option<&Path>, more: &[&OsStr]) -> Run {
+    let _in_use = checker_in_use();
+    read_run(&d5_command(root, second, more).output().unwrap())
+}
+
+/// D5 building the second crate of the root, with `cargo` as the program that D5 starts to build:
+/// D5 takes it from the variable `CARGO`.
+fn run_with_cargo(root: &Path, cargo: &Path) -> Run {
+    let _in_use = checker_in_use();
+    read_run(
+        &d5_command(root, None, &[])
+            .env("CARGO", cargo)
+            .output()
+            .unwrap(),
+    )
 }
 
 /// D5 with the stand-in that is built once: for the readings.
@@ -264,6 +280,40 @@ fn assert_fails_with(run: &Run, line: &str) {
     assert_eq!(run.fails(), [line], "{}", run.text());
     assert!(run.unmeasured().is_empty(), "{}", run.text());
     assert!(!run.passed(), "{}", run.text());
+}
+
+/// A path whose mode is 000. The mode is given back when the guard is dropped, so that the scratch
+/// directory can be removed whatever the test did.
+struct Unreadable {
+    path: PathBuf,
+    mode: u32,
+}
+
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.mode));
+    }
+}
+
+/// Makes `path`, a file or a directory, unreadable by mode 000. A user for whom that does not deny
+/// reading, root, cannot run the test, which fails and says so and is never skipped.
+fn make_unreadable(path: &Path) -> Unreadable {
+    let mode = fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    let guard = Unreadable {
+        path: path.to_path_buf(),
+        mode,
+    };
+    let readable = if path.is_dir() {
+        fs::read_dir(path).is_ok()
+    } else {
+        fs::read(path).is_ok()
+    };
+    assert!(
+        !readable,
+        "this test needs a user for whom mode 000 denies reading; it cannot run as root"
+    );
+    guard
 }
 
 // The passing copy, and what D5 prints for it.
@@ -462,6 +512,61 @@ fn a_second_crate_without_a_rust_file_is_not_rust() {
     assert_fails_with(
         &run,
         "D5 fails: the second program is not Rust: no .rs file under crates/aealp-second-check",
+    );
+}
+
+/// A `cargo` in a directory of its own that appends its arguments to the file `calls` and exits 1.
+fn logging_cargo(tools: &Path) -> (PathBuf, PathBuf) {
+    let calls = tools.join("calls");
+    let cargo = tools.join("cargo");
+    fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho 'the logging cargo ran' >&2\nexit 1\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    (cargo, calls)
+}
+
+#[test]
+fn a_second_crate_that_is_not_rust_is_not_built() {
+    let tools = tempfile::tempdir().unwrap();
+    let (cargo, calls) = logging_cargo(tools.path());
+    // A package with a name and no .rs file: the reading of Rust says no, and no build starts.
+    let dir = scratch();
+    fs::remove_file(second_file(dir.path(), "src/main.rs")).unwrap();
+    let run = run_with_cargo(dir.path(), &cargo);
+    let line =
+        "D5 fails: the second program is not Rust: no .rs file under crates/aealp-second-check";
+    assert_fails_with(&run, line);
+    assert_eq!(run.lines[0], line, "{}", run.text());
+    assert!(
+        !calls.exists(),
+        "D5 started a build of a second program that is not Rust: {}",
+        fs::read_to_string(&calls).unwrap_or_default()
+    );
+    // The same cargo is started for a second crate that is Rust, so that the missing file of calls
+    // above is not a fault of the logging.
+    let dir = scratch();
+    let run = run_with_cargo(dir.path(), &cargo);
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert_eq!(
+        run.unmeasured(),
+        ["unmeasured: cannot build the second program: cargo build exited 1: the logging cargo ran"],
+        "{}",
+        run.text()
+    );
+    let logged = read(&calls);
+    assert_eq!(logged.lines().count(), 1, "{logged}");
+    assert!(
+        logged.starts_with("build -q --message-format=json --manifest-path ")
+            && logged
+                .trim_end()
+                .ends_with("crates/aealp-second-check/Cargo.toml"),
+        "{logged}"
     );
 }
 
@@ -1193,6 +1298,22 @@ fn a_manifest_below_the_second_directory_that_is_not_toml_is_unmeasured() {
     );
 }
 
+#[test]
+fn a_directory_below_the_second_directory_that_cannot_be_read_is_unmeasured_and_never_a_pass() {
+    let dir = scratch();
+    let locked = second_file(dir.path(), "src/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("x.rs"), "// x\n").unwrap();
+    let _restore = make_unreadable(&locked);
+    let error = fs::read_dir(&locked).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let said = format!("unmeasured: cannot read crates/aealp-second-check/src/locked: {error}");
+    assert_eq!(run.unmeasured(), [said.as_str()], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
+}
+
 // The source files refer to the first crate.
 
 /// Appends `text` to a file of the second crate and expects the failure that names the file, the
@@ -1546,6 +1667,52 @@ fn a_source_file_that_a_target_names_outside_the_second_directory_is_read() {
     fs::write(&helper, "// helper\n").unwrap();
     let run = run_prebuilt(dir.path());
     assert_eq!(run.code, 0, "{}", run.text());
+}
+
+#[test]
+fn a_file_inside_a_package_of_the_repository_that_a_target_names_is_not_read_and_its_key_is() {
+    // The binary of the second manifest is the main file of the first crate or of the crate of the
+    // checks, which exists here and names its own crate. The file is not read as the files that a
+    // manifest names are: the failure is the key of the manifest, and the file is not named.
+    for krate in ["aealp-check", "aealp-checks"] {
+        let dir = scratch();
+        let main = dir.path().join("crates").join(krate).join("src/main.rs");
+        fs::create_dir_all(main.parent().unwrap()).unwrap();
+        fs::write(&main, "// the crate itself\nuse aealp_check::validate;\n").unwrap();
+        let start = append(
+            &second_file(dir.path(), "Cargo.toml"),
+            &format!("\n[[bin]]\nname = \"x\"\npath = \"../{krate}/src/main.rs\"\n"),
+        );
+        let run = run_prebuilt(dir.path());
+        assert_fails_with(
+            &run,
+            &format!(
+                "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/Cargo.toml:{}: [[bin]] path \"../{krate}/src/main.rs\" is inside the package {krate}",
+                start + 3
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_file_inside_the_second_directory_that_a_target_names_by_another_path_is_read_once() {
+    // The walk of the second directory has read the file, so it is not added again under the path
+    // that the manifest spells: a file that cannot be read is said once.
+    let dir = scratch();
+    let file = second_file(dir.path(), "src/extra.rs");
+    fs::write(&file, "// extra\n").unwrap();
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[[bin]]\nname = \"x\"\npath = \"../aealp-second-check/src/extra.rs\"\n",
+    );
+    let _restore = make_unreadable(&file);
+    let error = fs::read(&file).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let said = format!("unmeasured: cannot read crates/aealp-second-check/src/extra.rs: {error}");
+    assert_eq!(run.unmeasured(), [said.as_str()], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
 }
 
 #[test]
