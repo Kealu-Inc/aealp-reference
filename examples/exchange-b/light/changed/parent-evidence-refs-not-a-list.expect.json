@@ -1,0 +1,8 @@
+{
+  "base": "report-statuses.json",
+  "pointer": "/parent_evidence_refs",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B9 parent evidence references",
+  "reason": "expected array"
+}

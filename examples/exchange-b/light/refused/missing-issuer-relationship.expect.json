@@ -1,0 +1,6 @@
+{
+  "base": "report-statuses.json",
+  "item": "B3 issuer relationship",
+  "pointer": "/issuer/relationship",
+  "change": "removed"
+}

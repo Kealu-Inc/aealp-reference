@@ -1,0 +1,378 @@
+//! D4: the command line checker over the cases of exchange B (reports) at both levels.
+//!
+//! D4 starts the `aealp-check` binary with `--exchange b --level light|detailed` on every case, and
+//! compares what the binary prints and the exit code with what the case expects, as D3 does for
+//! tasks and handoffs: it runs the program and does not call the library. The measurement of the
+//! cases is D3's ([`crate::d3::measure_corpus`]), run once for each level:
+//!
+//! - The detailed level reads `examples/exchange-b/accepted/`, `refused/` and `changed/`: the
+//!   examples that D2 reads, and the changed cases besides. This is the level that the binary uses
+//!   when it is not told one.
+//! - The lighter level reads `examples/exchange-b/light/accepted/`, `light/refused/` and
+//!   `light/changed/`, and the examples of `accepted/` too: a report that satisfies the detailed
+//!   level satisfies the lighter one, so the binary prints `accepted` for each of them at both
+//!   levels. A file name is in one of the two directories of accepted cases only.
+//!
+//! The forms of the three directories are D3's: an accepted case prints `accepted`; a refused case
+//! is its base with one item removed or emptied, has an expect file (`base`, `item`, `pointer`,
+//! `change`) and prints `refused: missing <item>`, with ` (empty)` for an emptied string or list;
+//! a changed case is its base with one item replaced or added, has an expect file with a
+//! `verdict`, and prints what the verdict says.
+//!
+//! One report is read at both levels: the bare-followed report, `light/accepted/report-followed.json`.
+//! It is accepted at the lighter level, as every case of `light/accepted/` is, and the expect file
+//! beside it, `light/accepted/report-followed.expect.json`, says what the binary prints for it at
+//! the detailed level: `refused: missing <item>` for the status of each requirement. The expect
+//! file has a `verdict` and the `item` and `reason` that the verdict needs, as the expect file of a
+//! changed case has them, and nothing else. A report of `light/accepted/` has an expect file when
+//! it is read at the detailed level too.
+//!
+//! The bare-followed pair is also checked on its own, apart from the comparison of the cases: the
+//! report must be the complete per-requirement report of `light/accepted/report-statuses.json`
+//! with its `requirement_statuses` replaced by `followed: true`, and the binary must print
+//! `accepted` for it at the lighter level and `refused: missing <item>` at the detailed level,
+//! where `<item>` is the name that the lists give `/requirement_statuses`. The pair does not
+//! depend on what an expect file says.
+//!
+//! The check fails when the binary prints another line or exits with another code, when a required
+//! item of the schema of a level (derived with [`crate::required::required_pointers_at`]) has no
+//! refusal case at that level in which it is removed, when a level has no accepted case or no
+//! refused case, when a case, an expect file or the bare-followed pair is not valid, and when
+//! `accepted/`, `refused/` or `changed/` holds an entry that the rules of D2 do not allow.
+//!
+//! It is unmeasured when the binary cannot be built or started, when a case or a schema cannot be
+//! read, and where D3 is unmeasured for the same reasons. An unmeasured reason and no failure exits
+//! 2, and a pass is printed only when neither was observed and the pair was run.
+//!
+//! Every name and text that a line holds is written with its control characters escaped, so that a
+//! file name or an output of the binary cannot make a line of its own.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use aealp_check::{Exchange, Level, Names};
+use serde_json::Value;
+
+pub use crate::d2::Report;
+use crate::d2::{load, rel, Findings, Kind, Skipped};
+pub use crate::d3::Cli;
+use crate::d3::{
+    compare_cases, directories_exist, measure_corpus, mismatch, observe, resolve_binary,
+    verdict_expected, Case, Corpus, Expected, Measured, Tally,
+};
+use crate::{escape_controls, show_path};
+
+/// The bare-followed report, a file of `light/accepted/`.
+pub const BARE_FOLLOWED: &str = "report-followed.json";
+
+/// The complete per-requirement report that the bare-followed report is made from, a file of
+/// `light/accepted/`.
+pub const COMPLETE: &str = "report-statuses.json";
+
+/// The field of the status of each requirement, the item that a bare followed stands for.
+const STATUSES: &str = "requirement_statuses";
+
+/// The field of the bare followed.
+const FOLLOWED: &str = "followed";
+
+/// The levels in the order of the pass line, and the word for each.
+const LEVELS: [(Level, &str); 2] = [(Level::Light, "light"), (Level::Detailed, "detailed")];
+
+/// The corpus of `level`: where its cases are, below `examples/exchange-b/`.
+fn corpus(root: &Path, level: Level) -> Corpus {
+    let dir = root.join("examples").join(Exchange::B.example_dir());
+    let (own, accepted) = match level {
+        Level::Detailed => (dir.clone(), vec![(dir.join("accepted"), Kind::Accepted)]),
+        Level::Light => {
+            let own = dir.join("light");
+            // The directory of the lighter level lists an expect file beside an accepted case: it
+            // says how the report is read at the detailed level. Every report of `accepted/` is
+            // read at the lighter level too.
+            let accepted = vec![
+                (own.join("accepted"), Kind::Refused),
+                (dir.join("accepted"), Kind::Accepted),
+            ];
+            (own, accepted)
+        }
+    };
+    Corpus {
+        exchange: Exchange::B,
+        level: Some(level),
+        name: format!("exchange B at the {} level", level.name()),
+        accepted,
+        refused: own.join("refused"),
+        changed: own.join("changed"),
+    }
+}
+
+/// Runs D4 on the repository at `root`, with the binary `cli`.
+pub fn run(root: &Path, cli: &Cli) -> Report {
+    let mut found = Findings::default();
+    let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
+    let mut cases = Vec::new();
+    let mut light = None;
+    if directories_exist(root, &mut found) {
+        for (level, word) in LEVELS {
+            let tally = tallies.entry(word).or_default();
+            let measured =
+                measure_corpus(root, &corpus(root, level), &mut found, tally, &mut cases);
+            if level == Level::Light {
+                light = measured;
+            }
+        }
+        if let Some(measured) = &light {
+            let tally = tallies.entry("detailed").or_default();
+            read_at_detailed(root, measured, &mut found, tally, &mut cases);
+        }
+    }
+    let mut pair_run = false;
+    if let Some(binary) = resolve_binary(cli, &mut found) {
+        if compare_cases(&binary, &cases, &mut found) {
+            if let Some(measured) = &light {
+                pair_run = check_pair(root, &binary, measured, &mut found);
+            }
+        }
+    }
+    // The accepted examples are cases of both levels, and a failure of one is a failure of both.
+    dedupe(&mut found.failures);
+    dedupe(&mut found.unmeasured);
+    let mut lines: Vec<String> = found
+        .failures
+        .iter()
+        .map(|reason| format!("D4 fails: {reason}"))
+        .collect();
+    lines.extend(
+        found
+            .unmeasured
+            .iter()
+            .map(|reason| format!("unmeasured: {reason}")),
+    );
+    let exit_code = if !found.failures.is_empty() {
+        1
+    } else if !found.unmeasured.is_empty() {
+        2
+    } else if !pair_run {
+        // Nothing failed and nothing is unmeasured, and the pair was still not run: a pass would
+        // say what was not measured.
+        lines.push("unmeasured: the bare-followed pair was not run".to_owned());
+        2
+    } else {
+        let part = |word: &str| {
+            let tally = tallies.get(word);
+            let (accepted, refused) = tally.map_or((0, 0), |t| (t.accepted, t.refused));
+            format!(
+                "{word} {} cases ({accepted} accepted, {refused} refused)",
+                accepted + refused
+            )
+        };
+        lines.push(format!(
+            "D4 passes: {}, {}, every required item of B has a refusal case at each level, bare followed accepted at light and refused at detailed, 0 mismatches",
+            part("light"),
+            part("detailed")
+        ));
+        0
+    };
+    let lines = lines.iter().map(|line| escape_controls(line)).collect();
+    Report { lines, exit_code }
+}
+
+/// Keeps the first of equal lines, in order.
+fn dedupe(lines: &mut Vec<String>) {
+    let mut seen = BTreeSet::new();
+    lines.retain(|line| seen.insert(line.clone()));
+}
+
+/// The reports of `light/accepted/` that have an expect file are read at the detailed level too:
+/// the expect file says what the binary prints there.
+fn read_at_detailed(
+    root: &Path,
+    measured: &Measured,
+    found: &mut Findings,
+    tally: &mut Tally,
+    cases: &mut Vec<Case>,
+) {
+    let Some((dir, listing)) = measured.listings.first() else {
+        return;
+    };
+    for expect_name in &listing.expects {
+        let stem = expect_name
+            .strip_suffix(".expect.json")
+            .unwrap_or(expect_name);
+        let name = format!("{stem}.json");
+        let expect_path = dir.join(expect_name);
+        if !listing.examples.contains(&name) {
+            found.failures.push(format!(
+                "expect file {} has no accepted case",
+                rel(root, &expect_path)
+            ));
+            continue;
+        }
+        let doc = match load(&expect_path, root, "expect file", found) {
+            Ok(doc) => doc,
+            Err(Skipped::Unreadable | Skipped::Invalid) => continue,
+        };
+        let expected = match verdict_expected(&doc) {
+            Ok(expected) => expected,
+            Err(why) => {
+                found.failures.push(format!(
+                    "expect file {} is not valid: {why}",
+                    rel(root, &expect_path)
+                ));
+                continue;
+            }
+        };
+        // A report that cannot be read has been reported, and is not run.
+        if !measured.accepted.contains_key(&name) {
+            continue;
+        }
+        if expected.code == 0 {
+            tally.accepted += 1;
+        } else {
+            tally.refused += 1;
+        }
+        let file = dir.join(&name);
+        cases.push(Case {
+            exchange: Exchange::B,
+            level: Some(Level::Detailed),
+            shown: format!("{} at the detailed level", rel(root, &file)),
+            file,
+            expected,
+        });
+    }
+}
+
+/// The complete per-requirement report with its statuses replaced by `followed: true`: what a
+/// bare-followed report is. `None` when the report has no statuses to replace.
+fn bare_followed_of(complete: &Value) -> Option<Value> {
+    let mut doc = complete.clone();
+    let object = doc.as_object_mut()?;
+    object.remove(STATUSES)?;
+    object.insert(FOLLOWED.to_owned(), Value::Bool(true));
+    Some(doc)
+}
+
+/// Checks the bare-followed pair on its own: the report is the complete report with the statuses
+/// replaced by `followed: true`, and the binary accepts it at the lighter level and refuses it for
+/// the status of each requirement at the detailed level. Returns whether the pair was run, which it
+/// is when both reports could be read and the binary was started on the bare-followed report at both
+/// levels.
+fn check_pair(root: &Path, binary: &Path, measured: &Measured, found: &mut Findings) -> bool {
+    let Some((dir, listing)) = measured.listings.first() else {
+        return false;
+    };
+    let followed_path = dir.join(BARE_FOLLOWED);
+    let complete_path = dir.join(COMPLETE);
+    let mut ready = true;
+    for (name, path) in [(BARE_FOLLOWED, &followed_path), (COMPLETE, &complete_path)] {
+        if !listing.examples.iter().any(|example| example == name) {
+            found.failures.push(format!(
+                "the bare-followed pair needs {}, which is not an accepted case",
+                rel(root, path)
+            ));
+            ready = false;
+        } else if !measured.accepted.contains_key(name) {
+            // The file is there and cannot be used: that is reported where it was read.
+            ready = false;
+        }
+    }
+    if !ready {
+        return false;
+    }
+    let (Some(followed), Some(complete)) = (
+        measured.accepted.get(BARE_FOLLOWED),
+        measured.accepted.get(COMPLETE),
+    ) else {
+        return false;
+    };
+    match bare_followed_of(complete) {
+        None => {
+            found.failures.push(format!(
+                "the bare-followed pair: {} has no requirement statuses to replace",
+                rel(root, &complete_path)
+            ));
+            return false;
+        }
+        Some(expected) if expected != *followed => found.failures.push(format!(
+            "the bare-followed pair: {} is not {} with its requirement statuses replaced by followed true",
+            rel(root, &followed_path),
+            rel(root, &complete_path)
+        )),
+        Some(_) => {}
+    }
+    if !listing
+        .expects
+        .contains(&BARE_FOLLOWED.replace(".json", ".expect.json"))
+    {
+        found.failures.push(format!(
+            "the bare-followed pair: {} has no expect file for its reading at the detailed level",
+            rel(root, &followed_path)
+        ));
+    }
+    // The name of the status item is the one that the lists give the pointer, not what an expect
+    // file says.
+    let item = match Names::embedded() {
+        Ok(names) => names.item(Exchange::B, &format!("/{STATUSES}")),
+        Err(why) => {
+            found
+                .unmeasured
+                .push(format!("cannot read the names of the items: {why}"));
+            return false;
+        }
+    };
+    let pair = [
+        (Level::Light, Expected::accepted()),
+        (
+            Level::Detailed,
+            Expected::refused(format!("refused: missing {item}")),
+        ),
+    ];
+    for (level, expected) in pair {
+        let observed = match observe(binary, Exchange::B, Some(level), &followed_path) {
+            Ok(observed) => observed,
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot run the checker {}: {e}", show_path(binary)));
+                return false;
+            }
+        };
+        if let Some(difference) = mismatch(&expected, &observed) {
+            found.failures.push(format!(
+                "the bare-followed pair: {} at the {} level: {difference}",
+                rel(root, &followed_path),
+                level.name()
+            ));
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bare_followed_of, dedupe};
+    use serde_json::json;
+
+    #[test]
+    fn a_bare_followed_report_is_the_complete_one_with_its_statuses_replaced() {
+        let complete = json!({"a": 1, "requirement_statuses": [{"requirement_id": "r"}], "b": 2});
+        assert_eq!(
+            bare_followed_of(&complete),
+            Some(json!({"a": 1, "followed": true, "b": 2}))
+        );
+        // Without statuses there is nothing to replace, and a record that is no object has none.
+        assert_eq!(bare_followed_of(&json!({"a": 1})), None);
+        assert_eq!(bare_followed_of(&json!([])), None);
+    }
+
+    #[test]
+    fn equal_lines_are_kept_once_in_order() {
+        let mut lines = vec![
+            "b".to_owned(),
+            "a".to_owned(),
+            "b".to_owned(),
+            "c".to_owned(),
+        ];
+        dedupe(&mut lines);
+        assert_eq!(lines, ["b", "a", "c"]);
+    }
+}

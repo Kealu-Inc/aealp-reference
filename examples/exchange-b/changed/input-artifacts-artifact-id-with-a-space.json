@@ -1,0 +1,60 @@
+{
+  "record_id": "rec-b-0002",
+  "task_id": "task-0002",
+  "run_id": "run-0002",
+  "attempt_id": "attempt-1",
+  "policy_addressed": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "issuer": {
+    "party_id": "agent-checker-1",
+    "relationship": "independent verifier"
+  },
+  "input_artifacts": [
+    {
+      "artifact_id": "artifact merged prs",
+      "digest": "sha256:58331a39617456d9cf366d05811c65a37f4cd369d55040d274b5fc3c4d7c7a30"
+    }
+  ],
+  "output_artifacts": [
+    {
+      "artifact_id": "artifact-changelog",
+      "digest": "sha256:26404bf8ef52f7094ef8ef40933bc8d2bc1b78d9dc892b5262d55bf7fe597766"
+    }
+  ],
+  "requirement_statuses": [
+    {
+      "requirement_id": "req-1",
+      "status": "met",
+      "assigned_by": "agent-checker-1",
+      "basis": "Each merged pull request was matched to one changelog entry."
+    },
+    {
+      "requirement_id": "req-2",
+      "status": "unsupported",
+      "assigned_by": "agent-checker-1",
+      "basis": "The checker cannot read the unmerged branches that the requirement refers to."
+    }
+  ],
+  "method": "The merged pull requests were listed and each was entered in the changelog.",
+  "supporting_record_refs": [
+    "rec-support-0001"
+  ],
+  "timestamps": {
+    "started_at": "2026-11-19T10:00:00Z",
+    "completed_at": "2026-11-19T10:05:00Z",
+    "issued_at": "2026-11-19T10:06:00Z"
+  },
+  "exceptions_and_limitations": [
+    "Requirement req-2 was not checked.",
+    "The check ran against the state of the repository at 10:00Z."
+  ],
+  "parent_evidence_refs": [
+    "rec-b-0001"
+  ],
+  "input_evidence_refs": [
+    "rec-b-0001"
+  ],
+  "protocol_version": "0.1"
+}

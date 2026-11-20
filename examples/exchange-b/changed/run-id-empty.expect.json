@@ -1,0 +1,7 @@
+{
+  "base": "report-detailed.json",
+  "pointer": "/run_id",
+  "change": "replaced",
+  "verdict": "empty",
+  "item": "B1 run ID"
+}

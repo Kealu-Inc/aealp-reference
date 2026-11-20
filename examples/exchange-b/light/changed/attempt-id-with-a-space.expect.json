@@ -1,0 +1,8 @@
+{
+  "base": "report-statuses.json",
+  "pointer": "/attempt_id",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B1 attempt ID",
+  "reason": "does not match the pattern ^\\S+$"
+}

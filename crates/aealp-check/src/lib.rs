@@ -3,6 +3,9 @@
 //! The schemas under `schemas/` are the single source. [`validate`] uses a copy embedded at build
 //! time from those files; [`Checker::from_dir`] reads them from a directory at run time.
 //!
+//! A report (exchange B) is judged at one of two [`Level`]s. [`validate`] and [`Checker::validate`]
+//! judge it at the detailed level, and [`validate_at`] and [`Checker::validate_at`] take the level.
+//!
 //! This crate does not claim conformance to AEALP. It checks a record against this repository's
 //! schemas.
 
@@ -21,6 +24,7 @@ pub use names::Names;
 
 const SCHEMA_A: &str = include_str!("../../../schemas/exchange-a-task.schema.json");
 const SCHEMA_B: &str = include_str!("../../../schemas/exchange-b-report.schema.json");
+const SCHEMA_B_LIGHT: &str = include_str!("../../../schemas/exchange-b-report-light.schema.json");
 const SCHEMA_C: &str = include_str!("../../../schemas/exchange-c-handoff.schema.json");
 
 /// One of the three exchanges.
@@ -72,11 +76,56 @@ impl Exchange {
         }
     }
 
+    /// The file name of the schema under `schemas/` at `level`: the schema of the lighter level of
+    /// exchange B is a file of its own, and every other schema is [`Exchange::schema_file`].
+    pub fn schema_file_at(self, level: Level) -> &'static str {
+        match (self, level) {
+            (Exchange::B, Level::Light) => "exchange-b-report-light.schema.json",
+            _ => self.schema_file(),
+        }
+    }
+
     fn index(self) -> usize {
         match self {
             Exchange::A => 0,
             Exchange::B => 1,
             Exchange::C => 2,
+        }
+    }
+}
+
+/// The level at which a report (exchange B) is judged. Both levels require the nine items of the
+/// Evidence Record. They differ in the status of each requirement (item 5).
+///
+/// Exchanges A and C have one level. For them the level is ignored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Level {
+    /// Each requirement has a status, with who assigned it and on what basis. The default.
+    #[default]
+    Detailed,
+    /// A bare `followed` stands for the statuses. When a report has statuses, `assigned_by` and
+    /// `basis` are optional.
+    Light,
+}
+
+impl Level {
+    /// Both levels, the default first.
+    pub const ALL: [Level; 2] = [Level::Detailed, Level::Light];
+
+    /// The word that names the level on the command line: `detailed` or `light`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Detailed => "detailed",
+            Level::Light => "light",
+        }
+    }
+
+    /// Parses `detailed` or `light`, in lower case.
+    pub fn parse(text: &str) -> Option<Level> {
+        match text {
+            "detailed" => Some(Level::Detailed),
+            "light" => Some(Level::Light),
+            _ => None,
         }
     }
 }
@@ -149,17 +198,37 @@ impl fmt::Display for Violation {
     }
 }
 
-/// The three compiled schemas.
+/// The compiled schemas: A, B, C, and the schema of B at the lighter level when it was given.
 pub struct Checker {
     validators: [Validator; 3],
+    light: Option<Validator>,
 }
 
 impl Checker {
-    /// Compiles the three schemas from their JSON text, in the order A, B, C.
+    /// Compiles the three schemas from their JSON text, in the order A, B, C. The checker holds no
+    /// schema for the lighter level of B, and [`Checker::validate_at`] with [`Level::Light`] on a
+    /// report is then refused as a schema that is missing.
     pub fn from_sources(a: &str, b: &str, c: &str) -> Result<Checker, String> {
+        Checker::compile(a, b, c, None)
+    }
+
+    /// Compiles the three schemas and the schema of B at the lighter level.
+    pub fn from_sources_with_light(
+        a: &str,
+        b: &str,
+        c: &str,
+        light: &str,
+    ) -> Result<Checker, String> {
+        Checker::compile(a, b, c, Some(light))
+    }
+
+    fn compile(a: &str, b: &str, c: &str, light: Option<&str>) -> Result<Checker, String> {
         let a_doc = parse(a, "exchange A schema")?;
         let b_doc = parse(b, "exchange B schema")?;
         let c_doc = parse(c, "exchange C schema")?;
+        let light_doc = light
+            .map(|text| parse(text, "exchange B schema at the lighter level"))
+            .transpose()?;
         let a_id = a_doc
             .get("$id")
             .and_then(Value::as_str)
@@ -185,38 +254,77 @@ impl Checker {
                 build(&b_doc, "exchange B schema")?,
                 build(&c_doc, "exchange C schema")?,
             ],
+            light: light_doc
+                .as_ref()
+                .map(|doc| build(doc, "exchange B schema at the lighter level"))
+                .transpose()?,
         })
     }
 
-    /// Reads the three schema files from `dir` and compiles them.
+    /// Reads the three schema files from `dir` and compiles them, without the schema of the
+    /// lighter level.
     pub fn from_dir(dir: &Path) -> Result<Checker, String> {
-        let read = |exchange: Exchange| {
-            let path = dir.join(exchange.schema_file());
-            std::fs::read_to_string(&path)
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))
-        };
         Checker::from_sources(
-            &read(Exchange::A)?,
-            &read(Exchange::B)?,
-            &read(Exchange::C)?,
+            &read_schema(dir, Exchange::A.schema_file())?,
+            &read_schema(dir, Exchange::B.schema_file())?,
+            &read_schema(dir, Exchange::C.schema_file())?,
         )
     }
 
-    /// The schemas embedded at build time from `schemas/`.
+    /// Reads the three schema files and the schema of B at the lighter level from `dir` and
+    /// compiles them.
+    pub fn from_dir_with_light(dir: &Path) -> Result<Checker, String> {
+        Checker::from_sources_with_light(
+            &read_schema(dir, Exchange::A.schema_file())?,
+            &read_schema(dir, Exchange::B.schema_file())?,
+            &read_schema(dir, Exchange::C.schema_file())?,
+            &read_schema(dir, Exchange::B.schema_file_at(Level::Light))?,
+        )
+    }
+
+    /// The schemas embedded at build time from `schemas/`, with the schema of the lighter level.
     pub fn embedded() -> Result<&'static Checker, String> {
         static EMBEDDED: OnceLock<Result<Checker, String>> = OnceLock::new();
         EMBEDDED
-            .get_or_init(|| Checker::from_sources(SCHEMA_A, SCHEMA_B, SCHEMA_C))
+            .get_or_init(|| {
+                Checker::from_sources_with_light(SCHEMA_A, SCHEMA_B, SCHEMA_C, SCHEMA_B_LIGHT)
+            })
             .as_ref()
             .map_err(Clone::clone)
     }
 
-    /// Validates a record of `exchange`. On refusal, returns every violation, one per item,
-    /// ordered by pointer. A member that is missing from an object that is itself reported missing
-    /// is not returned. The rule compares pointers and does not read the schema; the README says
-    /// what that means for a schema with alternative required members.
+    /// Validates a record of `exchange` at the detailed level, which is the only level of
+    /// exchanges A and C. See [`Checker::validate_at`].
     pub fn validate(&self, exchange: Exchange, instance: &Value) -> Result<(), Vec<Violation>> {
-        let validator = &self.validators[exchange.index()];
+        self.validate_at(exchange, Level::Detailed, instance)
+    }
+
+    /// Validates a record of `exchange` at `level`. The level matters for a report (exchange B)
+    /// only: for A and C it is ignored. On refusal, returns every violation, one per item, ordered
+    /// by pointer. A member that is missing from an object that is itself reported missing is not
+    /// returned. The rule compares pointers and does not read the schema; the README says what
+    /// that means for a schema with alternative required members.
+    pub fn validate_at(
+        &self,
+        exchange: Exchange,
+        level: Level,
+        instance: &Value,
+    ) -> Result<(), Vec<Violation>> {
+        let validator = match (exchange, level) {
+            (Exchange::B, Level::Light) => match &self.light {
+                Some(validator) => validator,
+                None => {
+                    let message = "the checker holds no schema for the lighter level".to_owned();
+                    return Err(vec![Violation {
+                        pointer: String::new(),
+                        kind: ViolationKind::Schema,
+                        reason: message.clone(),
+                        message,
+                    }]);
+                }
+            },
+            _ => &self.validators[exchange.index()],
+        };
         let mut violations: Vec<Violation> =
             validator.iter_errors(instance).map(violation).collect();
         if violations.is_empty() {
@@ -253,12 +361,23 @@ impl Checker {
     }
 }
 
-/// Validates a record of `exchange` against the schemas embedded from `schemas/`.
+/// Validates a record of `exchange` against the schemas embedded from `schemas/`. A report
+/// (exchange B) is judged at the detailed level; [`validate_at`] takes the level.
 ///
 /// On refusal, the violations name the missing or wrong items by JSON pointer.
 pub fn validate(exchange: Exchange, instance: &Value) -> Result<(), Vec<Violation>> {
+    validate_at(exchange, Level::Detailed, instance)
+}
+
+/// Validates a record of `exchange` at `level` against the schemas embedded from `schemas/`. The
+/// level matters for a report (exchange B) only.
+pub fn validate_at(
+    exchange: Exchange,
+    level: Level,
+    instance: &Value,
+) -> Result<(), Vec<Violation>> {
     match Checker::embedded() {
-        Ok(checker) => checker.validate(exchange, instance),
+        Ok(checker) => checker.validate_at(exchange, level, instance),
         Err(message) => Err(vec![Violation {
             pointer: String::new(),
             kind: ViolationKind::Schema,
@@ -266,6 +385,11 @@ pub fn validate(exchange: Exchange, instance: &Value) -> Result<(), Vec<Violatio
             reason: message.clone(),
         }]),
     }
+}
+
+fn read_schema(dir: &Path, file: &str) -> Result<String, String> {
+    let path = dir.join(file);
+    std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
 fn parse(text: &str, name: &str) -> Result<Value, String> {

@@ -56,7 +56,7 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use aealp_check::Exchange;
+use aealp_check::{Exchange, Level};
 use serde_json::Value;
 
 use crate::show_path;
@@ -137,12 +137,30 @@ struct Found {
 
 /// The JSON pointers of every item the schema of `exchange` requires, read from the schema files
 /// in `schemas`. An error means the schemas could not be read or walked, or that a keyword the
-/// walk does not follow carries a `required`.
+/// walk does not follow carries a `required`. A report (exchange B) is read at the detailed level.
 pub fn required_pointers(schemas: &Path, exchange: Exchange) -> Result<BTreeSet<String>, Error> {
+    required_pointers_at(schemas, exchange, Level::Detailed)
+}
+
+/// The same for the schema of `exchange` at `level`. Only a report (exchange B) has a schema of the
+/// lighter level, a file of its own that is read when `level` is [`Level::Light`]. The other levels
+/// read the three schema files of the exchanges alone, so that D2 does not depend on that file.
+pub fn required_pointers_at(
+    schemas: &Path,
+    exchange: Exchange,
+    level: Level,
+) -> Result<BTreeSet<String>, Error> {
     let mut docs = BTreeMap::new();
     let mut start = None;
-    for each in Exchange::ALL {
-        let path = schemas.join(each.schema_file());
+    let mut files: Vec<(Exchange, &str)> = Exchange::ALL
+        .iter()
+        .map(|each| (*each, each.schema_file()))
+        .collect();
+    if exchange.schema_file_at(level) != exchange.schema_file() {
+        files.push((exchange, exchange.schema_file_at(level)));
+    }
+    for (each, file) in files {
+        let path = schemas.join(file);
         let shown = show_path(&path);
         let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {shown}: {e}"))?;
         let doc: Value =
@@ -152,7 +170,7 @@ pub fn required_pointers(schemas: &Path, exchange: Exchange) -> Result<BTreeSet<
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{shown} has no $id"))?
             .to_owned();
-        if each == exchange {
+        if each == exchange && file == exchange.schema_file_at(level) {
             start = Some(id.clone());
         }
         docs.insert(id, doc);

@@ -1,0 +1,6 @@
+{
+  "base": "report-statuses.json",
+  "item": "B6 supporting record references",
+  "pointer": "/supporting_record_refs",
+  "change": "removed"
+}

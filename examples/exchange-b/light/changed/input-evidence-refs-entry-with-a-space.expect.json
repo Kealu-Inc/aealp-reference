@@ -1,0 +1,8 @@
+{
+  "base": "report-statuses.json",
+  "pointer": "/input_evidence_refs/0",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B9 input evidence references: one reference",
+  "reason": "does not match the pattern ^\\S+$"
+}

@@ -29,6 +29,7 @@
       {"item": "B4 exact input artifact identifiers or digests: digest", "pointer": "/input_artifacts/0/digest"},
       {"item": "B4 exact output artifact identifiers or digests: one artifact", "pointer": "/output_artifacts/0"},
       {"item": "B4 exact output artifact identifiers or digests: digest", "pointer": "/output_artifacts/0/digest"},
+      {"item": "B5 status for each requirement: bare confirmation of the lighter level", "pointer": "/followed"},
       {"item": "B5 status for each requirement: one status", "pointer": "/requirement_statuses/0"},
       {"item": "B5 status for each requirement: assigned by", "pointer": "/requirement_statuses/0/assigned_by"},
       {"item": "B5 status for each requirement: basis", "pointer": "/requirement_statuses/0/basis"},
