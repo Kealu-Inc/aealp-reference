@@ -28,6 +28,24 @@ pub fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// Copies the directory `from` and everything below it to `to`, as `copy_tree` does, except the
+/// directories named `target`: a crate that is built where it stands, as the second crate of D5 is,
+/// holds its build output in one, and a scratch copy has no use for it.
+pub fn copy_sources(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            if entry.file_name() != "target" {
+                copy_sources(&entry.path(), &target);
+            }
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 /// Copies `schemas/`, `examples/` and the two lists of `checks/` into the directory `root`, which
 /// exists: what D2 reads.
 pub fn fill_scratch(root: &Path) {

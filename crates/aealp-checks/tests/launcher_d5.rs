@@ -24,45 +24,37 @@ use std::process::{Command, Output};
 mod common;
 mod launcher_support;
 mod second_stand_in;
-use common::{copy_tree, repo};
+use common::{copy_sources, copy_tree, repo};
 use launcher_support::{first_program, run_building, target_dir};
 
 const SECOND: &str = "crates/aealp-second-check";
 
 /// A scratch copy of everything the launcher needs, without `target/` and `.git/`, and without a
-/// second crate.
+/// second crate. The root manifest excludes the directory of the second crate, so cargo loads the
+/// copy whether the directory is there or not, and the stand-in that a test puts there is a
+/// workspace root of its own.
 fn scratch_workspace() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    for file in ["Cargo.toml", "Cargo.lock"] {
-        fs::copy(repo().join(file), dir.path().join(file)).unwrap();
-    }
-    for part in ["crates", "checks", "schemas", "examples"] {
-        copy_tree(&repo().join(part), &dir.path().join(part));
-    }
+    let dir = scratch_clone();
     // A second crate of the repository is not the stand-in, and a copy of it would be mixed with it.
-    // The manifest of the copy stops listing it as a member too, or cargo cannot load the workspace
-    // when the directory is gone, and finds two workspace roots when the stand-in is put there.
-    let _ = fs::remove_dir_all(dir.path().join(SECOND));
-    let manifest = dir.path().join("Cargo.toml");
-    let text = fs::read_to_string(&manifest).unwrap();
-    let listed = format!(", \"{SECOND}\"");
-    assert!(
-        text.contains(&listed),
-        "the workspace does not list {SECOND}"
-    );
-    fs::write(&manifest, text.replace(&listed, "")).unwrap();
+    fs::remove_dir_all(dir.path().join(SECOND)).unwrap();
     dir
 }
 
-/// A scratch copy of the clone as it is: the root manifest lists the second crate, which is there.
+/// A scratch copy of the clone as it is, with its second crate.
 fn scratch_clone() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     for file in ["Cargo.toml", "Cargo.lock"] {
         fs::copy(repo().join(file), dir.path().join(file)).unwrap();
     }
-    for part in ["crates", "checks", "schemas", "examples"] {
+    copy_sources(&repo().join("crates"), &dir.path().join("crates"));
+    for part in ["checks", "schemas", "examples"] {
         copy_tree(&repo().join(part), &dir.path().join(part));
     }
+    let manifest = fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
+    assert!(
+        manifest.contains(&format!("exclude = [\"{SECOND}\"]")),
+        "the workspace does not exclude {SECOND}"
+    );
     dir
 }
 
@@ -157,40 +149,116 @@ fn the_launcher_passes_on_a_status_of_2() {
 }
 
 #[test]
-fn a_clone_that_lists_its_second_crate_and_has_lost_the_directory_is_unmeasured_through_cargo() {
+fn a_clone_that_has_lost_its_second_directory_fails_through_cargo() {
+    // The second crate is outside the workspace, so cargo loads the clone without it and the
+    // program d5 starts and says so.
     let dir = scratch_clone();
     fs::remove_dir_all(dir.path().join(SECOND)).unwrap();
     let output = run_launcher(dir.path());
-    let text = format!("{}{}", stdout(&output), stderr(&output));
-    assert_eq!(code(&output), 2, "{text}");
-    assert!(text.contains("unmeasured: cargo exited 101"), "{text}");
-    assert!(
-        text.contains("failed to load manifest for workspace member"),
-        "{text}"
+    let out = stdout(&output);
+    assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
+    assert_eq!(
+        fails(&out),
+        ["D5 fails: the second crate is missing: crates/aealp-second-check does not exist"],
+        "{out}"
     );
-    assert!(!text.contains("D5 passes: "), "{text}");
+    assert!(!out.contains("cargo exited"), "{out}");
+}
+
+/// The lines of `out` that begin with `D5 fails: `.
+fn fails(out: &str) -> Vec<&str> {
+    out.lines()
+        .filter(|line| line.starts_with("D5 fails: "))
+        .collect()
+}
+
+/// Breaks the stand-in of a copy with `plant`, starts the launcher with the real `cargo` and expects
+/// exit 1, the program d5 to have started (no `cargo exited` line, no pass) and `lines` to be the
+/// lines that begin with `D5 fails: `, or to hold that line when `exact` is false. It returns what
+/// the launcher printed.
+fn assert_plant_fails_with(plant: impl FnOnce(&Path), lines: &[&str], exact: bool) -> String {
+    let dir = scratch_with_second();
+    plant(&dir.path().join(SECOND));
+    let output = run_launcher(dir.path());
+    let out = stdout(&output);
+    assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
+    if exact {
+        assert_eq!(fails(&out), lines, "{out}");
+    } else {
+        let found = fails(&out);
+        assert!(lines.iter().all(|line| found.contains(line)), "{out}");
+    }
+    assert!(!out.contains("cargo exited"), "{out}");
+    assert!(!out.contains("D5 passes: "), "{out}");
+    out
 }
 
 #[test]
-fn a_clone_that_lists_its_second_crate_under_the_name_of_the_first_is_unmeasured_through_cargo() {
-    let dir = scratch_clone();
-    let manifest = dir.path().join(SECOND).join("Cargo.toml");
-    let text = fs::read_to_string(&manifest).unwrap();
-    assert!(text.contains("name = \"aealp-second-check\""));
-    fs::write(
-        &manifest,
-        text.replace("name = \"aealp-second-check\"", "name = \"aealp-check\""),
-    )
-    .unwrap();
-    let output = run_launcher(dir.path());
-    let text = format!("{}{}", stdout(&output), stderr(&output));
-    assert_eq!(code(&output), 2, "{text}");
-    assert!(text.contains("unmeasured: cargo exited 101"), "{text}");
-    assert!(
-        text.contains("two packages named `aealp-check` in this workspace"),
-        "{text}"
+fn a_second_crate_without_a_manifest_exits_1_through_cargo() {
+    assert_plant_fails_with(
+        |second| fs::remove_file(second.join("Cargo.toml")).unwrap(),
+        &["D5 fails: the second program is not Rust: crates/aealp-second-check has no Cargo.toml"],
+        true,
     );
-    assert!(!text.contains("D5 passes: "), "{text}");
+}
+
+#[test]
+fn a_second_manifest_that_is_a_python_line_exits_1_through_cargo() {
+    assert_plant_fails_with(
+        |second| fs::write(second.join("Cargo.toml"), "print(\"not a manifest\")\n").unwrap(),
+        &["D5 fails: the second program is not Rust: crates/aealp-second-check/Cargo.toml is not valid TOML: key with no value, expected `=` (line 1)"],
+        true,
+    );
+}
+
+#[test]
+fn a_second_manifest_that_is_invalid_toml_exits_1_through_cargo() {
+    assert_plant_fails_with(
+        |second| fs::write(second.join("Cargo.toml"), "[package\nname = \n").unwrap(),
+        &["D5 fails: the second program is not Rust: crates/aealp-second-check/Cargo.toml is not valid TOML: unclosed table, expected `]` (line 1)"],
+        true,
+    );
+}
+
+#[test]
+fn a_second_package_named_like_the_first_exits_1_through_cargo() {
+    // The binary keeps its name, so the build of the second program names no executable for the
+    // package, which is the unmeasured line that follows the failure.
+    let out = assert_plant_fails_with(
+        |second| {
+            let manifest = second.join("Cargo.toml");
+            let text = fs::read_to_string(&manifest).unwrap();
+            let old = "[package]\nname = \"aealp-second-stand-in\"";
+            assert!(text.contains(old));
+            fs::write(
+                &manifest,
+                text.replace(old, "[package]\nname = \"aealp-check\""),
+            )
+            .unwrap();
+        },
+        &["D5 fails: the second program is not a separate crate: crates/aealp-second-check/Cargo.toml:2: the package name aealp-check is the name of the package aealp-check of this repository"],
+        true,
+    );
+    assert!(
+        out.contains("unmeasured: cannot build the second program: cargo build named no executable for aealp-check"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_second_directory_that_is_a_link_to_the_first_crate_exits_1_through_cargo() {
+    let out = assert_plant_fails_with(
+        |second| {
+            fs::remove_dir_all(second).unwrap();
+            symlink("aealp-check", second).unwrap();
+        },
+        &["D5 fails: the second program is not a separate crate: crates/aealp-second-check/Cargo.toml is the manifest of the first crate"],
+        false,
+    );
+    assert!(
+        fails(&out)[0].contains("is the manifest of the first crate"),
+        "{out}"
+    );
 }
 
 /// The tools of the system that the launcher runs besides `cargo`. `dirname` is not one: the
