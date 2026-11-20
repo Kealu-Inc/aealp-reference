@@ -8,49 +8,22 @@
 //! and builds the checker, so the cases that start it run in a copy of the clone. The copies build
 //! into the target directory of this workspace, so that the registry crates are not built again.
 //! `cargo build` replaces the file of a program under `target/` each time it runs, and the file is
-//! gone for a moment: the tests that start the launcher with the real `cargo` hold a lock, so that
-//! no launcher starts a program while another builds it. The cases that need no build put a `cargo`
-//! of their own first in the `PATH`: a script that prints what the case needs and exits with the
-//! status it needs.
+//! gone for a moment: the tests that start the launcher with the real `cargo` hold a lock
+//! (`launcher_support`), so that no launcher starts a program while another builds it, and the tests
+//! that read the launcher and not the build give the program a copy of the checker that no build
+//! replaces. The cases that need no build put a `cargo` of their own first in the `PATH`: a script
+//! that prints what the case needs and exits with the status it needs.
 
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::OnceLock;
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn target_dir() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target"))
-}
-
-/// Held while a launcher runs with the real `cargo`, which builds programs under `target/`.
-static BUILDING: Mutex<()> = Mutex::new(());
-
-fn building() -> MutexGuard<'static, ()> {
-    BUILDING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            // fs::copy keeps the permission bits, so the launcher stays executable.
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
+mod common;
+mod launcher_support;
+use common::{copy_tree, repo};
+use launcher_support::{first_program, run_building, target_dir};
 
 /// Copies the clone, without `target/` and `.git/`, to `dir`: everything that the program needs to
 /// install the skill, build the checker and read the prompts.
@@ -131,7 +104,6 @@ fn stand_in() -> (tempfile::TempDir, PathBuf) {
 /// Starts the launcher of the copy `root` from the directory `cwd` with the real `cargo`, and `args`
 /// after it, with the environment variables `env`.
 fn run_launcher_in(root: &Path, cwd: &Path, args: &[&Path], env: &[(&str, &str)]) -> Output {
-    let _building = building();
     let mut command = Command::new(root.join("checks/d6"));
     command
         .args(args)
@@ -140,7 +112,7 @@ fn run_launcher_in(root: &Path, cwd: &Path, args: &[&Path], env: &[(&str, &str)]
     for (name, value) in env {
         command.env(name, value);
     }
-    command.output().unwrap()
+    run_building(&mut command)
 }
 
 /// The arguments that name a `claude` that does not exist. A test that starts the real program, and
@@ -150,14 +122,26 @@ fn without_claude() -> [&'static Path; 2] {
     [Path::new("--claude"), Path::new("/nonexistent")]
 }
 
-/// Starts the launcher of `root` with the stand-in `claude`.
+/// Starts the launcher of `root` with the stand-in `claude` and the copy of the checker that no build
+/// replaces, so that the program does not build the checker.
 fn run_launcher_with_claude(
     root: &Path,
     cwd: &Path,
     claude: &Path,
     env: &[(&str, &str)],
 ) -> Output {
-    run_launcher_in(root, cwd, &[Path::new("--claude"), claude], env)
+    let checker = first_program("launcher-d6");
+    run_launcher_in(
+        root,
+        cwd,
+        &[
+            Path::new("--claude"),
+            claude,
+            Path::new("--checker"),
+            &checker,
+        ],
+        env,
+    )
 }
 
 fn stdout(output: &Output) -> String {
@@ -1126,7 +1110,13 @@ fn a_clone_whose_checker_does_not_compile_is_unmeasured_through_its_own_launcher
     // The checker that D6 starts is the one of the clone that holds the launcher.
     let (_stand_in_dir, claude) = stand_in();
     let dir = scratch_with_a_checker_that_does_not_compile();
-    let output = run_launcher_with_claude(dir.path(), dir.path(), &claude, &[]);
+    // No `--checker`: the program builds the checker of the clone.
+    let output = run_launcher_in(
+        dir.path(),
+        dir.path(),
+        &[Path::new("--claude"), &claude],
+        &[],
+    );
     let out = stdout(&output);
     assert_eq!(code(&output), 2, "{out}{}", stderr(&output));
     assert!(

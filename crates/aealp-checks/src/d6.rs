@@ -289,7 +289,7 @@ fn unmeasured<T>(reason: impl Into<String>) -> Result<T, Outcome> {
 /// was installed under: `CARGO_HOME` and `RUSTUP_HOME` of the check's own environment, or the
 /// directories below the real HOME that they default to. A variable that the check's environment
 /// sets is left as it is, and a real HOME that is missing or empty gives none.
-fn toolchain_env(
+pub fn toolchain_env(
     real_home: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
     rustup_home: Option<&OsStr>,
