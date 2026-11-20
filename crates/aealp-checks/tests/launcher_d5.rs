@@ -21,9 +21,11 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod common;
 mod launcher_support;
 mod second_stand_in;
-use launcher_support::{copy_tree, first_program, repo, run_building, target_dir};
+use common::{copy_tree, repo};
+use launcher_support::{first_program, run_building, target_dir};
 
 const SECOND: &str = "crates/aealp-second-check";
 

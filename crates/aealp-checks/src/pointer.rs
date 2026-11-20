@@ -39,6 +39,7 @@ mod tests {
         assert!(within("/a/b", "/a"));
         assert!(!within("/ab", "/a"));
         assert!(!within("/a", "/a/b"));
+        assert!(!within("", "/a"));
         assert!(within("/a", ""));
     }
 }

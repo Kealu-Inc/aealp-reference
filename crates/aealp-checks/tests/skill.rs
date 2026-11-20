@@ -4,15 +4,14 @@
 //! the shape of the file and what it says of the checker.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
 
 use aealp_checks::d3::build_cli;
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+mod common;
+use common::repo;
 
 fn skill() -> String {
     fs::read_to_string(repo().join("skill/aealp/SKILL.md")).unwrap()

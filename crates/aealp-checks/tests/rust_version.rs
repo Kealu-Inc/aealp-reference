@@ -48,15 +48,22 @@ fn the_version_parser_reads_the_forms_of_cargo() {
 fn every_crate_declares_the_rust_version_and_the_lock_needs_no_more() {
     let metadata = metadata();
     let packages = metadata["packages"].as_array().unwrap();
-    // A package of this workspace is a path package: it has no source.
-    let members: Vec<&Value> = packages.iter().filter(|p| p["source"].is_null()).collect();
+    let member_ids: Vec<&str> = metadata["workspace_members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    let is_member = |package: &Value| member_ids.contains(&package["id"].as_str().unwrap());
+    let members: Vec<&Value> = packages.iter().filter(|p| is_member(p)).collect();
     let names: Vec<&str> = members
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
+    // The package that holds this test is one of them.
     assert!(
-        !members.is_empty(),
-        "the workspace has no package of its own"
+        names.contains(&"aealp-checks"),
+        "the members of the workspace are {names:?}"
     );
 
     let declared = members[0]["rust_version"]
@@ -82,7 +89,7 @@ fn every_crate_declares_the_rust_version_and_the_lock_needs_no_more() {
                 package["version"]
             );
             // The members declare the workspace's own version, so the maximum is over the others.
-            if !package["source"].is_null() {
+            if !is_member(package) {
                 highest = highest.max(version(needed));
             }
         }

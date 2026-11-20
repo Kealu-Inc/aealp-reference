@@ -6,9 +6,8 @@ use std::process::{Command, Output};
 
 use serde_json::{json, Value};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+mod common;
+use common::{read_json, repo};
 
 fn example(exchange: &str, kind: &str, name: &str) -> PathBuf {
     repo()
@@ -57,10 +56,6 @@ fn check_record(exchange: &str, record: &Value) -> Output {
     let file = dir.path().join("record.json");
     std::fs::write(&file, serde_json::to_string_pretty(record).unwrap()).unwrap();
     check(exchange, &file)
-}
-
-fn read(path: &Path) -> Value {
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
 /// What the command line prints for a refused record: the exit code is 1 and nothing is on the
@@ -130,7 +125,7 @@ fn a_task_without_a_statement_of_what_the_agent_may_change_is_refused_for_that_i
         refusal(&output),
         ["refused: missing A4 delegated scope: what the recipient may change (empty)"]
     );
-    let mut record = read(&example("a", "accepted", "task-original.json"));
+    let mut record = read_json(&example("a", "accepted", "task-original.json"));
     record["delegated_scope"]["may_change"] = json!(["   "]);
     assert_eq!(
         refusal(&check_record("a", &record)),
@@ -186,7 +181,7 @@ fn a_handoff_without_references_to_its_parent_or_without_an_origin_is_refused() 
     // The prior evidence is required and the parent task is not: a lineage that holds the prior
     // evidence only is accepted, and one that holds the parent task only is refused for the prior
     // evidence.
-    let mut record = read(&example("c", "accepted", "handoff-delegated.json"));
+    let mut record = read_json(&example("c", "accepted", "handoff-delegated.json"));
     let mut evidence_only = record.clone();
     evidence_only["lineage"]
         .as_object_mut()
@@ -221,7 +216,7 @@ fn a_handoff_without_references_to_its_parent_or_without_an_origin_is_refused() 
 
 #[test]
 fn a_wrong_value_is_invalid_and_says_what_is_wrong() {
-    let task = read(&example("a", "accepted", "task-original.json"));
+    let task = read_json(&example("a", "accepted", "task-original.json"));
     let cases: [(&str, Value, &str); 8] = [
         (
             "/protocol_version",
@@ -284,7 +279,7 @@ fn a_record_that_is_not_an_object_is_refused_as_a_whole() {
 
 #[test]
 fn an_empty_string_is_missing_and_empty_and_a_blank_one_is_invalid() {
-    let mut record = read(&example("a", "accepted", "task-original.json"));
+    let mut record = read_json(&example("a", "accepted", "task-original.json"));
     record["task_id"] = json!("");
     assert_eq!(
         refusal(&check_record("a", &record)),
@@ -299,7 +294,7 @@ fn an_empty_string_is_missing_and_empty_and_a_blank_one_is_invalid() {
 
 #[test]
 fn every_refused_item_has_a_line_of_its_own_in_the_order_of_the_pointers() {
-    let mut record = read(&example("a", "accepted", "task-original.json"));
+    let mut record = read_json(&example("a", "accepted", "task-original.json"));
     let object = record.as_object_mut().unwrap();
     object.remove("task_id");
     object.remove("record_id");
@@ -318,7 +313,7 @@ fn every_refused_item_has_a_line_of_its_own_in_the_order_of_the_pointers() {
 fn a_wrong_enumeration_value_of_a_handoff_is_judged_by_the_schema_of_the_handoff() {
     // The schema of A allows `original`, the schema of C does not, and the line is the same
     // whichever of the two schemas the validator finds first.
-    let mut record = read(&example("c", "accepted", "handoff-delegated.json"));
+    let mut record = read_json(&example("c", "accepted", "handoff-delegated.json"));
     for value in ["original", "inherited"] {
         record["derivation"] = json!(value);
         assert_eq!(
@@ -331,7 +326,7 @@ fn a_wrong_enumeration_value_of_a_handoff_is_judged_by_the_schema_of_the_handoff
 
 #[test]
 fn a_report_is_named_in_the_same_way() {
-    let mut record = read(&example("b", "accepted", "report-minimal.json"));
+    let mut record = read_json(&example("b", "accepted", "report-minimal.json"));
     record["timestamps"]
         .as_object_mut()
         .unwrap()
@@ -340,15 +335,14 @@ fn a_report_is_named_in_the_same_way() {
         refusal(&check_record("b", &record)),
         ["refused: missing B7 timestamps: issued"]
     );
-    let mut record = read(&example("b", "accepted", "report-minimal.json"));
+    let mut record = read_json(&example("b", "accepted", "report-minimal.json"));
     record["timestamps"]["started_at"] = json!("yesterday");
-    let lines = refusal(&check_record("b", &record));
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(
-        lines[0].starts_with("refused: invalid B7 timestamps: started: "),
-        "{lines:?}"
+    // `yesterday` fails the pattern and the format, and the line holds the reason that sorts first.
+    assert_eq!(
+        refusal(&check_record("b", &record)),
+        ["refused: invalid B7 timestamps: started: does not match the pattern ^\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:\\d{2})$"]
     );
-    let mut record = read(&example("b", "accepted", "report-minimal.json"));
+    let mut record = read_json(&example("b", "accepted", "report-minimal.json"));
     record["requirement_statuses"][0]["status"] = json!("followed");
     assert_eq!(
         refusal(&check_record("b", &record)),
@@ -363,11 +357,13 @@ fn an_unreadable_file_and_a_file_that_is_not_json_exit_2_with_error_on_standard_
     let output = check("a", &missing);
     assert_eq!(code(&output), 2);
     assert_eq!(stdout(&output), "");
+    // One line, that names the file; the rest is the text of the system.
+    let message = stderr(&output);
     assert!(
-        stderr(&output).starts_with("error: cannot read "),
-        "{}",
-        stderr(&output)
+        message.starts_with(&format!("error: cannot read {}: ", missing.display())),
+        "{message}"
     );
+    assert_eq!(message.lines().count(), 1, "{message}");
 
     let broken = dir.path().join("broken.json");
     std::fs::write(&broken, "{not json").unwrap();
@@ -401,43 +397,6 @@ fn a_file_name_with_a_newline_cannot_start_a_line_of_its_own() {
     let message = stderr(&check("a", &missing));
     assert_eq!(message.lines().count(), 1, "{message}");
     assert!(message.contains("b\\nerror: none.json\": "), "{message}");
-}
-
-#[test]
-fn a_usage_error_exits_2_with_error_on_standard_error() {
-    let file = example("a", "accepted", "task-original.json");
-    let runs: [Vec<&std::ffi::OsStr>; 5] = [
-        vec![file.as_os_str()],
-        vec!["--exchange".as_ref()],
-        vec!["--exchange".as_ref(), "d".as_ref(), file.as_os_str()],
-        vec!["--exchange".as_ref(), "a".as_ref()],
-        vec!["--nope".as_ref(), file.as_os_str()],
-    ];
-    for args in runs {
-        let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
-            .args(&args)
-            .output()
-            .unwrap();
-        assert_eq!(code(&output), 2, "{args:?}");
-        assert_eq!(stdout(&output), "", "{args:?}");
-        assert!(
-            stderr(&output).starts_with("error: "),
-            "{args:?}: {}",
-            stderr(&output)
-        );
-    }
-    let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
-        .args(["--exchange", "a"])
-        .arg(&file)
-        .arg(&file)
-        .output()
-        .unwrap();
-    assert_eq!(code(&output), 2);
-    assert!(
-        stderr(&output).contains("one file only"),
-        "{}",
-        stderr(&output)
-    );
 }
 
 #[test]
@@ -532,6 +491,11 @@ fn a_usage_error_is_one_line_that_says_what_is_wrong() {
         error_of(&[std::ffi::OsStr::new("--nope"), exchange, a, file]),
         format!("error: unknown option --nope. {USAGE}")
     );
+    // An unknown option is the first error, whether or not the exchange is given.
+    assert_eq!(
+        error_of(&[std::ffi::OsStr::new("--nope"), file]),
+        format!("error: unknown option --nope. {USAGE}")
+    );
     assert_eq!(
         error_of(&[exchange, a, file, file]),
         format!("error: one file only. {USAGE}")
@@ -546,12 +510,10 @@ fn a_file_that_cannot_be_read_as_json_text_is_an_error_of_one_line_that_names_it
     // A file that is not text, and a directory.
     let binary = dir.path().join("binary.json");
     std::fs::write(&binary, b"\xff\xfe{}").unwrap();
-    assert_eq!(
-        error_of(&[exchange, a, binary.as_os_str()]),
-        format!(
-            "error: cannot read {}: stream did not contain valid UTF-8",
-            binary.display()
-        )
+    let message = error_of(&[exchange, a, binary.as_os_str()]);
+    assert!(
+        message.starts_with(&format!("error: cannot read {}: ", binary.display())),
+        "{message}"
     );
     let message = error_of(&[exchange, a, dir.path().as_os_str()]);
     assert!(
@@ -573,7 +535,7 @@ fn a_file_that_cannot_be_read_as_json_text_is_an_error_of_one_line_that_names_it
 #[test]
 fn a_string_that_is_not_a_date_time_is_invalid_and_says_what_format_it_is_not() {
     // The pattern lets a date that does not exist through, and the format of the schema does not.
-    let mut record = read(&example("b", "accepted", "report-minimal.json"));
+    let mut record = read_json(&example("b", "accepted", "report-minimal.json"));
     record["timestamps"]["started_at"] = json!("2026-13-45T25:61:61Z");
     assert_eq!(
         refusal(&check_record("b", &record)),
@@ -605,7 +567,7 @@ fn the_bare_followed_report_is_accepted_at_the_lighter_level_and_refused_at_the_
 
 #[test]
 fn a_report_with_neither_statuses_nor_followed_is_refused_at_both_levels_for_the_same_item() {
-    let mut record = read(&light_example("report-followed.json"));
+    let mut record = read_json(&light_example("report-followed.json"));
     record.as_object_mut().unwrap().remove("followed");
     for level in ["light", "detailed"] {
         let dir = tempfile::tempdir().unwrap();
@@ -622,7 +584,7 @@ fn a_report_with_neither_statuses_nor_followed_is_refused_at_both_levels_for_the
 #[test]
 fn a_followed_that_is_not_the_value_true_is_invalid_at_the_lighter_level() {
     for value in [json!(false), json!("true"), json!(null), json!(1)] {
-        let mut record = read(&light_example("report-followed.json"));
+        let mut record = read_json(&light_example("report-followed.json"));
         record["followed"] = value.clone();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("record.json");

@@ -176,9 +176,7 @@ impl Violation {
             ViolationKind::Schema => format!("refused: {}", self.message),
         }
     }
-}
 
-impl Violation {
     /// The line the `aealp-check` binary prints for this violation of a record of `exchange`: the
     /// item is named as `names` names it, and a value that is present and wrong is
     /// `refused: invalid <item>: <reason>`.

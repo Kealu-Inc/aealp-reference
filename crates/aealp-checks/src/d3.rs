@@ -67,8 +67,8 @@ use std::process::{Command, Stdio};
 use aealp_check::{Exchange, Level, Names};
 use serde_json::Value;
 
-pub use crate::d2::Report;
-use crate::d2::{
+pub use crate::corpus::Report;
+use crate::corpus::{
     list, load, parse_expect, rel, restore, Change, Expect, Findings, Kind, Listing, Skipped,
 };
 use crate::required::{required_pointers_at, Error as RequiredError};
@@ -437,7 +437,7 @@ fn list_corpus(root: &Path, corpus: &Corpus, found: &mut Findings) -> Option<Lis
         .map(|(dir, kind)| list(dir, root, *kind, found))
         .collect();
     let refused_listing = list(&corpus.refused, root, Kind::Refused, found);
-    let changed_listing = list(&corpus.changed, root, Kind::Refused, found);
+    let changed_listing = list(&corpus.changed, root, Kind::Changed, found);
     let (Some(refused_list), Some(changed_list)) = (refused_listing, changed_listing) else {
         return None;
     };
@@ -952,7 +952,7 @@ pub(crate) fn observe(
 #[cfg(test)]
 mod tests {
     use super::{changed_case, not_its_base, Expected};
-    use crate::d2::{Change, Expect};
+    use crate::corpus::{Change, Expect};
     use serde_json::{json, Value};
     use std::collections::BTreeMap;
 

@@ -6,8 +6,11 @@
 //! compares its verdicts with the checker's. [`d6`] runs the installer of the skill through
 //! `install.sh` under an empty home, and its binary `d6-install` has no launcher under `checks/`.
 //! [`pins`] measures which value-level constraints of the schemas those cases pin, and the program
-//! `pins` prints it.
+//! `pins` prints it. What D2 to D5 read the cases with (the listing of a directory, the loading of a
+//! file, the findings and the report) is in the private module `corpus`, and `d2::Report`,
+//! `d3::Report`, `d4::Report` and `d5::Report` are its one report type.
 
+mod corpus;
 pub mod d2;
 pub mod d3;
 pub mod d4;

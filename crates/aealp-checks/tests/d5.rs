@@ -22,15 +22,14 @@ use aealp_checks::d3::{self, build_cli, Cli};
 use aealp_checks::d4;
 use toml::de::DeTable;
 
+mod common;
+use common::{copy_tree, repo};
+
 mod second_stand_in;
 
 const SECOND: &str = "crates/aealp-second-check";
 
 const STAND_IN: &str = "aealp-second-stand-in";
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 /// The binary of the checker, built once from this workspace.
 fn real_cli() -> PathBuf {
@@ -55,19 +54,6 @@ fn checker_being_built() -> RwLockWriteGuard<'static, ()> {
     CHECKER
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 /// Writes the stand-in package into `dir`.

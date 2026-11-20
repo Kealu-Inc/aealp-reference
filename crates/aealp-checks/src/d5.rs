@@ -60,8 +60,8 @@ use aealp_check::Level;
 use toml::de::{DeString, DeTable, DeValue};
 use toml::Spanned;
 
-pub use crate::d2::Report;
-use crate::d2::{rel, Findings};
+pub use crate::corpus::Report;
+use crate::corpus::{rel, Findings};
 pub use crate::d3::Cli;
 use crate::d3::{
     build_artifact, directories_exist, measure_exchanges, mismatch, observe, resolve_binary, Case,

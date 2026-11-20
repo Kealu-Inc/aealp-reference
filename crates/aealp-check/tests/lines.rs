@@ -4,20 +4,14 @@
 //! lighter level, and a checker without the schema of the lighter level.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 use aealp_check::{Checker, Exchange, Level, ViolationKind};
 use serde_json::{json, Value};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn read(path: &Path) -> Value {
-    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
+mod common;
+use common::{read_json, repo};
 
 fn run(args: &[&str], file: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_aealp-check"))
@@ -44,7 +38,7 @@ fn a_timestamp_is_named_by_its_pattern_when_it_fails_the_pattern_and_by_its_form
 ) {
     // `yesterday` fails the pattern and the format at once, and the line holds one reason: the one
     // that sorts first. A timestamp that has the form of one and is no date fails the format only.
-    let mut record = read(&repo().join("examples/exchange-b/accepted/report-minimal.json"));
+    let mut record = read_json(&repo().join("examples/exchange-b/accepted/report-minimal.json"));
     record["timestamps"]["started_at"] = json!("yesterday");
     let output = check_report(&record);
     assert_eq!(
@@ -59,6 +53,55 @@ fn a_timestamp_is_named_by_its_pattern_when_it_fails_the_pattern_and_by_its_form
         "refused: invalid B7 timestamps: started: is not a valid date-time\n"
     );
     assert_eq!(output.status.code(), Some(1));
+}
+
+/// `value` with every string, at any depth, replaced by `text`.
+fn with_every_string(value: &mut Value, text: &str) {
+    match value {
+        Value::String(string) => *string = text.to_owned(),
+        Value::Array(list) => list
+            .iter_mut()
+            .for_each(|item| with_every_string(item, text)),
+        Value::Object(map) => map
+            .values_mut()
+            .for_each(|item| with_every_string(item, text)),
+        _ => {}
+    }
+}
+
+#[test]
+fn no_text_of_a_record_reaches_a_line_that_the_command_prints() {
+    // Every string of an accepted example is a newline, a line that looks like a refusal, an escape
+    // sequence and a control character of the C1 range. The lines hold the words of the crate and
+    // the names of the items, so none holds a control character, and each violation has one line.
+    let text = "x\nrefused: missing /task_id\u{1b}[31m\u{85}";
+    for (exchange, letter, example) in [
+        (Exchange::A, "a", "exchange-a/accepted/task-original.json"),
+        (Exchange::B, "b", "exchange-b/accepted/report-detailed.json"),
+        (Exchange::C, "c", "exchange-c/accepted/handoff-derived.json"),
+    ] {
+        let mut record = read_json(&repo().join("examples").join(example));
+        with_every_string(&mut record, text);
+        let violations = Checker::embedded()
+            .unwrap()
+            .validate_at(exchange, Level::Detailed, &record)
+            .unwrap_err();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("record.json");
+        fs::write(&file, serde_json::to_string(&record).unwrap()).unwrap();
+        let output = run(&["--exchange", letter], &file);
+        let printed = stdout(&output);
+        assert_eq!(output.status.code(), Some(1), "{example}");
+        assert_eq!(output.stderr, b"", "{example}");
+        assert_eq!(printed.lines().count(), violations.len(), "{example}");
+        for line in printed.lines() {
+            assert!(line.starts_with("refused: "), "{example}: {line:?}");
+        }
+        assert!(
+            printed.chars().all(|c| c == '\n' || !c.is_control()),
+            "{example}: {printed:?}"
+        );
+    }
 }
 
 #[test]
@@ -93,7 +136,7 @@ fn every_accepted_report_of_the_examples_is_accepted_at_the_lighter_level() {
     assert!(!names.is_empty());
     let checker = Checker::embedded().unwrap();
     for name in names {
-        let record = read(&dir.join(&name));
+        let record = read_json(&dir.join(&name));
         assert_eq!(
             checker.validate_at(Exchange::B, Level::Light, &record),
             Ok(()),
@@ -123,13 +166,13 @@ fn a_checker_without_the_lighter_schema_judges_tasks_and_handoffs_at_the_lighter
         ),
     ] {
         let base = repo().join("examples").join(dir);
-        let record = read(&base.join("accepted").join(accepted));
+        let record = read_json(&base.join("accepted").join(accepted));
         assert_eq!(
             checker.validate_at(exchange, Level::Light, &record),
             Ok(()),
             "{dir}"
         );
-        let record = read(&base.join("refused").join(refused));
+        let record = read_json(&base.join("refused").join(refused));
         let at_light = checker.validate_at(exchange, Level::Light, &record);
         assert_eq!(
             at_light,
@@ -142,7 +185,7 @@ fn a_checker_without_the_lighter_schema_judges_tasks_and_handoffs_at_the_lighter
         assert_eq!(violations[0].pointer, "/task_id", "{dir}");
     }
     // A report at the lighter level is the one that it cannot judge.
-    let record = read(&repo().join("examples/exchange-b/accepted/report-minimal.json"));
+    let record = read_json(&repo().join("examples/exchange-b/accepted/report-minimal.json"));
     let violations = checker
         .validate_at(Exchange::B, Level::Light, &record)
         .unwrap_err();
@@ -160,7 +203,7 @@ fn a_type_that_is_a_list_of_names_is_told_as_the_names_joined_by_or() {
     // schema that gives two is read from a checker compiled from such a schema.
     let schemas = repo().join("schemas");
     let read_text = |file: &str| fs::read_to_string(schemas.join(file)).unwrap();
-    let mut a = read(&schemas.join(Exchange::A.schema_file()));
+    let mut a = read_json(&schemas.join(Exchange::A.schema_file()));
     a["$defs"]["identifier"]["type"] = json!(["string", "null"]);
     let checker = Checker::from_sources(
         &a.to_string(),
@@ -168,7 +211,7 @@ fn a_type_that_is_a_list_of_names_is_told_as_the_names_joined_by_or() {
         &read_text(Exchange::C.schema_file()),
     )
     .unwrap();
-    let mut record = read(&repo().join("examples/exchange-a/accepted/task-original.json"));
+    let mut record = read_json(&repo().join("examples/exchange-a/accepted/task-original.json"));
     record["task_id"] = json!(5);
     let violations = checker.validate(Exchange::A, &record).unwrap_err();
     assert_eq!(violations.len(), 1);

@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use aealp_checks::utc_now_rfc3339;
 
 mod common;
-use common::{copy_tree, repo};
+use common::{fill_scratch, repo};
 
 const D2: &str = env!("CARGO_BIN_EXE_d2");
 
@@ -80,8 +80,47 @@ fn the_date_line_parser_reads_known_dates() {
         "2026-13-20T08:53:56Z",
         "2026-11-20T24:53:56Z",
         "unknown-time (x)",
+        // Each range check of the parser: month, day, hour, minute and second.
+        "2026-00-20T08:53:56Z",
+        "2026-11-00T08:53:56Z",
+        "2026-11-32T08:53:56Z",
+        "2026-11-20T08:60:56Z",
+        "2026-11-20T08:53:61Z",
     ] {
         assert_eq!(parse_date_line(bad), None, "{bad:?}");
+    }
+    // The last of each range, and a leap second.
+    assert_eq!(
+        parse_date_line("2026-12-31T23:59:60Z"),
+        Some(epoch_seconds(2026, 12, 31, 23, 59, 60))
+    );
+    assert!(parse_date_line("2026-01-01T00:00:00Z").is_some());
+}
+
+fn is_leap(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+#[test]
+fn each_day_from_1900_to_2200_is_a_day_after_the_one_before() {
+    // The years 1900 and 2100 are not leap years, 2000 and 2200 would be, and so on: a day that
+    // `epoch_seconds` gets wrong breaks the step of 86 400 seconds.
+    let mut before = None;
+    for year in 1900..=2200 {
+        let february = if is_leap(year) { 29 } else { 28 };
+        for (index, days) in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            .into_iter()
+            .enumerate()
+        {
+            let month = i64::try_from(index).unwrap() + 1;
+            for day in 1..=days {
+                let seconds = epoch_seconds(year, month, day, 0, 0, 0);
+                if let Some(before) = before {
+                    assert_eq!(seconds - before, 86_400, "{year}-{month}-{day}");
+                }
+                before = Some(seconds);
+            }
+        }
     }
 }
 
@@ -122,15 +161,7 @@ fn lines_of(output: &Output, exit_code: i32) -> Vec<String> {
 /// A scratch copy of what D2 reads, with one more entry in `accepted/` that D2 fails on.
 fn scratch_with_a_stray_entry() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    for part in ["schemas", "examples"] {
-        copy_tree(&repo().join(part), &dir.path().join(part));
-    }
-    fs::create_dir(dir.path().join("checks")).unwrap();
-    fs::copy(
-        repo().join("checks/site-items.json"),
-        dir.path().join("checks/site-items.json"),
-    )
-    .unwrap();
+    fill_scratch(dir.path());
     fs::write(
         dir.path().join("examples/exchange-a/accepted/stray.txt"),
         "",
@@ -179,10 +210,12 @@ fn a_root_without_a_directory_is_unmeasured() {
     // The argument that stands in its place is the directory, whatever it looks like.
     let dir = tempfile::tempdir().unwrap();
     let output = d2(&["--root".as_ref(), "--bogus".as_ref()], dir.path());
-    let lines = lines_of(&output, 2);
-    assert!(
-        lines[0].starts_with("unmeasured: cannot read --bogus/schemas: no such directory"),
-        "{lines:?}"
+    assert_eq!(
+        lines_of(&output, 2),
+        [
+            "unmeasured: cannot read --bogus/schemas: no such directory",
+            "unmeasured: cannot read --bogus/examples: no such directory",
+        ]
     );
 }
 

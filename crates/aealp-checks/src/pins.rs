@@ -9,7 +9,7 @@
 //!
 //! The classes are:
 //!
-//! - the deletion of one keyword of [`KEYWORDS`] from a schema, written
+//! - the deletion of one keyword of `KEYWORDS` from a schema, written
 //!   `<schema>:<pointer of the keyword in the schema file>`, for example
 //!   `A:/$defs/identifier/pattern`. A `$ref` is such a keyword: with it deleted, a field is no
 //!   longer held to the definition that it names, and each field that names `$defs/identifier` or
@@ -46,7 +46,7 @@ use serde_json::Value;
 use crate::pointer::{escape, unescape, within};
 
 /// The keywords whose deletion is a class.
-pub const KEYWORDS: [&str; 8] = [
+const KEYWORDS: [&str; 8] = [
     "$ref",
     "type",
     "enum",
@@ -112,7 +112,7 @@ pub enum Schema {
 
 impl Schema {
     /// The schemas in the order of their classes.
-    pub const ALL: [Schema; 4] = [Schema::A, Schema::B, Schema::BLight, Schema::C];
+    const ALL: [Schema; 4] = [Schema::A, Schema::B, Schema::BLight, Schema::C];
 
     /// What a class id begins with: `A`, `B`, `B-light` or `C`.
     pub fn letter(self) -> &'static str {
@@ -125,7 +125,7 @@ impl Schema {
     }
 
     /// The exchange whose records the schema judges.
-    pub fn exchange(self) -> Exchange {
+    fn exchange(self) -> Exchange {
         match self {
             Schema::A => Exchange::A,
             Schema::B | Schema::BLight => Exchange::B,
@@ -134,7 +134,7 @@ impl Schema {
     }
 
     /// The level at which the schema judges a report.
-    pub fn level(self) -> Level {
+    fn level(self) -> Level {
         match self {
             Schema::BLight => Level::Light,
             Schema::A | Schema::B | Schema::C => Level::Detailed,
@@ -216,7 +216,7 @@ impl Row {
     }
 
     /// The cases that pin the class and that a check compares: those of D3 and those of D4.
-    pub fn pinned_by_cases(&self) -> Vec<&str> {
+    fn pinned_by_cases(&self) -> Vec<&str> {
         self.pinned_by.iter().map(String::as_str).collect()
     }
 }
@@ -554,7 +554,7 @@ pub fn read_declared(root: &Path) -> Result<BTreeMap<String, Declared>, String> 
 }
 
 /// Checks the shape of a parsed list and returns its classes.
-pub fn parse_declared(doc: &Value) -> Result<BTreeMap<String, Declared>, String> {
+fn parse_declared(doc: &Value) -> Result<BTreeMap<String, Declared>, String> {
     let classes = doc
         .get("classes")
         .and_then(Value::as_object)

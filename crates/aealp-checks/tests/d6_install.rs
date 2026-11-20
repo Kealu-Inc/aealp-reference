@@ -11,11 +11,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const D6: &str = env!("CARGO_BIN_EXE_d6-install");
+mod common;
+use common::repo;
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+const D6: &str = env!("CARGO_BIN_EXE_d6-install");
 
 fn target_dir() -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR")
