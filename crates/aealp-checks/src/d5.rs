@@ -1,0 +1,1125 @@
+//! D5: a second program, written apart from the first, gives the same verdict on every case.
+//!
+//! The first program is the checker, `aealp-check`. The second is another Rust crate (by default
+//! `crates/aealp-second-check`, binary `aealp-second-check`) with the same command line:
+//! `--exchange a|b|c [--level light|detailed] <file>`, the same printed lines and the same exit
+//! codes. D5 makes four readings of the second crate, each yes or no, and then runs both programs on
+//! the cases of the corpus.
+//!
+//! The readings are static. Each is made on the files of the second crate and says what is in them:
+//!
+//! - Rust: the second directory has a `Cargo.toml` with a `[package]` that has a name, and at least
+//!   one `.rs` file under it.
+//! - Separate crate: its package name is not that of the first package or of the package of the
+//!   repository checks (both read from their manifests below `crates/`), its manifest is not the
+//!   first's, and neither directory is inside the other.
+//! - Manifest independent: no dependency of the second manifest is the first package or the
+//!   package of the repository checks, by its key, by a `package` rename, or by a `path` that lies
+//!   inside the directory of either. Every table that can hold a dependency is read: the three
+//!   dependency tables (with the spelling that cargo accepts for each), the same under
+//!   `target.<cfg>`, `workspace.dependencies`, every `patch.<source>` and `replace`.
+//! - No source reference: no `.rs` file under the second directory names `aealp_check`,
+//!   `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, in code, a comment or a
+//!   string; none holds `include!`, `include_str!`, `include_bytes!` or a `path` attribute with a
+//!   string that lies, resolved against the directory of the file (or of the manifest, for the
+//!   macros), inside the directory of either package; and no symbolic link under the second
+//!   directory leads into either. A path into `schemas/`, `examples/` or the data files of
+//!   `checks/` is allowed.
+//!
+//! Each reading states its first no in one `D5 fails:` line that names the file and, where the file
+//! has one, the line and the key. A reading that holds is yes. They are readings of files, so they do
+//! not show that the second program was written without reading the first.
+//!
+//! D5 then builds the second program (`cargo build` for its manifest, the executable that cargo
+//! names, as D3 does for the first) unless `--second-bin` gives it, and the first as D3 does. It
+//! builds nothing when the second crate is not Rust and `--second-bin` is not given. The
+//! cases are those of D3 and D4, read with their measurement ([`crate::d3::measure_exchanges`] and
+//! [`crate::d4::measure_reports`]): tasks and handoffs, and reports at both levels. Both programs
+//! are started on each case. The expectation of the case is the oracle, and the first program is
+//! not: a case fails when the second program prints or exits otherwise than the case expects, and
+//! when the two programs do not do the same, and its line says what each printed.
+//!
+//! The program is unmeasured when a program cannot be built or started, when a case, a schema or a
+//! manifest of the repository cannot be read, and when a file of the second crate cannot be read. An
+//! unmeasured reason and no failure exits 2, and a pass is printed only when neither was observed.
+//!
+//! Every name and text that a line holds is written with its control characters escaped, so that a
+//! file name or an output of a program cannot make a line of its own.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+use toml::de::{DeString, DeTable, DeValue};
+use toml::Spanned;
+
+pub use crate::d2::Report;
+use crate::d2::{rel, Findings};
+pub use crate::d3::Cli;
+use crate::d3::{
+    directories_exist, measure_exchanges, mismatch, observe, resolve_binary, Case, Tally,
+};
+use crate::d4::{dedupe, measure_reports};
+use crate::{escape_controls, escape_name, show_path};
+
+/// The directory of the first crate, the checker, below the root.
+const FIRST_DIR: &str = "crates/aealp-check";
+
+/// The directory of the crate of the repository checks, below the root.
+const CHECKS_DIR: &str = "crates/aealp-checks";
+
+/// The directory of the second crate below the root, when none is given.
+pub const SECOND_DIR: &str = "crates/aealp-second-check";
+
+/// The names that a source file of the second crate must not hold, besides the package names that
+/// the manifests give: the two packages of this repository.
+const NAMES: [&str; 2] = ["aealp-check", "aealp-checks"];
+
+/// The tables of a manifest that hold dependencies, in the spellings that cargo accepts.
+const DEPENDENCY_TABLES: [&str; 5] = [
+    "dependencies",
+    "dev-dependencies",
+    "dev_dependencies",
+    "build-dependencies",
+    "build_dependencies",
+];
+
+/// What D5 is asked to run.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The first program, the checker.
+    pub first: Cli,
+    /// The directory of the second crate: below the root, unless the path is absolute.
+    pub second: PathBuf,
+    /// The second program as an executable, started as it is with no build. The readings of the
+    /// second crate are made all the same.
+    pub second_bin: Option<PathBuf>,
+}
+
+/// A package of this repository that the second program is not, does not depend on and does not
+/// refer to.
+struct Protected {
+    name: String,
+    dir: PathBuf,
+}
+
+/// The first no of each reading of the second crate, as a line says it, or `None` for a yes.
+#[derive(Default)]
+struct Readings {
+    rust: Option<String>,
+    separate: Option<String>,
+    manifest: Option<String>,
+    source: Option<String>,
+    /// The name of the second package, which the build needs.
+    package: Option<String>,
+}
+
+impl Readings {
+    fn failures(&self) -> impl Iterator<Item = &String> {
+        [&self.rust, &self.separate, &self.manifest, &self.source]
+            .into_iter()
+            .flatten()
+    }
+}
+
+/// A manifest that was read and parsed. The spans of the parse say where each key is.
+struct Manifest<'a> {
+    /// The path as a line prints it.
+    shown: String,
+    text: &'a str,
+    doc: DeTable<'a>,
+}
+
+impl Manifest<'_> {
+    /// `<file>:<line>` of the byte `offset`.
+    fn at(&self, offset: usize) -> String {
+        format!("{}:{}", self.shown, line_of(self.text, offset))
+    }
+}
+
+/// The files that the walk of the second directory found.
+#[derive(Default)]
+struct Tree {
+    /// The `.rs` files, symbolic links to files among them, in the order of their paths.
+    sources: Vec<PathBuf>,
+    /// The symbolic links.
+    links: Vec<PathBuf>,
+}
+
+/// Runs D5 on the repository at `root`.
+pub fn run(root: &Path, options: &Options) -> Report {
+    let mut found = Findings::default();
+    let second_dir = root.join(&options.second);
+    let readings = read_second(root, &second_dir, &mut found);
+    found.failures.extend(readings.failures().cloned());
+    let programs = start_programs(options, &second_dir, &readings, &mut found);
+    let mut tallies_ac = BTreeMap::new();
+    let mut tallies_b = BTreeMap::new();
+    let mut cases = Vec::new();
+    if directories_exist(root, &mut found) {
+        measure_exchanges(root, &mut found, &mut tallies_ac, &mut cases);
+        measure_reports(root, &mut found, &mut tallies_b, &mut cases);
+    }
+    if let Some((first, second)) = &programs {
+        compare_programs(first, second, &cases, &mut found);
+    }
+    // The accepted examples are cases of both levels, and a failure of one is a failure of both.
+    dedupe(&mut found.failures);
+    dedupe(&mut found.unmeasured);
+    let mut lines: Vec<String> = found
+        .failures
+        .iter()
+        .map(|reason| format!("D5 fails: {reason}"))
+        .collect();
+    lines.extend(
+        found
+            .unmeasured
+            .iter()
+            .map(|reason| format!("unmeasured: {reason}")),
+    );
+    let exit_code = if !found.failures.is_empty() {
+        1
+    } else if !found.unmeasured.is_empty() {
+        2
+    } else {
+        lines.push(pass_line(&tallies_ac, &tallies_b));
+        0
+    };
+    let lines = lines.iter().map(|line| escape_controls(line)).collect();
+    Report { lines, exit_code }
+}
+
+/// The line of a pass: the cases that were run, counted as D3 and D4 count them, and the four
+/// readings, which are all yes when nothing failed.
+fn pass_line(
+    tallies_ac: &BTreeMap<char, Tally>,
+    tallies_b: &BTreeMap<&'static str, Tally>,
+) -> String {
+    let count = |tally: Option<&Tally>| tally.map_or(0, |t| t.accepted + t.refused);
+    let tasks = count(tallies_ac.get(&'A'));
+    let handoffs = count(tallies_ac.get(&'C'));
+    let light = count(tallies_b.get("light"));
+    let detailed = count(tallies_b.get("detailed"));
+    format!(
+        "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports at the lighter level {light}, reports at the detailed level {detailed}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
+        tasks + handoffs + light + detailed
+    )
+}
+
+/// The two programs, the second built first. The second is the file `--second-bin` names, or is
+/// built from its crate when the reading of Rust holds, and the first is built or named as D3 does.
+/// Neither is built when there is nothing to compare it with.
+fn start_programs(
+    options: &Options,
+    second_dir: &Path,
+    readings: &Readings,
+    found: &mut Findings,
+) -> Option<(PathBuf, PathBuf)> {
+    let second = match (&options.second_bin, &readings.package) {
+        (Some(path), _) => Some(path.clone()),
+        (None, Some(package)) if readings.rust.is_none() => {
+            build_second(second_dir, package, found)
+        }
+        (None, _) => None,
+    };
+    let second = second?;
+    let first = resolve_binary(&options.first, found)?;
+    Some((first, second))
+}
+
+/// Starts both programs on every case. A case fails when the second program does not do what the
+/// case expects, and when the two programs do not do the same. A program that cannot be started is
+/// one unmeasured reason, said once, and no further case is run.
+fn compare_programs(first: &Path, second: &Path, cases: &[Case], found: &mut Findings) {
+    for case in cases {
+        let start = |binary: &Path, what: &str, found: &mut Findings| {
+            observe(binary, case.exchange, case.level, &case.file)
+                .map_err(|e| {
+                    found
+                        .unmeasured
+                        .push(format!("cannot run {what} {}: {e}", show_path(binary)));
+                })
+                .ok()
+        };
+        let first_seen = start(first, "the checker", found);
+        let second_seen = start(second, "the second program", found);
+        let (Some(first_seen), Some(second_seen)) = (first_seen, second_seen) else {
+            return;
+        };
+        if first_seen != second_seen || mismatch(&case.expected, &second_seen).is_some() {
+            found.failures.push(format!(
+                "case {}: expected {}, the first program got {}, the second program got {}",
+                case.shown,
+                case.expected.describe(),
+                first_seen.describe(),
+                second_seen.describe()
+            ));
+        }
+    }
+}
+
+/// Builds the second program and returns its path: the `compiler-artifact` message of
+/// `cargo build` names it. It is the binary that has the name of the package. The unmeasured reason
+/// is recorded when it cannot be built.
+fn build_second(dir: &Path, package: &str, found: &mut Findings) -> Option<PathBuf> {
+    match build_binary(dir, package) {
+        Ok(path) => Some(path),
+        Err(why) => {
+            found
+                .unmeasured
+                .push(format!("cannot build the second program: {why}"));
+            None
+        }
+    }
+}
+
+fn build_binary(dir: &Path, package: &str) -> Result<PathBuf, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(&cargo)
+        .args(["build", "-q", "--message-format=json", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    if !output.status.success() {
+        let status = output
+            .status
+            .code()
+            .map_or_else(|| "a signal".to_owned(), |code| code.to_string());
+        let first = String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("")
+            .to_owned();
+        return Err(format!("cargo build exited {status}: {first}"));
+    }
+    let mut found = None;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Ok(message) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let is_second = message["reason"] == "compiler-artifact"
+            && message["target"]["name"] == package
+            && message["target"]["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"));
+        if let (true, Some(path)) = (is_second, message["executable"].as_str()) {
+            found = Some(PathBuf::from(path));
+        }
+    }
+    found.ok_or_else(|| format!("cargo build named no executable for {package}"))
+}
+
+// The readings of the second crate.
+
+/// Makes the four readings of the second crate at `dir`.
+fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> Readings {
+    let mut readings = Readings::default();
+    let Some(protected) = read_protected(root, found) else {
+        return readings;
+    };
+    if !dir.is_dir() {
+        let what = if dir.exists() {
+            "is not a directory"
+        } else {
+            "does not exist"
+        };
+        readings.rust = Some(format!(
+            "the second crate is missing: {} {what}",
+            under(root, dir)
+        ));
+        return readings;
+    }
+    let mut tree = Tree::default();
+    walk(dir, root, &mut tree, found);
+    let path = dir.join("Cargo.toml");
+    let file = under(root, &path);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            readings.rust = Some(format!(
+                "the second program is not Rust: {} has no Cargo.toml",
+                under(root, dir)
+            ));
+            None
+        }
+        Err(e) => {
+            found.unmeasured.push(format!("cannot read {file}: {e}"));
+            None
+        }
+    };
+    let manifest = match text.as_deref().map(|text| parse_manifest(&file, text)) {
+        Some(Ok(manifest)) => Some(manifest),
+        Some(Err(why)) => {
+            readings.rust = Some(format!("the second program is not Rust: {why}"));
+            None
+        }
+        None => None,
+    };
+    if let Some(manifest) = &manifest {
+        readings.rust = rust_reading(manifest, root, dir, &tree);
+        readings.package = package_name(manifest).map(|(name, _)| name.to_owned());
+        readings.manifest = manifest_reading(manifest, dir, &protected);
+    }
+    readings.separate = separate_reading(root, dir, manifest.as_ref(), &protected);
+    readings.source = source_reading(root, dir, &tree, &protected, found);
+    readings
+}
+
+/// The first package and the package of the repository checks, read from their manifests. An
+/// unmeasured reason is recorded for each that cannot be read.
+fn read_protected(root: &Path, found: &mut Findings) -> Option<Vec<Protected>> {
+    let mut packages = Vec::new();
+    for dir in [FIRST_DIR, CHECKS_DIR] {
+        let dir = root.join(dir);
+        let path = dir.join("Cargo.toml");
+        let file = under(root, &path);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                found.unmeasured.push(format!("cannot read {file}: {e}"));
+                continue;
+            }
+        };
+        match parse_manifest(&file, &text) {
+            Ok(manifest) => match package_name(&manifest) {
+                Some((name, _)) => packages.push(Protected {
+                    name: name.to_owned(),
+                    dir,
+                }),
+                None => found
+                    .unmeasured
+                    .push(format!("{file} has no [package] name")),
+            },
+            Err(why) => found.unmeasured.push(why),
+        }
+    }
+    (packages.len() == 2).then_some(packages)
+}
+
+fn parse_manifest<'a>(shown: &str, text: &'a str) -> Result<Manifest<'a>, String> {
+    match DeTable::parse(text) {
+        Ok(doc) => Ok(Manifest {
+            shown: shown.to_owned(),
+            text,
+            doc: doc.into_inner(),
+        }),
+        Err(e) => {
+            let line = e.span().map_or_else(String::new, |span| {
+                format!(" (line {})", line_of(text, span.start))
+            });
+            Err(format!("{shown} is not valid TOML: {}{line}", e.message()))
+        }
+    }
+}
+
+/// The path of `path` under `root` as a line prints it, with `.` for the root itself.
+fn under(root: &Path, path: &Path) -> String {
+    let text = rel(root, path);
+    if text.is_empty() {
+        ".".to_owned()
+    } else {
+        text
+    }
+}
+
+/// The line of the byte `offset` of `text`, counted from 1.
+fn line_of(text: &str, offset: usize) -> usize {
+    text.get(..offset)
+        .map_or(0, |before| before.matches('\n').count())
+        + 1
+}
+
+fn text_of<'x>(key: &'x Spanned<DeString<'_>>) -> &'x str {
+    key.get_ref()
+}
+
+fn string_of<'x>(value: &'x Spanned<DeValue<'_>>) -> Option<&'x str> {
+    value.get_ref().as_str()
+}
+
+fn sub_table<'x, 'a>(table: &'x DeTable<'a>, key: &str) -> Option<&'x DeTable<'a>> {
+    table.get(key)?.get_ref().as_table()
+}
+
+/// The name of the package of a manifest and the offset of the name.
+fn package_name<'x>(manifest: &'x Manifest<'_>) -> Option<(&'x str, usize)> {
+    let name = sub_table(&manifest.doc, "package")?.get("name")?;
+    Some((string_of(name)?, name.span().start))
+}
+
+/// Two package names are the same when they differ in the case of a letter, or in a hyphen where
+/// the other has an underscore, which a registry does not tell apart.
+fn same_name(a: &str, b: &str) -> bool {
+    a.replace('-', "_")
+        .eq_ignore_ascii_case(&b.replace('-', "_"))
+}
+
+/// The path with its `.` and `..` components and the symbolic links on its way resolved as far as it
+/// exists. What does not exist is resolved by its text.
+fn resolve(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if let Ok(real) = out.canonicalize() {
+                    out = real;
+                }
+                out.pop();
+            }
+            Component::Normal(name) => {
+                out.push(name);
+                if let Ok(real) = out.canonicalize() {
+                    out = real;
+                }
+            }
+            Component::Prefix(_) | Component::RootDir => out.push(part.as_os_str()),
+        }
+    }
+    out
+}
+
+/// The package of `protected` whose directory holds `path`.
+fn holding<'p>(protected: &'p [Protected], path: &Path) -> Option<&'p Protected> {
+    let path = resolve(path);
+    protected
+        .iter()
+        .find(|package| path.starts_with(resolve(&package.dir)))
+}
+
+/// Every file of the tree of `dir`: the `.rs` files and the symbolic links, in the order of their
+/// paths. A symbolic link to a directory is not followed.
+fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings) {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            found
+                .unmeasured
+                .push(format!("cannot read {}: {e}", under(root, dir)));
+            return;
+        }
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => paths.push(entry.path()),
+            Err(e) => found
+                .unmeasured
+                .push(format!("cannot read {}: {e}", under(root, dir))),
+        }
+    }
+    paths.sort();
+    for path in paths {
+        let kind = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta.file_type(),
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot read {}: {e}", under(root, &path)));
+                continue;
+            }
+        };
+        let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+        if kind.is_symlink() {
+            tree.links.push(path.clone());
+            if is_rust && fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+                tree.sources.push(path);
+            }
+        } else if kind.is_dir() {
+            walk(&path, root, tree, found);
+        } else if kind.is_file() && is_rust {
+            tree.sources.push(path);
+        }
+    }
+}
+
+fn rust_reading(manifest: &Manifest<'_>, root: &Path, dir: &Path, tree: &Tree) -> Option<String> {
+    if package_name(manifest).is_none() {
+        let what = if sub_table(&manifest.doc, "package").is_some() {
+            "has no [package] name"
+        } else {
+            "has no [package]"
+        };
+        return Some(format!(
+            "the second program is not Rust: {} {what}",
+            manifest.shown
+        ));
+    }
+    if tree.sources.is_empty() {
+        return Some(format!(
+            "the second program is not Rust: no .rs file under {}",
+            under(root, dir)
+        ));
+    }
+    None
+}
+
+fn separate_reading(
+    root: &Path,
+    dir: &Path,
+    manifest: Option<&Manifest<'_>>,
+    protected: &[Protected],
+) -> Option<String> {
+    let [first, ..] = protected else {
+        return None;
+    };
+    let phrase = "the second program is not a separate crate";
+    let own = dir.join("Cargo.toml");
+    if resolve(&own) == resolve(&first.dir.join("Cargo.toml")) {
+        return Some(format!(
+            "{phrase}: {} is the manifest of the first crate",
+            under(root, &own)
+        ));
+    }
+    if let Some((manifest, (name, offset))) =
+        manifest.and_then(|manifest| Some((manifest, package_name(manifest)?)))
+    {
+        if let Some(package) = protected.iter().find(|p| same_name(name, &p.name)) {
+            return Some(format!(
+                "{phrase}: {}: the package name {name} is the name of the package {} of this repository",
+                manifest.at(offset),
+                package.name
+            ));
+        }
+    }
+    let (second, first_dir) = (resolve(dir), resolve(&first.dir));
+    if second.starts_with(&first_dir) {
+        return Some(format!(
+            "{phrase}: {} is inside the first crate {}",
+            under(root, dir),
+            under(root, &first.dir)
+        ));
+    }
+    if first_dir.starts_with(&second) {
+        return Some(format!(
+            "{phrase}: the first crate {} is inside {}",
+            under(root, &first.dir),
+            under(root, dir)
+        ));
+    }
+    None
+}
+
+/// A table of a manifest that holds dependencies.
+struct DependencyTable<'m, 'a> {
+    /// The name of the table as a line prints it, such as `target.'cfg(unix)'.dependencies`.
+    label: String,
+    table: &'m DeTable<'a>,
+    /// A `replace` table, whose keys are package specifications such as `name:1.0.0`.
+    replace: bool,
+}
+
+/// A key as a name in a table header: bare when it can be, quoted otherwise.
+fn header_key(key: &str) -> String {
+    let bare = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if bare {
+        key.to_owned()
+    } else {
+        format!("'{key}'")
+    }
+}
+
+/// Every table of `doc` that can hold a dependency.
+fn dependency_tables<'m, 'a>(doc: &'m DeTable<'a>) -> Vec<DependencyTable<'m, 'a>> {
+    let mut tables = Vec::new();
+    let mut add = |label: String, table: Option<&'m DeTable<'a>>, replace: bool| {
+        if let Some(table) = table {
+            tables.push(DependencyTable {
+                label,
+                table,
+                replace,
+            });
+        }
+    };
+    for key in DEPENDENCY_TABLES {
+        add(key.to_owned(), sub_table(doc, key), false);
+    }
+    if let Some(targets) = sub_table(doc, "target") {
+        for (cfg, value) in targets.iter() {
+            let Some(target) = value.get_ref().as_table() else {
+                continue;
+            };
+            for key in DEPENDENCY_TABLES {
+                let label = format!("target.{}.{key}", header_key(text_of(cfg)));
+                add(label, sub_table(target, key), false);
+            }
+        }
+    }
+    let workspace = sub_table(doc, "workspace");
+    add(
+        "workspace.dependencies".to_owned(),
+        workspace.and_then(|workspace| sub_table(workspace, "dependencies")),
+        false,
+    );
+    if let Some(patches) = sub_table(doc, "patch") {
+        for (source, value) in patches.iter() {
+            let label = format!("patch.{}", header_key(text_of(source)));
+            add(label, value.get_ref().as_table(), false);
+        }
+    }
+    add("replace".to_owned(), sub_table(doc, "replace"), true);
+    tables
+}
+
+/// The package of `protected` that a key of a dependency table names. A key of `replace` is a
+/// package specification, `name`, `name:version` or a URL that ends in the name, so any part of it
+/// may be the name.
+fn named<'p>(protected: &'p [Protected], key: &str, replace: bool) -> Option<&'p Protected> {
+    protected.iter().find(|package| {
+        if replace {
+            key.split([':', '#', '/', '@'])
+                .any(|part| same_name(part, &package.name))
+        } else {
+            same_name(key, &package.name)
+        }
+    })
+}
+
+/// The first no of the reading of the manifest: the dependency of the second manifest on the first
+/// package or on the package of the repository checks that stands first in the file.
+fn manifest_reading(
+    manifest: &Manifest<'_>,
+    dir: &Path,
+    protected: &[Protected],
+) -> Option<String> {
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    for DependencyTable {
+        label,
+        table,
+        replace,
+    } in dependency_tables(&manifest.doc)
+    {
+        for (key, value) in table.iter() {
+            hits.extend(dependency_hit(
+                &label, key, value, replace, dir, protected, manifest,
+            ));
+        }
+    }
+    hits.into_iter()
+        .min_by_key(|(offset, _)| *offset)
+        .map(|(_, hit)| format!("the second manifest depends on the first crate: {hit}"))
+}
+
+/// What is wrong with one dependency, with the offset of the key, the rename or the path that says
+/// it: the key names a package of this repository, `package` renames one, or `path` lies inside the
+/// directory of one.
+fn dependency_hit(
+    label: &str,
+    key: &Spanned<DeString<'_>>,
+    value: &Spanned<DeValue<'_>>,
+    replace: bool,
+    dir: &Path,
+    protected: &[Protected],
+    manifest: &Manifest<'_>,
+) -> Option<(usize, String)> {
+    let name = text_of(key);
+    if let Some(package) = named(protected, name, replace) {
+        return Some((
+            key.span().start,
+            format!(
+                "{}: [{label}] key {} names the package {}",
+                manifest.at(key.span().start),
+                escape_name(name),
+                package.name
+            ),
+        ));
+    }
+    let table = value.get_ref().as_table()?;
+    if let Some(renamed) = table.get("package") {
+        let package = string_of(renamed).and_then(|text| named(protected, text, false));
+        if let Some(package) = package {
+            return Some((
+                renamed.span().start,
+                format!(
+                    "{}: [{label}] key {} renames the package {} (package = \"{}\")",
+                    manifest.at(renamed.span().start),
+                    escape_name(name),
+                    package.name,
+                    escape_name(string_of(renamed).unwrap_or_default())
+                ),
+            ));
+        }
+    }
+    let path = table.get("path")?;
+    let text = string_of(path)?;
+    let package = holding(protected, &dir.join(text))?;
+    Some((
+        path.span().start,
+        format!(
+            "{}: [{label}] key {} has the path \"{}\", which is inside the package {}",
+            manifest.at(path.span().start),
+            escape_name(name),
+            escape_name(text),
+            package.name
+        ),
+    ))
+}
+
+// The reading of the source files.
+
+fn source_reading(
+    root: &Path,
+    dir: &Path,
+    tree: &Tree,
+    protected: &[Protected],
+    found: &mut Findings,
+) -> Option<String> {
+    let phrase = "the second program refers to the source of the first crate";
+    for link in &tree.links {
+        if let Some(package) = holding(protected, link) {
+            return Some(format!(
+                "{phrase}: {} is a symbolic link into the package {}",
+                under(root, link),
+                package.name
+            ));
+        }
+    }
+    let mut words: Vec<String> = Vec::new();
+    for name in NAMES
+        .into_iter()
+        .chain(protected.iter().map(|p| p.name.as_str()))
+    {
+        for word in [name.to_owned(), name.replace('-', "_")] {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+    }
+    for file in &tree.sources {
+        let bytes = match fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot read {}: {e}", under(root, file)));
+                continue;
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let at = file.parent().unwrap_or(dir);
+        if let Some((offset, what)) = reference_in(&text, at, dir, &words, protected) {
+            return Some(format!(
+                "{phrase}: {}:{}: {what}",
+                under(root, file),
+                line_of(&text, offset)
+            ));
+        }
+    }
+    None
+}
+
+/// The first reference to the first crate in the source `text` of a file in the directory `at`:
+/// the offset and what it says. A word and an include at one place are told as the include.
+fn reference_in(
+    text: &str,
+    at: &Path,
+    manifest_dir: &Path,
+    words: &[String],
+    protected: &[Protected],
+) -> Option<(usize, String)> {
+    let word = first_word(text, words).map(|(offset, word)| (offset, format!("names {word}")));
+    let include = includes(text).into_iter().find_map(|include| {
+        let hit = include.literals.iter().find_map(|literal| {
+            let relative = Path::new(literal.trim_start_matches('/'));
+            let against_manifest = include.is_macro.then(|| manifest_dir.join(relative));
+            [Some(at.join(literal)), against_manifest]
+                .into_iter()
+                .flatten()
+                .find_map(|path| holding(protected, &path).map(|package| (literal, package)))
+        });
+        hit.map(|(literal, package)| {
+            (
+                include.offset,
+                format!(
+                    "{} of \"{}\" reaches the package {}",
+                    include.form,
+                    escape_name(literal),
+                    package.name
+                ),
+            )
+        })
+    });
+    match (include, word) {
+        (Some(include), Some(word)) => Some(if word.0 < include.0 { word } else { include }),
+        (include, word) => include.or(word),
+    }
+}
+
+/// The first whole-word occurrence in `text` of one of `words`: its offset and the word. A word
+/// stands whole where the characters on both sides of it are not letters, digits or underscores.
+fn first_word<'w>(text: &str, words: &'w [String]) -> Option<(usize, &'w str)> {
+    let bytes = text.as_bytes();
+    let in_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut first: Option<(usize, &str)> = None;
+    for word in words {
+        let mut from = 0;
+        while let Some(at) = text.get(from..).and_then(|rest| rest.find(word.as_str())) {
+            let start = from + at;
+            let end = start + word.len();
+            let whole = (start == 0 || !in_word(bytes[start - 1]))
+                && bytes.get(end).is_none_or(|byte| !in_word(*byte));
+            if whole {
+                if first.is_none_or(|(offset, _)| start < offset) {
+                    first = Some((start, word));
+                }
+                break;
+            }
+            from = start + 1;
+        }
+    }
+    first
+}
+
+/// An `include!`, `include_str!`, `include_bytes!` or `path` attribute of a source file.
+struct Include {
+    offset: usize,
+    /// How a line says it: `include_str!`, `#[path]`.
+    form: &'static str,
+    /// The string literals in its arguments.
+    literals: Vec<String>,
+    /// A macro, whose arguments can be built from the directory of the manifest, and not an
+    /// attribute.
+    is_macro: bool,
+}
+
+/// The names of the macros that read a file, with the form that a line says them in.
+const INCLUDES: [(&str, &str); 3] = [
+    ("include", "include!"),
+    ("include_str", "include_str!"),
+    ("include_bytes", "include_bytes!"),
+];
+
+/// The includes and the `path` attributes of `text`, in the order of their offsets.
+fn includes(text: &str) -> Vec<Include> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let names = INCLUDES
+        .iter()
+        .map(|(name, form)| (*name, *form, true))
+        .chain([("path", "#[path]", false)]);
+    for (name, form, is_macro) in names {
+        for (offset, _) in text.match_indices(name) {
+            let before = offset.checked_sub(1).and_then(|i| bytes.get(i));
+            if before.is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_') {
+                continue;
+            }
+            // An attribute stands after `#[` or after the `,` or `(` of a `cfg_attr`.
+            if !is_macro && !text[..offset].trim_end().ends_with(['[', ',', '(']) {
+                continue;
+            }
+            let mut at = skip_space(text, offset + name.len());
+            let literals = if is_macro {
+                if bytes.get(at) != Some(&b'!') {
+                    continue;
+                }
+                at = skip_space(text, at + 1);
+                if !matches!(bytes.get(at), Some(b'(' | b'[' | b'{')) {
+                    continue;
+                }
+                group_literals(text, at)
+            } else {
+                if bytes.get(at) != Some(&b'=') {
+                    continue;
+                }
+                at = skip_space(text, at + 1);
+                string_literal(text, at)
+                    .map(|(literal, _)| literal)
+                    .into_iter()
+                    .collect()
+            };
+            found.push(Include {
+                offset,
+                form,
+                literals,
+                is_macro,
+            });
+        }
+    }
+    found.sort_by_key(|include| include.offset);
+    found
+}
+
+fn skip_space(text: &str, from: usize) -> usize {
+    let rest = text.get(from..).unwrap_or_default();
+    from + rest.len() - rest.trim_start().len()
+}
+
+/// The string literals inside the group that opens at `open`, up to its closing delimiter.
+fn group_literals(text: &str, open: usize) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut literals = Vec::new();
+    let mut depth = 0usize;
+    let mut at = open;
+    while let Some(byte) = bytes.get(at) {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            b'"' | b'r' => {
+                if let Some((literal, end)) = string_literal(text, at) {
+                    literals.push(literal);
+                    at = end;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    literals
+}
+
+/// The string literal that starts at `start`, `"..."` or a raw string `r#"..."#`: its text and the
+/// offset after it. In an ordinary string an escaped quote or backslash is the character it
+/// escapes, and any other escape is left as written.
+fn string_literal(text: &str, start: usize) -> Option<(String, usize)> {
+    let rest = text.get(start..)?;
+    if let Some(body) = rest.strip_prefix('"') {
+        let mut literal = String::new();
+        let mut chars = body.char_indices();
+        while let Some((index, c)) = chars.next() {
+            match c {
+                '"' => return Some((literal, start + 1 + index + 1)),
+                '\\' => match chars.next() {
+                    Some((_, escaped @ ('"' | '\\'))) => literal.push(escaped),
+                    Some((_, other)) => {
+                        literal.push('\\');
+                        literal.push(other);
+                    }
+                    None => return None,
+                },
+                c => literal.push(c),
+            }
+        }
+        return None;
+    }
+    let raw = rest.strip_prefix('r')?;
+    let hashes = raw.len() - raw.trim_start_matches('#').len();
+    let body = raw.get(hashes..)?.strip_prefix('"')?;
+    let end = format!("\"{}", "#".repeat(hashes));
+    let length = body.find(&end)?;
+    let consumed = 1 + hashes + 1 + length + end.len();
+    Some((body[..length].to_owned(), start + consumed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{first_word, header_key, includes, line_of, resolve, same_name, string_literal};
+    use std::path::Path;
+
+    fn words() -> Vec<String> {
+        ["aealp-check", "aealp_check", "aealp-checks", "aealp_checks"]
+            .map(str::to_owned)
+            .to_vec()
+    }
+
+    #[test]
+    fn a_word_is_found_whole_in_code_comments_and_strings() {
+        let words = words();
+        for (text, expected) in [
+            ("use aealp_check::validate;", Some((4, "aealp_check"))),
+            ("// see aealp-check", Some((7, "aealp-check"))),
+            ("let s = \"aealp-checks\";", Some((9, "aealp-checks"))),
+            ("extern crate aealp_checks;", Some((13, "aealp_checks"))),
+            ("x-aealp-check-y", Some((2, "aealp-check"))),
+            // A longer word is another word, and so is a word that goes on.
+            ("aealp_check2 aealp_checker _aealp_check", None),
+            ("aealp-second-check", None),
+            ("", None),
+        ] {
+            assert_eq!(first_word(text, &words), expected, "{text}");
+        }
+        // The earliest of the words stands, whichever stands first in the list.
+        assert_eq!(
+            first_word("a aealp_checks b aealp-check", &words),
+            Some((2, "aealp_checks"))
+        );
+    }
+
+    #[test]
+    fn a_line_is_counted_from_one() {
+        assert_eq!(line_of("a\nb\nc", 0), 1);
+        assert_eq!(line_of("a\nb\nc", 2), 2);
+        assert_eq!(line_of("a\nb\nc", 4), 3);
+        assert_eq!(line_of("a", 99), 1);
+    }
+
+    #[test]
+    fn string_literals_are_read_plain_and_raw() {
+        assert_eq!(
+            string_literal("\"../a\\\\b\\\"c\" x", 0),
+            Some(("../a\\b\"c".to_owned(), 12))
+        );
+        assert_eq!(
+            string_literal("r#\"a\"b\"# x", 0),
+            Some(("a\"b".to_owned(), 8))
+        );
+        assert_eq!(string_literal("r\"x\"", 0), Some(("x".to_owned(), 4)));
+        assert_eq!(string_literal("\"open", 0), None);
+        assert_eq!(string_literal("rx", 0), None);
+        assert_eq!(string_literal("x", 0), None);
+    }
+
+    #[test]
+    fn includes_and_path_attributes_are_found_with_their_strings() {
+        let text = concat!(
+            "include!(\"a.rs\");\n",
+            "const S: &str = include_str! { concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/b\") };\n",
+            "#[path = \"c.rs\"] mod c;\n",
+            "let included = 1; let path = \"d\"; my_include!(\"e\");\n",
+            "include_bytes!(r#\"f\"#)\n",
+        );
+        let found: Vec<(&str, Vec<String>)> = includes(text)
+            .into_iter()
+            .map(|include| (include.form, include.literals))
+            .collect();
+        let strings = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [
+                ("include!", strings(&["a.rs"])),
+                ("include_str!", strings(&["CARGO_MANIFEST_DIR", "/b"])),
+                ("#[path]", strings(&["c.rs"])),
+                ("include_bytes!", strings(&["f"])),
+            ]
+        );
+    }
+
+    #[test]
+    fn package_names_are_the_same_up_to_hyphens_and_case() {
+        assert!(same_name("aealp-check", "aealp_check"));
+        assert!(same_name("AEALP-Check", "aealp-check"));
+        assert!(!same_name("aealp-check", "aealp-checks"));
+        assert!(!same_name("aealp-second-check", "aealp-check"));
+    }
+
+    #[test]
+    fn a_key_is_quoted_in_a_header_when_it_must_be() {
+        assert_eq!(header_key("crates-io"), "crates-io");
+        assert_eq!(header_key("cfg(unix)"), "'cfg(unix)'");
+        assert_eq!(header_key(""), "''");
+    }
+
+    #[test]
+    fn a_path_is_resolved_by_its_text_where_it_does_not_exist() {
+        let base = Path::new("/no-such-directory-for-d5/a/b");
+        assert_eq!(
+            resolve(&base.join("../c/./d")),
+            Path::new("/no-such-directory-for-d5/a/c/d")
+        );
+        assert_eq!(resolve(&base.join("../../..")), Path::new("/"));
+    }
+}

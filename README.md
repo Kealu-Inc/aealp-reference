@@ -2,7 +2,7 @@
 
 This repository holds a checker for records of the AEALP exchanges (https://aealp.org), version 0.1, which the site marks "Proposed". The site describes three exchanges: A, a task with its Policy Package; B, the work product with an Evidence Record; C, under an authorized handoff, the applicable policy, prior evidence and a bounded task passed from one agent to another. The code checks that one record carries the items each exchange requires. It does not enforce behaviour at run time: the site says a policy message is not runtime enforcement.
 
-The content at present is the record format of each exchange, examples of records a validator accepts and refuses, the validator, three checks, a skill that tells an agent how to follow the exchanges, and an installer for that skill. D2 runs the validator over the examples. D3 runs the command line of the validator over the cases of exchanges A and C and compares what it prints. D4 does the same for the reports of exchange B, at the two levels at which a report is checked.
+The content at present is the record format of each exchange, examples of records a validator accepts and refuses, the validator, four checks, a skill that tells an agent how to follow the exchanges, and an installer for that skill. D2 runs the validator over the examples. D3 runs the command line of the validator over the cases of exchanges A and C and compares what it prints. D4 does the same for the reports of exchange B, at the two levels at which a report is checked. D5 runs a second program, written apart from the validator, over all of those cases and compares its verdicts with the validator's.
 
 ## Boundary
 
@@ -23,8 +23,9 @@ examples/<exchange>/refused/  records the validator refuses, one per required it
 examples/<exchange>/changed/  accepted records with one item replaced or added, which D3 reads for exchanges A and C and D4 for exchange B
 examples/exchange-b/light/    the same three directories for a report at the lighter level, which D4 reads
 crates/aealp-check/           library and binary: the validator
-crates/aealp-checks/          one binary per repository check (d2, d3, d4 and d6-install), and the program pins
+crates/aealp-checks/          one binary per repository check (d2, d3, d4, d5 and d6-install), and the program pins
 crates/aealp-install/         library and binary: the installer of the skill
+crates/aealp-second-check/    binary: a second validator, written apart from the first and held to the same cases by D5
 checks/                       one shell launcher per check, and the data files below
 skill/aealp/                  the agent skill, SKILL.md, for Claude Code and Cursor
 install.sh                    the launcher of the installer
@@ -267,7 +268,7 @@ An expect file beside an accepted report, `light/accepted/<name>.expect.json`, s
 
 ## Checks
 
-Three checks run over the corpus: D2, described here, D3, in the section after this one, and D4, after D3. `checks/d2` runs the validator over the corpus.
+Four checks run over the corpus: D2, described here, D3, in the section after this one, D4, after D3, and D5, after D4. `checks/d2` runs the validator over the corpus.
 
 ```
 ./checks/d2
@@ -461,6 +462,78 @@ The exit code is 1 when a failure was observed, even if something else could not
 - The error branches of the command, including `--level` with exchange a or c, a level that is unknown and `--level` without its value. D4 runs each case with `--exchange b` and `--level`, and reads the verdict. `cargo test` runs the branches in `crates/aealp-check/tests/cli.rs`.
 - That the constraint list of the section "Value-level constraints" is true. The program `pins` and `cargo test` check it, and D4 does not.
 
+## D5: a second program over the corpus
+
+`checks/d5` runs a second program, written apart from the first, on every case of the corpus and compares its verdicts with the checker's. The first program is the command line of the validator, `aealp-check`. The second is a Rust crate of its own, `crates/aealp-second-check` by default, whose binary `aealp-second-check` has the command line of the first, `--exchange a|b|c [--level light|detailed] <file>`, and prints the same lines and exits with the same codes. D5 builds both programs, starts both on each case that D3 and D4 read, and compares what each prints and its exit code with what the case expects and with what the other did. It also reads the files of the second crate, to find out whether the crate stands apart from the first.
+
+```
+./checks/d5
+```
+
+The launcher has the properties of `checks/d4` that the section "D4" describes, with `D5` where that section says `D4`: it finds the repository from the path that started it, refuses a symbolic link to itself, maps the exit status of `cargo` with what was printed (`D5 passes:` for 0, `D5 fails:` for 1, 2 as it is, anything else unmeasured), and holds no check. It passes its arguments to the program:
+
+- `--root <dir>` names the repository to read, the current directory by default.
+- `--bin <file>` names the first program. Without it the program builds `aealp-check` with `cargo build` in the current directory, as D3 does, and starts the executable that cargo names.
+- `--second <dir>` names the directory of the second crate, `crates/aealp-second-check` by default. A relative path is read from the root.
+- `--second-bin <file>` names the second program. It is started as it is, with no build. The four readings of the second crate are made all the same.
+
+Without `--second-bin` the program builds the second crate with `cargo build --manifest-path <dir>/Cargo.toml` in that directory and starts the executable of the binary that has the name of the package, as cargo names it. It builds the second program first and the first program after it. It builds neither when the first reading below says the second crate is not Rust, and it builds the first only when it has a second program to compare it with. A launcher therefore starts the programs of the clone that holds it.
+
+### The four readings
+
+The readings are made on the files of the second crate, before any program is built, and each is yes or no. The first no of a reading is one line `D5 fails: <reason>` that names the file and, where the file has one, the line and the key. A reading that holds is yes. The pass line says yes for all four.
+
+- Rust. The second directory has a `Cargo.toml` with a `[package]` that has a name, and at least one `.rs` file under it.
+- Separate crate. The name of its package is not the name of the first package or of the package of the repository checks (`aealp-check` and `aealp-checks`, read from `crates/aealp-check/Cargo.toml` and `crates/aealp-checks/Cargo.toml`), its manifest is not the first's, and neither the second directory nor the first crate's directory is inside the other. Two names are the same when they differ only in the case of a letter or in a hyphen where the other has an underscore.
+- Manifest independent. No dependency of the second manifest is the first package or the package of the repository checks. A dependency is one by its key, by a `package = "..."` rename, or by a `path` that, with `..` segments and symbolic links resolved, lies inside the directory of either package. Every table that can hold a dependency is read: `dependencies`, `dev-dependencies` and `build-dependencies` (and the spellings `dev_dependencies` and `build_dependencies`), the same three under `target.<cfg>`, `workspace.dependencies`, every table `patch.<source>`, and `replace`, whose keys are package specifications such as `aealp-check:0.1.0`. The manifest is read with a TOML parser (the `toml` crate), so that a dotted key, a quoted key, an inline table, a table with its own header and an array over several lines are read as cargo reads them.
+- No source reference. No `.rs` file under the second directory (`src`, `tests`, `benches`, `examples`, `build.rs` and any other) names `aealp_check`, `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, in code, in a comment or in a string. A whole word is one that has no letter, digit or underscore on either side. No file holds an `include!`, `include_str!` or `include_bytes!`, or a `path` attribute, with a string literal that lies inside the directory of either package when it is resolved against the directory of the file. For a macro the string is also resolved against the directory of the manifest, which is where `concat!(env!("CARGO_MANIFEST_DIR"), "/...")` starts. No symbolic link under the second directory leads into either package. A path into `schemas/`, `examples/` or the data files of `checks/` is allowed.
+
+The failing forms, with the start of each line after `D5 fails: `:
+
+- `the second crate is missing: <dir> does not exist` and `the second crate is missing: <dir> is not a directory`. The other readings are not made then.
+- Rust: `the second program is not Rust: <dir> has no Cargo.toml`, `the second program is not Rust: <file> is not valid TOML: <message> (line <n>)`, `the second program is not Rust: <file> has no [package]`, `the second program is not Rust: <file> has no [package] name` and `the second program is not Rust: no .rs file under <dir>`.
+- Separate crate: `the second program is not a separate crate: <file> is the manifest of the first crate`, `the second program is not a separate crate: <file>:<line>: the package name <name> is the name of the package <package> of this repository`, `the second program is not a separate crate: <dir> is inside the first crate <dir>` and `the second program is not a separate crate: the first crate <dir> is inside <dir>`.
+- Manifest independent: `the second manifest depends on the first crate: <file>:<line>: [<table>] key <key> names the package <package>`, `... key <key> renames the package <package> (package = "<text>")` and `... key <key> has the path "<text>", which is inside the package <package>`. The table is written as a header is, such as `dev-dependencies`, `target.'cfg(unix)'.dependencies` or `patch.crates-io`. Of the dependencies that the reading finds, the one that stands first in the file is named.
+- No source reference: `the second program refers to the source of the first crate: <file>:<line>: names <word>`, `... <file>:<line>: <form> of "<string>" reaches the package <package>`, where `<form>` is `include!`, `include_str!`, `include_bytes!` or `#[path]`, and `... <file> is a symbolic link into the package <package>`. The first reference in the first file that holds one is named, and an include is named rather than a word inside its own string.
+
+A file that cannot be read is unmeasured (`cannot read <file>: <error>`), and so is a manifest of the first crate or of the checks crate that cannot be read or has no package name.
+
+### The cases
+
+The cases are those of D3 and D4, read with the same code: tasks and handoffs (exchanges A and C), and reports (exchange B) at the lighter level and at the detailed level. A report of `accepted/` is a case at each level, and the bare-followed report is read at the detailed level too, as D4 reads it. The expectation of a case, the exit code and the lines that the expect file and the directory of the case say, is the oracle. The first program is not: D5 compares the second program with the expectation, and the two programs with each other.
+
+Each program is started as `--exchange a|b|c [--level light|detailed] <file>` on each case. A case fails when the second program does not print the lines of the expectation, in full, and exit with the expected code and write nothing to standard error, and when what the two programs did differs in the exit code, the standard output or the standard error. The line of a failing case names the case, with `at the light level` or `at the detailed level` for a report, and says what was expected and what each program did:
+
+```
+D5 fails: case <file>[ at the <level> level]: expected exit <n> and output "<text>", the first program got exit <n> and output "<text>", the second program got exit <n> and output "<text>"
+```
+
+`and error output "<text>"` follows a program's output when it wrote to standard error, and `no exit code` replaces `exit <n>` when a signal ended it. The text is escaped as D3 writes it.
+
+### What passes
+
+The program prints a date line (UTC, RFC 3339) and then one of:
+
+- `D5 passes: <n> cases (tasks <t>, handoffs <h>, reports at the lighter level <l>, reports at the detailed level <d>), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes`, exit 0. The counts are those of D3 (tasks, handoffs) and D4 (light, detailed), and `<n>` is their sum. The line is printed only when no failure was observed and nothing was unmeasured.
+- One line `D5 fails: <reason>` for each failure, exit 1: the lines of the readings, the lines of the cases above, and the failures of D3 and D4 about the corpus itself (`no refusal case for <pointer> (<item>) in exchange <X>`, with `at the <level> level` for B, `unexpected entry <path>` and the rest, which the sections "D3" and "D4" list). A failure that D3 and D4 find at both levels is one line.
+- `unmeasured: <reason>`, exit 2. The causes are those of D3 and D4, and these:
+  - `cannot build the second program: <why>`, when `cargo build` for the second crate fails or names no executable for the package, and `cannot build the checker: <why>` for the first program.
+  - `cannot run the second program <path>: <error>` and `cannot run the checker <path>: <error>`, when a program does not exist or cannot be started. The reason is printed once, and no further case is run.
+  - `cannot read <file>: <error>` for a file of the second crate, and for the manifests below `crates/aealp-check` and `crates/aealp-checks`.
+  - The arguments are bad: `unknown argument ...`, `--root needs a directory`, `--second-bin needs a file`, `an argument is not valid UTF-8`.
+
+The exit code is 1 when a failure was observed, even if something else could not be measured, and the `unmeasured:` lines are printed as well. It is 2 only when no failure was observed and something could not be measured. Every name and text that a line holds is written with its control characters escaped, as D3 writes them.
+
+### What D5 does not check
+
+- That the second builder never read the source of the first. The readings are static: they show that the files of the second crate do not refer to the first crate, and not how the second crate was written. A copy of the first crate's code under other names passes them, and so does a second program that starts the first program through a path that its source builds at run time. The second program that D5 accepts is one whose files carry no reference that the four readings find.
+- A reference that a reading does not see: a string that is put together at run time or escaped (`"aealp\x5fcheck"`), a path that reaches the first crate through a symbolic link to a directory that is under the second directory (a link is checked, and not followed), a dependency that cargo reads from another file than the manifest, such as `.cargo/config.toml`, and a file that is not a `.rs` file.
+- Cases that the corpus does not hold. D5 runs the cases of the corpus, and a second program that gives the right verdict for each of them and a wrong one for another record is not found by it.
+- The first program. D3 and D4 compare it with the expectations, and D5 compares the second program with them. A first program that is wrong on a case fails D5 on that case too.
+- That the two programs read the same schemas. D5 starts each as built and measures what it prints.
+- The error branches of either program. D5 runs each case with `--exchange` and a file, and reads the verdict.
+- That the constraint list of the section "Value-level constraints" is true. The program `pins` and `cargo test` check it, and D5 does not.
+
 ## Value-level constraints
 
 D2 tests that an item is present and, for some, that it is not empty. A constraint on a value that is present, such as a type, a constant, a value of an enumeration, a pattern, a minimum length or a format, is tested by a record that holds a wrong value. The changed cases are those records, and the section "The changed cases" says how they are made.
@@ -578,7 +651,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The tests of the launchers start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build, under each shell that the Checks section names that the system has. A shell that is missing is skipped, and the test prints that it was. The tests of D3 and D4 start them on scratch copies of the corpus, with stand-ins for the command line that print what a broken checker would.
+The tests of the launchers start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build, under each shell that the Checks section names that the system has. A shell that is missing is skipped, and the test prints that it was. The tests of D3 and D4 start them on scratch copies of the corpus, with stand-ins for the command line that print what a broken checker would. The tests of D5 start it on scratch copies that hold a stand-in for the second program, a small Rust package of its own that starts the checker and passes its output through, and that change the stand-in or its files in one way each. The tests of the launchers of D5 and of the program `d5` hold a lock while a program is built, so that none starts the checker while another test replaces its file.
 
 The tests of the installer start the program in a scratch repository with a `HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME` of their own; a directory that a test expects to survive a removal is one the test creates. The tests of D6 install run the program on this repository, through the real `install.sh`, with a `HOME` that must be as it was afterwards, and on scratch repositories whose `install.sh` is a stand-in that carries one fault each. The tests of `install.sh` run it one at a time, for the reason the section "Install the skill" gives.
 

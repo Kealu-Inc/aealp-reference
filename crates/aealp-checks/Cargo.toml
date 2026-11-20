@@ -10,6 +10,7 @@ publish.workspace = true
 aealp-check = { path = "../aealp-check" }
 serde_json = "1"
 time = { version = "0.3", features = ["formatting"] }
+toml = { version = "1", default-features = false, features = ["parse", "std"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -25,6 +26,10 @@ path = "src/bin/d3.rs"
 [[bin]]
 name = "d4"
 path = "src/bin/d4.rs"
+
+[[bin]]
+name = "d5"
+path = "src/bin/d5.rs"
 
 [[bin]]
 name = "pins"

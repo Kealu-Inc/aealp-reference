@@ -105,6 +105,31 @@ fn corpus(root: &Path, level: Level) -> Corpus {
     }
 }
 
+/// Reads the cases of exchange B at both levels into `cases` and counts them in `tallies` by the
+/// word of the level (`light` and `detailed`), the reports of `light/accepted/` that are read at
+/// the detailed level too among them. Returns what was read of the accepted cases of the lighter
+/// level, or `None` when a directory of it could not be listed. D5 reads the same cases.
+pub(crate) fn measure_reports(
+    root: &Path,
+    found: &mut Findings,
+    tallies: &mut BTreeMap<&'static str, Tally>,
+    cases: &mut Vec<Case>,
+) -> Option<Measured> {
+    let mut light = None;
+    for (level, word) in LEVELS {
+        let tally = tallies.entry(word).or_default();
+        let measured = measure_corpus(root, &corpus(root, level), found, tally, cases);
+        if level == Level::Light {
+            light = measured;
+        }
+    }
+    if let Some(measured) = &light {
+        let tally = tallies.entry("detailed").or_default();
+        read_at_detailed(root, measured, found, tally, cases);
+    }
+    light
+}
+
 /// Runs D4 on the repository at `root`, with the binary `cli`.
 pub fn run(root: &Path, cli: &Cli) -> Report {
     let mut found = Findings::default();
@@ -112,18 +137,7 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
     let mut cases = Vec::new();
     let mut light = None;
     if directories_exist(root, &mut found) {
-        for (level, word) in LEVELS {
-            let tally = tallies.entry(word).or_default();
-            let measured =
-                measure_corpus(root, &corpus(root, level), &mut found, tally, &mut cases);
-            if level == Level::Light {
-                light = measured;
-            }
-        }
-        if let Some(measured) = &light {
-            let tally = tallies.entry("detailed").or_default();
-            read_at_detailed(root, measured, &mut found, tally, &mut cases);
-        }
+        light = measure_reports(root, &mut found, &mut tallies, &mut cases);
     }
     let mut pair_run = false;
     if let Some(binary) = resolve_binary(cli, &mut found) {
@@ -177,7 +191,7 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
 }
 
 /// Keeps the first of equal lines, in order.
-fn dedupe(lines: &mut Vec<String>) {
+pub(crate) fn dedupe(lines: &mut Vec<String>) {
     let mut seen = BTreeSet::new();
     lines.retain(|line| seen.insert(line.clone()));
 }

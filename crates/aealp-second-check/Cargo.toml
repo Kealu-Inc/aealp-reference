@@ -1,0 +1,15 @@
+[package]
+name = "aealp-second-check"
+description = "A second, independently written checker for records of the AEALP exchanges (version 0.1, Proposed)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+regex = "1"
+
+[[bin]]
+name = "aealp-second-check"
+path = "src/main.rs"

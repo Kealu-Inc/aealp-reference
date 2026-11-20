@@ -1,0 +1,237 @@
+//! Tests of the command line of the built program: the usage errors, `--help`, and the files that cannot be
+//! judged. Every error must exit 2, print `error:` on standard error and print nothing on standard output.
+
+mod common;
+
+use std::ffi::OsString;
+use std::process::Output;
+
+use common::{repository_root, run, scratch_file, stderr_of, stdout_of};
+
+fn accepted_task() -> String {
+    repository_root()
+        .join("examples/exchange-a/accepted/task-original.json")
+        .display()
+        .to_string()
+}
+
+fn bare_followed_report() -> String {
+    repository_root()
+        .join("examples/exchange-b/light/accepted/report-followed.json")
+        .display()
+        .to_string()
+}
+
+fn assert_error(output: &Output, context: &str) {
+    assert_eq!(output.status.code(), Some(2), "{context}: the exit code");
+    assert!(
+        stdout_of(output).is_empty(),
+        "{context}: standard output must be empty"
+    );
+    let message = stderr_of(output);
+    assert!(
+        message.starts_with("error: "),
+        "{context}: standard error is {message:?}"
+    );
+    assert_eq!(
+        message.lines().count(),
+        1,
+        "{context}: the error is one line: {message:?}"
+    );
+}
+
+fn assert_usage_error(arguments: &[&str]) {
+    assert_error(&run(arguments), &format!("{arguments:?}"));
+}
+
+#[test]
+fn no_arguments_is_a_usage_error() {
+    assert_usage_error(&[]);
+}
+
+#[test]
+fn a_missing_exchange_is_a_usage_error() {
+    assert_usage_error(&[&accepted_task()]);
+}
+
+#[test]
+fn an_exchange_without_a_value_is_a_usage_error() {
+    assert_usage_error(&["--exchange"]);
+    assert_usage_error(&[&accepted_task(), "--exchange"]);
+}
+
+#[test]
+fn an_unknown_exchange_is_a_usage_error() {
+    for value in ["d", "A", "ab", ""] {
+        assert_usage_error(&["--exchange", value, &accepted_task()]);
+    }
+}
+
+#[test]
+fn an_exchange_given_twice_is_a_usage_error() {
+    assert_usage_error(&["--exchange", "a", "--exchange", "a", &accepted_task()]);
+}
+
+#[test]
+fn a_level_without_a_value_is_a_usage_error() {
+    assert_usage_error(&["--exchange", "b", &bare_followed_report(), "--level"]);
+}
+
+#[test]
+fn an_unknown_level_is_a_usage_error() {
+    for value in ["medium", "Light", "", "full"] {
+        assert_usage_error(&["--exchange", "b", "--level", value, &bare_followed_report()]);
+    }
+}
+
+#[test]
+fn a_level_with_exchange_a_or_c_is_a_usage_error() {
+    for exchange in ["a", "c"] {
+        for level in ["light", "detailed"] {
+            assert_usage_error(&["--exchange", exchange, "--level", level, &accepted_task()]);
+        }
+    }
+}
+
+#[test]
+fn a_missing_file_argument_is_a_usage_error() {
+    assert_usage_error(&["--exchange", "a"]);
+    assert_usage_error(&["--exchange", "b", "--level", "light"]);
+}
+
+#[test]
+fn two_files_are_a_usage_error() {
+    assert_usage_error(&["--exchange", "a", &accepted_task(), &accepted_task()]);
+}
+
+#[test]
+fn an_unknown_option_is_a_usage_error() {
+    for option in ["--bogus", "-h", "--exchange=a", "--"] {
+        assert_usage_error(&["--exchange", "a", option, &accepted_task()]);
+    }
+}
+
+#[test]
+fn an_argument_that_is_not_utf_8_is_a_usage_error() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let broken = || OsString::from_vec(vec![b'a', 0xff, b'b']);
+        let task = OsString::from(accepted_task());
+        let as_file = run(&[OsString::from("--exchange"), OsString::from("a"), broken()]);
+        assert_error(&as_file, "a file name that is not UTF-8");
+        let as_value = run(&[OsString::from("--exchange"), broken(), task.clone()]);
+        assert_error(&as_value, "an exchange that is not UTF-8");
+        let after_help = run(&[OsString::from("--help"), broken()]);
+        assert_error(&after_help, "an argument that is not UTF-8 after --help");
+    }
+}
+
+#[test]
+fn help_prints_the_usage_and_exits_0() {
+    let output = run(&["--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stderr_of(&output).is_empty());
+    let usage = stdout_of(&output);
+    assert!(usage
+        .starts_with("Usage: aealp-second-check --exchange a|b|c [--level light|detailed] <file>"));
+    for word in ["--exchange", "--level", "--help"] {
+        assert!(usage.contains(word), "the usage does not mention {word}");
+    }
+}
+
+#[test]
+fn help_after_other_valid_arguments_still_prints_the_usage() {
+    let output = run(&["--exchange", "a", &accepted_task(), "--help"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout_of(&output).starts_with("Usage:"));
+}
+
+#[test]
+fn a_file_that_does_not_exist_is_an_error_and_not_a_refusal() {
+    let output = run(&["--exchange", "a", "this-file-does-not-exist.json"]);
+    assert_error(&output, "a file that does not exist");
+    assert!(stderr_of(&output).contains("this-file-does-not-exist.json"));
+}
+
+#[test]
+fn a_directory_in_place_of_a_file_is_an_error() {
+    let directory = repository_root().join("examples").display().to_string();
+    assert_error(&run(&["--exchange", "a", &directory]), "a directory");
+}
+
+#[test]
+fn a_file_that_is_not_json_is_an_error() {
+    let cases: [(&str, &[u8]); 5] = [
+        ("not-json-text.json", b"this is not JSON"),
+        ("not-json-empty.json", b""),
+        ("not-json-cut-short.json", b"{\"record_id\": "),
+        ("not-json-two-values.json", b"{} {}"),
+        ("not-json-bytes.json", &[b'"', 0xff, 0xfe, b'"']),
+    ];
+    for (name, contents) in cases {
+        let file = scratch_file(name, contents).display().to_string();
+        for exchange in ["a", "b", "c"] {
+            assert_error(
+                &run(&["--exchange", exchange, &file]),
+                &format!("{name} as exchange {exchange}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_level_that_is_given_twice_is_the_last_one() {
+    let file = bare_followed_report();
+    let last_light = run(&[
+        "--exchange",
+        "b",
+        "--level",
+        "detailed",
+        "--level",
+        "light",
+        &file,
+    ]);
+    assert_eq!(stdout_of(&last_light), "accepted\n");
+    assert_eq!(last_light.status.code(), Some(0));
+    let last_detailed = run(&[
+        "--exchange",
+        "b",
+        "--level",
+        "light",
+        "--level",
+        "detailed",
+        &file,
+    ]);
+    assert_eq!(
+        stdout_of(&last_detailed),
+        "refused: missing B5 status for each requirement\n"
+    );
+    assert_eq!(last_detailed.status.code(), Some(1));
+}
+
+#[test]
+fn the_detailed_level_is_the_default() {
+    let file = bare_followed_report();
+    let default = run(&["--exchange", "b", &file]);
+    let explicit = run(&["--exchange", "b", "--level", "detailed", &file]);
+    assert_eq!(stdout_of(&default), stdout_of(&explicit));
+    assert_eq!(default.status.code(), explicit.status.code());
+    assert_eq!(default.status.code(), Some(1));
+}
+
+#[test]
+fn the_options_and_the_file_may_come_in_any_order() {
+    let file = accepted_task();
+    let output = run(&[&file, "--exchange", "a"]);
+    assert_eq!(stdout_of(&output), "accepted\n");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stderr_of(&output).is_empty());
+}
+
+#[test]
+fn a_refusal_prints_nothing_on_standard_error() {
+    let output = run(&["--exchange", "b", &bare_followed_report()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr_of(&output).is_empty());
+}
