@@ -143,6 +143,13 @@ fn run_launcher_in(root: &Path, cwd: &Path, args: &[&Path], env: &[(&str, &str)]
     command.output().unwrap()
 }
 
+/// The arguments that name a `claude` that does not exist. A test that starts the real program, and
+/// relies on the build to fail, gives them, so that a build that goes through cannot start the real
+/// `claude`.
+fn without_claude() -> [&'static Path; 2] {
+    [Path::new("--claude"), Path::new("/nonexistent")]
+}
+
 /// Starts the launcher of `root` with the stand-in `claude`.
 fn run_launcher_with_claude(
     root: &Path,
@@ -306,7 +313,12 @@ fn assert_a_compile_error_is_unmeasured(output: &Output) {
 #[test]
 fn a_compile_error_in_the_check_makes_the_launcher_exit_2() {
     let dir = scratch_with_a_check_that_does_not_compile();
-    assert_a_compile_error_is_unmeasured(&run_launcher_in(dir.path(), dir.path(), &[], &[]));
+    assert_a_compile_error_is_unmeasured(&run_launcher_in(
+        dir.path(),
+        dir.path(),
+        &without_claude(),
+        &[],
+    ));
 }
 
 #[test]
@@ -316,6 +328,7 @@ fn a_compile_error_in_the_check_makes_the_launcher_exit_2_under_sh_e() {
     let output = Command::new("sh")
         .arg("-e")
         .arg(dir.path().join("checks/d6"))
+        .args(without_claude())
         .env("CARGO_TARGET_DIR", target_dir())
         .output()
         .unwrap();
@@ -364,6 +377,7 @@ fn a_toolchain_that_is_not_installed_makes_the_launcher_exit_2() {
         "this test needs cargo to be started through rustup, which reads RUSTUP_TOOLCHAIN"
     );
     let output = Command::new(repo().join("checks/d6"))
+        .args(without_claude())
         .env("RUSTUP_TOOLCHAIN", "nonexistent-toolchain")
         .output()
         .unwrap();

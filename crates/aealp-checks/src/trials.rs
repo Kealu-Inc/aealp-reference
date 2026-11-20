@@ -90,12 +90,12 @@ const DISALLOWED_TOOLS: &str = "WebFetch,WebSearch";
 const TOKEN_PREFIX: &[u8] = b"sk-ant-";
 
 /// The variables that a `claude` process of the run does not inherit, besides every variable that
-/// begins `CLAUDE_CODE_` and `CLAUDE_EFFORT`.
-const REMOVED_VARIABLES: [&str; 4] = [
+/// begins `ANTHROPIC_` or `CLAUDE_CODE_`: those hold a key, a token, headers, the address that the
+/// requests go to or the model, and the agent must run on the stored login with its default model.
+const REMOVED_VARIABLES: [&str; 3] = [
     "CLAUDE_CONFIG_DIR",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "CLAUDE_EFFORT",
 ];
 
 /// What a run is given besides the repository root.
@@ -180,8 +180,8 @@ pub fn is_removed(name: &OsStr) -> bool {
     REMOVED_VARIABLES
         .iter()
         .any(|removed| bytes == removed.as_bytes())
+        || bytes.starts_with(b"ANTHROPIC_")
         || bytes.starts_with(b"CLAUDE_CODE_")
-        || bytes == b"CLAUDE_EFFORT"
 }
 
 /// A command for `program` that inherits the environment of this program except the variables that
@@ -1029,6 +1029,11 @@ mod tests {
             "CLAUDE_CONFIG_DIR",
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_CUSTOM_HEADERS",
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_",
+            "AWS_BEARER_TOKEN_BEDROCK",
             "CLAUDE_CODE_OAUTH_TOKEN",
             "CLAUDE_CODE_ENTRYPOINT",
             "CLAUDE_CODE_",
@@ -1046,7 +1051,10 @@ mod tests {
             "CLAUDE_CODES_X",
             "CLAUDE_EFFORT_X",
             "CLAUDE_CONFIG_DIRS",
-            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC",
+            "ANTHROPICS_X",
+            "AWS_BEARER_TOKEN_BEDROCKS",
+            "anthropic_base_url",
             "claude_config_dir",
         ] {
             assert!(!is_removed(OsStr::new(kept)), "{kept}");
