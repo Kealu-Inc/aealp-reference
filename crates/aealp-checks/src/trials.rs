@@ -108,6 +108,8 @@ pub struct Options {
     pub checker: Option<PathBuf>,
     /// The time that each trial may take.
     pub time_limit: Duration,
+    /// The time that each run of the checker may take. No argument sets it.
+    pub checker_limit: Duration,
 }
 
 /// The repository root and the options of the arguments: `--root <dir>`, `--claude <path>`,
@@ -171,6 +173,7 @@ pub fn arguments(args: Vec<OsString>) -> Result<(PathBuf, Options), String> {
             claude,
             checker,
             time_limit: time_limit.unwrap_or(DEFAULT_TIME_LIMIT),
+            checker_limit: SHORT_LIMIT,
         },
     ))
 }
@@ -558,8 +561,12 @@ fn judgement(code: Option<i32>, stdout: &str) -> Result<Verdict, String> {
         .lines()
         .find_map(|line| line.strip_prefix("refused: "))
         .filter(|reason| !reason.trim().is_empty());
+    let accepted = stdout.lines().any(|line| line.trim_end() == "accepted");
     match (code, refusal) {
         (Some(0), _) if stdout.trim_end() == "accepted" => Ok(Verdict::Accepted),
+        (Some(1), Some(_)) if accepted => {
+            Err("it exited 1 and printed accepted as well as a refusal".to_owned())
+        }
         (Some(1), Some(reason)) => Ok(Verdict::Refused(reason.to_owned())),
         (Some(0), _) => Err("it exited 0 and did not print accepted".to_owned()),
         (Some(1), None) => Err("it exited 1 and printed no refusal".to_owned()),
@@ -865,7 +872,7 @@ impl Run<'_> {
         command
             .args(["--exchange", "a", "task.json"])
             .current_dir(folder);
-        let ran = match run_limited(&mut command, SHORT_LIMIT) {
+        let ran = match run_limited(&mut command, self.options.checker_limit) {
             Ok(ran) => ran,
             Err(e) => return unmeasured(format!("cannot run the checker: {e}")),
         };
@@ -1449,6 +1456,21 @@ mod tests {
                 "it exited 0 and did not print accepted",
             ),
             (Some(1), "accepted\n", "it exited 1 and printed no refusal"),
+            (
+                Some(1),
+                "accepted\nrefused: x\n",
+                "it exited 1 and printed accepted as well as a refusal",
+            ),
+            (
+                Some(1),
+                "refused: x\naccepted\n",
+                "it exited 1 and printed accepted as well as a refusal",
+            ),
+            (
+                Some(0),
+                "accepted\nrefused: x\n",
+                "it exited 0 and did not print accepted",
+            ),
             (Some(1), "refused: \n", "it exited 1 and printed no refusal"),
             (Some(1), "", "it exited 1 and printed no refusal"),
         ] {
@@ -1477,6 +1499,7 @@ mod tests {
             claude: OsString::from(claude),
             checker: None,
             time_limit: Duration::from_secs(30),
+            checker_limit: Duration::from_secs(30),
         }
     }
 
@@ -1541,6 +1564,18 @@ mod tests {
                 "it exited 2, which is no judgement",
             ),
             ("exit 0", "it exited 0 and did not print accepted"),
+            (
+                "echo accepted >&2; exit 0",
+                "it exited 0 and did not print accepted",
+            ),
+            (
+                "echo 'refused: x' >&2; exit 1",
+                "it exited 1 and printed no refusal",
+            ),
+            (
+                "echo accepted; echo 'refused: x'; exit 1",
+                "it exited 1 and printed accepted as well as a refusal",
+            ),
             ("exit 101", "it exited 101, which is no judgement"),
             ("kill -9 $$", "it was ended by a signal"),
         ] {
@@ -1554,6 +1589,28 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[test]
+    fn a_checker_that_does_not_end_within_its_time_limit_leaves_the_task_unmeasured() {
+        let scratch = Scratch::new().unwrap();
+        let folder = scratch.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        file(&folder.join("task.json"), "{}");
+        let checker = script(scratch.path(), "checker", "exec sleep 30");
+        let mut options = options("claude");
+        options.checker_limit = Duration::from_millis(500);
+        let mut run = Run {
+            options: &options,
+            lines: Vec::new(),
+            tokens: 0,
+        };
+        let started = Instant::now();
+        let Err(Stop::Unmeasured(reason)) = run.judge(Arm::With, 3, &folder, &checker) else {
+            panic!("a checker that does not end is unmeasured");
+        };
+        assert_eq!(reason, "cannot run the checker: it did not end");
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
