@@ -1,0 +1,8 @@
+{
+  "base": "task-derived.json",
+  "pointer": "/lineage/parent_task_ref",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A8 parent-task or prior-evidence references: parent task reference",
+  "reason": "does not match the pattern ^\\S+$"
+}

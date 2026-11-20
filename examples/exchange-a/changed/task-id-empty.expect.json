@@ -1,0 +1,7 @@
+{
+  "base": "task-original.json",
+  "pointer": "/task_id",
+  "change": "replaced",
+  "verdict": "empty",
+  "item": "A2 task ID"
+}

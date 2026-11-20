@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/requirements/0/text",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A6 individually identified requirements: requirement text",
+  "reason": "does not match the pattern \\S"
+}

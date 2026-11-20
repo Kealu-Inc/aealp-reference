@@ -1,0 +1,6 @@
+{
+  "base": "handoff-delegated.json",
+  "item": "A8 parent-task or prior-evidence references: prior evidence references",
+  "pointer": "/lineage/prior_evidence_refs",
+  "change": "removed"
+}

@@ -1,6 +1,6 @@
 {
   "base": "handoff-delegated.json",
-  "item": "C lineage, section 08: parent-task or prior-evidence references",
+  "item": "A8 parent-task or prior-evidence references",
   "pointer": "/lineage",
   "change": "removed"
 }

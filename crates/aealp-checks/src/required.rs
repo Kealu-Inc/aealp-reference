@@ -540,6 +540,31 @@ mod tests {
     }
 
     #[test]
+    fn a_required_beside_the_anyof_of_a_schema_that_is_taken_in_is_a_required_item() {
+        // Exchange A asks for one of two members of the lineage, and exchange C takes A in and
+        // asks for one of them: the one is a required item of C and the alternatives are none of A.
+        let docs = docs(vec![
+            json!({
+                "$id": "urn:a",
+                "properties": {"lineage": {
+                    "anyOf": [{"required": ["parent"]}, {"required": ["evidence"]}]
+                }}
+            }),
+            json!({
+                "$id": "urn:c",
+                "allOf": [{"$ref": "urn:a"}],
+                "required": ["lineage"],
+                "properties": {"lineage": {"required": ["evidence"]}}
+            }),
+        ]);
+        assert!(pointers(&docs, "urn:a").is_empty());
+        assert_eq!(
+            pointers(&docs, "urn:c"),
+            ["/lineage", "/lineage/evidence"].map(String::from)
+        );
+    }
+
+    #[test]
     fn names_are_escaped_as_pointer_tokens() {
         let docs = docs(vec![json!({"$id": "urn:a", "required": ["a/b", "c~d"]})]);
         assert_eq!(

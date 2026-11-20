@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/policy/policy_id",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A5 policy ID",
+  "reason": "does not match the pattern ^\\S+$"
+}

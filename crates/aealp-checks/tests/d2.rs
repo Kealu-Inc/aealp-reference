@@ -528,6 +528,75 @@ fn an_item_that_the_repository_chose_may_leave_the_schema_with_its_examples() {
     assert_eq!(report.exit_code, 0, "{}", text(&report));
 }
 
+// The prior evidence of the lineage of a handoff: required in C by this repository's reading, and
+// not required in A.
+
+const PRIOR_EVIDENCE_EXAMPLE: &str = "missing-lineage-prior-evidence-refs";
+
+/// Takes `required` out of the `lineage` of the schema of C, which is how C requires the prior
+/// evidence.
+fn stop_requiring_prior_evidence(dir: &Path) {
+    let path = dir.join("schemas/exchange-c-handoff.schema.json");
+    let mut doc = read_json(&path);
+    let lineage = doc["properties"]["lineage"].as_object_mut().unwrap();
+    assert_eq!(
+        lineage.remove("required"),
+        Some(json!(["prior_evidence_refs"]))
+    );
+    write_json(&path, &doc);
+}
+
+#[test]
+fn the_prior_evidence_of_a_handoff_is_a_required_item_of_c_and_not_of_a() {
+    use aealp_check::Exchange;
+    use aealp_checks::required::required_pointers;
+    let schemas = repo().join("schemas");
+    let c = required_pointers(&schemas, Exchange::C).unwrap();
+    let a = required_pointers(&schemas, Exchange::A).unwrap();
+    assert!(c.contains("/lineage/prior_evidence_refs"));
+    assert!(!a.contains("/lineage/prior_evidence_refs"));
+    assert!(!c.contains("/lineage/parent_task_ref"));
+}
+
+#[test]
+fn the_prior_evidence_of_a_handoff_needs_a_refused_example_in_which_it_is_removed() {
+    let dir = scratch();
+    remove_example(dir.path(), "exchange-c", PRIOR_EVIDENCE_EXAMPLE);
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: no refused example for /lineage/prior_evidence_refs in exchange C"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn a_schema_of_c_that_stops_requiring_the_prior_evidence_fails_for_the_example_that_removes_it() {
+    let dir = scratch();
+    stop_requiring_prior_evidence(dir.path());
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![format!(
+            "D2 fails: refused example examples/exchange-c/refused/{PRIOR_EVIDENCE_EXAMPLE}.json is accepted, but it lacks /lineage/prior_evidence_refs (A8 parent-task or prior-evidence references: prior evidence references)"
+        )]
+    );
+}
+
+#[test]
+fn the_prior_evidence_of_a_handoff_may_leave_the_schema_with_its_example() {
+    // It is not a site item: the site's item 8 is the lineage, which stays required.
+    let dir = scratch();
+    stop_requiring_prior_evidence(dir.path());
+    remove_example(dir.path(), "exchange-c", PRIOR_EVIDENCE_EXAMPLE);
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
 #[test]
 fn a_site_item_that_names_no_required_pointer_fails() {
     let dir = scratch();

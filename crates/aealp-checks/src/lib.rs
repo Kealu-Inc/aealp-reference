@@ -1,7 +1,12 @@
 //! Repository checks of a checker for records of the AEALP exchanges (version 0.1, Proposed). Each
-//! check is one binary under `src/bin/`, started by a shell launcher under `checks/`.
+//! check is one binary under `src/bin/`, started by a shell launcher under `checks/`: [`d2`] runs
+//! the validator over the examples, and [`d3`] runs its command line over the cases of exchanges A
+//! and C. [`pins`] measures which value-level constraints of the schemas those cases pin, and the
+//! program `pins` prints it.
 
 pub mod d2;
+pub mod d3;
+pub mod pins;
 pub mod required;
 pub mod site;
 

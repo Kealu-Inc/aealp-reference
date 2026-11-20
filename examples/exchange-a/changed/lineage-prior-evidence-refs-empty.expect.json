@@ -1,0 +1,7 @@
+{
+  "base": "task-derived.json",
+  "pointer": "/lineage/prior_evidence_refs",
+  "change": "added",
+  "verdict": "empty",
+  "item": "A8 parent-task or prior-evidence references: prior evidence references"
+}

@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/expected_evidence/0/requirement_ids",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A7 expected evidence: requirement IDs",
+  "reason": "expected array"
+}

@@ -6,13 +6,18 @@
 //! This crate does not claim conformance to AEALP. It checks a record against this repository's
 //! schemas.
 
+mod names;
+
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use jsonschema::error::ValidationErrorKind;
+use jsonschema::error::{TypeKind, ValidationErrorKind};
 use jsonschema::{Registry, ValidationError, Validator};
 use serde_json::Value;
+
+pub use names::Names;
 
 const SCHEMA_A: &str = include_str!("../../../schemas/exchange-a-task.schema.json");
 const SCHEMA_B: &str = include_str!("../../../schemas/exchange-b-report.schema.json");
@@ -96,11 +101,18 @@ pub enum ViolationKind {
 pub struct Violation {
     pub pointer: String,
     pub kind: ViolationKind,
+    /// The text of the schema validator, which is not stable from one version of it to the next.
     pub message: String,
+    /// For [`ViolationKind::Invalid`], what is wrong with the value, in wording that this crate
+    /// fixes: `expected string`, `expected the value "0.1"`, `expected one of "a", "b"`, `does not
+    /// match the pattern ^\S+$` or `is not a valid date-time`. For any other wrong value and for
+    /// the other kinds it is the `message`.
+    pub reason: String,
 }
 
 impl Violation {
-    /// The line the `aealp-check` binary prints for this violation.
+    /// The line that names the item by its JSON pointer, as D2 prints it in its own lines. The
+    /// `aealp-check` binary prints [`Violation::item_line`] instead.
     pub fn refusal_line(&self) -> String {
         let at = if self.pointer.is_empty() {
             "(record)"
@@ -111,6 +123,21 @@ impl Violation {
             ViolationKind::Missing => format!("refused: missing {at}"),
             ViolationKind::Empty => format!("refused: missing {at} (empty)"),
             ViolationKind::Invalid => format!("refused: invalid {at}: {}", self.message),
+            ViolationKind::Schema => format!("refused: {}", self.message),
+        }
+    }
+}
+
+impl Violation {
+    /// The line the `aealp-check` binary prints for this violation of a record of `exchange`: the
+    /// item is named as `names` names it, and a value that is present and wrong is
+    /// `refused: invalid <item>: <reason>`.
+    pub fn item_line(&self, exchange: Exchange, names: &Names) -> String {
+        let item = names.item(exchange, &self.pointer);
+        match self.kind {
+            ViolationKind::Missing => format!("refused: missing {item}"),
+            ViolationKind::Empty => format!("refused: missing {item} (empty)"),
+            ViolationKind::Invalid => format!("refused: invalid {item}: {}", self.reason),
             ViolationKind::Schema => format!("refused: {}", self.message),
         }
     }
@@ -185,7 +212,9 @@ impl Checker {
     }
 
     /// Validates a record of `exchange`. On refusal, returns every violation, one per item,
-    /// ordered by pointer.
+    /// ordered by pointer. A member that is missing from an object that is itself reported missing
+    /// is not returned. The rule compares pointers and does not read the schema; the README says
+    /// what that means for a schema with alternative required members.
     pub fn validate(&self, exchange: Exchange, instance: &Value) -> Result<(), Vec<Violation>> {
         let validator = &self.validators[exchange.index()];
         let mut violations: Vec<Violation> =
@@ -193,12 +222,33 @@ impl Checker {
         if violations.is_empty() {
             return Ok(());
         }
+        // Two violations of one item that rank alike are ordered by their reason and then by their
+        // message, so that the one that is kept does not depend on the order in which the schema
+        // validator finds them.
         violations.sort_by(|x, y| {
             x.pointer
                 .cmp(&y.pointer)
                 .then(rank(x.kind).cmp(&rank(y.kind)))
+                .then_with(|| x.reason.cmp(&y.reason))
+                .then_with(|| x.message.cmp(&y.message))
         });
         violations.dedup_by(|later, earlier| later.pointer == earlier.pointer);
+        // An object that is reported missing as a whole is not also reported member by member: a
+        // handoff whose lineage is `{}` is missing its lineage references (the `anyOf` of the
+        // schema of A) and also its prior evidence (the `required` of the schema of C), and the one
+        // line for the lineage says it. A record then has one line for each item that is wrong.
+        let missing: BTreeSet<String> = violations
+            .iter()
+            .filter(|v| v.kind == ViolationKind::Missing)
+            .map(|v| v.pointer.clone())
+            .collect();
+        violations.retain(|v| {
+            v.kind != ViolationKind::Missing
+                || !v
+                    .pointer
+                    .rsplit_once('/')
+                    .is_some_and(|(parent, _)| !parent.is_empty() && missing.contains(parent))
+        });
         Err(violations)
     }
 }
@@ -213,6 +263,7 @@ pub fn validate(exchange: Exchange, instance: &Value) -> Result<(), Vec<Violatio
             pointer: String::new(),
             kind: ViolationKind::Schema,
             message: message.clone(),
+            reason: message.clone(),
         }]),
     }
 }
@@ -250,10 +301,55 @@ fn violation(error: ValidationError<'_>) -> Violation {
         }
         _ => (at, ViolationKind::Invalid),
     };
+    let reason = reason(&error, kind).unwrap_or_else(|| message.clone());
     Violation {
         pointer,
         kind,
         message,
+        reason,
+    }
+}
+
+/// What is wrong with a value that is present and wrong, in the wording of this crate. `None` for
+/// every kind of error that has no wording of its own.
+fn reason(error: &ValidationError<'_>, kind: ViolationKind) -> Option<String> {
+    if kind != ViolationKind::Invalid {
+        return None;
+    }
+    match error.kind() {
+        ValidationErrorKind::Type { kind } => Some(format!("expected {}", type_names(kind))),
+        ValidationErrorKind::Constant { expected_value } => {
+            Some(format!("expected the value {expected_value}"))
+        }
+        ValidationErrorKind::Enum { options } => {
+            let list = options.as_array().map_or_else(
+                || options.to_string(),
+                |options| {
+                    options
+                        .iter()
+                        .map(Value::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                },
+            );
+            Some(format!("expected one of {list}"))
+        }
+        ValidationErrorKind::Pattern { pattern } => {
+            Some(format!("does not match the pattern {pattern}"))
+        }
+        ValidationErrorKind::Format { format } => Some(format!("is not a valid {format}")),
+        _ => None,
+    }
+}
+
+fn type_names(kind: &TypeKind) -> String {
+    match kind {
+        TypeKind::Single(one) => one.to_string(),
+        TypeKind::Multiple(set) => set
+            .iter()
+            .map(|one| one.to_string())
+            .collect::<Vec<_>>()
+            .join(" or "),
     }
 }
 

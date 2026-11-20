@@ -1,0 +1,7 @@
+{
+  "base": "task-original.json",
+  "pointer": "/derivation",
+  "change": "added",
+  "verdict": "missing",
+  "item": "A8 parent-task or prior-evidence references"
+}

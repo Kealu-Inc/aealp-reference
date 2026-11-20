@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/expected_evidence/0/requirement_ids/0",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A7 expected evidence: one requirement ID",
+  "reason": "does not match the pattern ^\\S+$"
+}

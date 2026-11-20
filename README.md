@@ -2,7 +2,7 @@
 
 This repository holds a checker for records of the AEALP exchanges (https://aealp.org), version 0.1, which the site marks "Proposed". The site describes three exchanges: A, a task with its Policy Package; B, the work product with an Evidence Record; C, under an authorized handoff, the applicable policy, prior evidence and a bounded task passed from one agent to another. The code checks that one record carries the items each exchange requires. It does not enforce behaviour at run time: the site says a policy message is not runtime enforcement.
 
-The content at present is the record format of each exchange, examples of records a validator accepts and refuses, the validator, and a check that runs the validator over the examples.
+The content at present is the record format of each exchange, examples of records a validator accepts and refuses, the validator, and two checks. D2 runs the validator over the examples. D3 runs the command line of the validator over the cases of exchanges A and C and compares what it prints.
 
 ## Boundary
 
@@ -10,7 +10,7 @@ The site lists the minimum information of the Policy Package (exchange A) and of
 
 This repository does not claim conformance to AEALP. The site says "Conformance will not be advertised before its requirements and tests exist." A record that the validator accepts has the items this repository's schemas require; that says nothing about whether it conforms to AEALP.
 
-The site gives exchange C no list of items of its own. The schema for C is this repository's reading of sections 04 and 08, in the table for C below.
+The site gives exchange C no list of items of its own. The schema for C is this repository's reading of sections 04 and 08, in the table for C below. The site describes a handoff as passing the applicable policy, prior evidence and a bounded task, and the schema for C reads that as requiring prior evidence: a record of C without prior evidence is not a handoff in this repository's reading. That is stricter than item 8 of the site for a task, "parent-task or prior-evidence references", which exchange A takes as either.
 
 ## Layout
 
@@ -18,14 +18,15 @@ The site gives exchange C no list of items of its own. The schema for C is this 
 schemas/                      JSON Schema 2020-12, one file per exchange; the single source
 examples/<exchange>/accepted/ records the validator accepts
 examples/<exchange>/refused/  records the validator refuses, one per required item
+examples/<exchange>/changed/  exchanges A and C: accepted records with one item replaced or added, which D3 reads
 crates/aealp-check/           library and binary: the validator
-crates/aealp-checks/          one binary per repository check
-checks/                       one shell launcher per check, and site-items.json, the data D2 reads
+crates/aealp-checks/          one binary per repository check, and the program pins
+checks/                       one shell launcher per check, and the data files below
 ```
 
 `<exchange>` is `exchange-a`, `exchange-b` or `exchange-c`.
 
-All code in this repository is Rust. The files under `checks/` are shell launchers that start Rust programs and hold no check of their own, and `site-items.json`, the data that D2 reads.
+All code in this repository is Rust. The files under `checks/` are shell launchers that start Rust programs and hold no check of their own, and data files: `site-items.json`, the items that the site states, which D2 reads and the validator embeds; `chosen-items.json`, the names of the fields that the site does not state, which the validator embeds; and `constraint-pins.json`, the list that the program `pins` checks.
 
 ## The records
 
@@ -93,7 +94,8 @@ This repository's reading:
 | Reading | Field |
 | --- | --- |
 | A handoff passes work on, so it is derived or delegated work | `derivation` is required and is `derived` or `delegated`. |
-| Item 8 of the Policy Package applies to every handoff | `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` (at least one) or both. The site's item 8 reads "parent-task or prior-evidence references". |
+| Item 8 of the Policy Package applies to every handoff | `lineage` is required. |
+| A handoff carries prior evidence. The site describes a handoff as passing the applicable policy, prior evidence and a bounded task, so a record of C without prior evidence is not a handoff in this repository's reading, and a parent-task reference does not stand in for it | `lineage.prior_evidence_refs[]` is required, with at least one entry. `lineage.parent_task_ref` is optional, as in A. The site's item 8 reads "parent-task or prior-evidence references", and A takes either. |
 | Each obligation has its origin, and the origin is the policy it comes from and the version of that policy | `requirements[].origin` is required on every requirement, and `requirements[].origin.policy_id` and `requirements[].origin.immutable_ref` are required in it. The written text says "each with its origin" and no more. The site's diagram writes "origin: POLICY-01 v1", and the site labels its diagrams illustrative. `origin.task_id` and `origin.requirement_id` are optional: the task that stated the requirement and its ID there. |
 
 ## The validator
@@ -104,9 +106,39 @@ This repository's reading:
 cargo run -q -p aealp-check -- --exchange a|b|c <file>
 ```
 
-It prints `accepted` and exits 0. When it refuses the record it prints one line per refused item, such as `refused: missing /task_id`, `refused: missing /requirements (empty)` or `refused: invalid /requirement_statuses/0/status: ...`, and exits 1. The item is a JSON pointer. A file that cannot be read or is not JSON prints `error: ...` and exits 2.
+It prints `accepted` and exits 0. When it refuses the record it prints one line per refused item, in the order of the item pointers, and exits 1. Nothing else is printed on either stream. A line has one of three forms:
 
-The library function is `aealp_check::validate(exchange, &serde_json::Value) -> Result<(), Vec<Violation>>`. A `Violation` holds the pointer, the kind (missing, empty, invalid) and the schema's message. The schemas are embedded at build time from `schemas/`. `Checker::from_dir` reads them from a directory instead.
+- `refused: missing <item>`: the item is absent.
+- `refused: missing <item> (empty)`: the item is present and is an empty string or an empty list, which a schema holds to a minimum length or a minimum number of entries. A string of whitespace only is not empty, and is `invalid`. An object that lacks the members that it must hold, empty or not, is `missing` without `(empty)`.
+- `refused: invalid <item>: <reason>`: the item is present and its value is wrong.
+
+A file that cannot be read, is not JSON, or is called with arguments that the command does not take prints `error: ...` on standard error and exits 2. The command then judges no record and prints nothing on standard output. `--help` prints the usage and exits 0.
+
+The whole record is named `(record)`: a file that holds a string, a list or `null` is `refused: invalid (record): expected object`.
+
+The reason of an `invalid` line has one of these forms, and the wording is fixed by `aealp-check`:
+
+| Reason | A value that |
+| --- | --- |
+| `expected <type>` | has another JSON type: `string`, `array`, `object`, `boolean` |
+| `expected the value <value>` | is not the constant that a schema fixes, as `"0.1"` for the protocol version |
+| `expected one of <values>` | is not in the closed set of values that a schema lists, in the order of the schema |
+| `does not match the pattern <pattern>` | has a string that does not match: `^\S+$` for an identifier (no whitespace), `\S` for a text (a character that is not whitespace) |
+| `is not a valid <format>` | has a string that is not in the format, as `date-time` |
+
+A violation that has no wording of its own is given the text of the schema validator, which can change with a version of it.
+
+The library function is `aealp_check::validate(exchange, &serde_json::Value) -> Result<(), Vec<Violation>>`. A `Violation` holds the pointer, the kind (missing, empty, invalid), the schema's message and the reason. `Violation::refusal_line` names the item by its pointer, as the check D2 prints it, and `Violation::item_line(exchange, &Names)` gives the line that the command prints. `Names::embedded` holds the two lists. The schemas are embedded at build time from `schemas/`, and so are the two lists from `checks/`. `Checker::from_dir` reads the schemas from a directory instead. Where two violations of one item rank alike, the one that is kept is the first by reason and then by message. A member that is missing from an object that is itself reported missing is not returned or printed on a line of its own: a handoff whose `lineage` is `{}` lacks both references and the prior evidence, and its one line is for the lineage. The rule compares pointers and does not read the schema. Today it removes only `/lineage/prior_evidence_refs` of a handoff whose `lineage` is `{}`, and a schema that put a group of alternative required members beside an independent required member of the same object would lose the line of that member too.
+
+### Names of items
+
+`<item>` is the name that this repository gives the field. The name of a field that the site states is its label in `checks/site-items.json`, for example `A2 task ID`, `A4 delegated scope` or `B7 timestamps`. A field that the site does not state, which this repository chose (section "Chosen by this repository"), has its name in `checks/chosen-items.json`. A name that begins with the number of a site item says which site item the field belongs to: `A4 delegated scope: what the recipient may change`. A name that begins with `C` says that the field belongs to the reading of exchange C: `C origin of an inherited requirement`, `C derivation: a handoff is derived or delegated work`. A field of a list entry has one name whatever the index of the entry: `/requirements/3/text` is `A6 individually identified requirements: requirement text`. A list entry that is itself wrong, a string where an object is due, is named `A6 individually identified requirements: one requirement`. A name can hold `: `. The reason of an `invalid` line is the text after the name, and the check D3 compares whole lines.
+
+The two lists have a name for each field that a schema describes, and `cargo test` fails when a field has none. A pointer that no list names is printed as the pointer.
+
+A task whose delegated scope does not say what the recipient may change is refused for the item `A4 delegated scope: what the recipient may change`, which is named apart from `A4 delegated scope` (the section "Chosen by this repository" gives the reason). The line is `refused: missing A4 delegated scope: what the recipient may change` when the list is absent, `... (empty)` when the list is empty, and `refused: invalid A4 delegated scope: one statement of what the recipient may change: does not match the pattern \S` for a statement that is blank. A task without a delegated scope at all is `refused: missing A4 delegated scope`. This checks that the task states what the recipient may change. It does not check that the work stays within the statement, or that a report does. The next section lists that among what is not checked.
+
+A handoff that holds neither a parent-task reference nor prior-evidence references is `refused: missing A8 parent-task or prior-evidence references`, with the `lineage` absent or an object that holds neither. Such a `lineage` lacks the prior evidence too, and that is not a second line: the one line is for the lineage, and it names the site's item, which does not say which of the two references is required. The schema of C requires the prior evidence, so a handoff that is changed to hold only a parent-task reference is refused again, for the prior evidence. A handoff whose `lineage` holds a parent-task reference and no prior-evidence references is `refused: missing A8 parent-task or prior-evidence references: prior evidence references`. A handoff with a requirement that has no origin is `refused: missing C origin of an inherited requirement`. A parent-task reference or a list of prior-evidence references that is present and wrong is `invalid`, under the name of that field.
 
 ### Not checked or not modelled
 
@@ -120,6 +152,7 @@ The validator checks one record. It does not check or model:
 - Handoff by reference. Section 04 says a handoff may reuse the records or verifiable references to them. The schema for C takes the Policy Package inline.
 - `assigned_by` and `basis` on a status. Section 06 says every status names who assigned it and on what basis. Both are optional in exchange B.
 - The rules of behaviour in section 07, such as the handling of unsupported obligations, the provenance of evidence and the separation of decision states. The code checks records and does not observe behaviour.
+- Whether work stays within what a task permits. A task states what the recipient may change in `delegated_scope.may_change`, and the validator checks that it says so. Nothing compares the artifacts or the evidence of a report with that statement, and nothing observes how the agent did the work.
 
 ## Chosen by this repository
 
@@ -129,6 +162,7 @@ The site does not state any of the following. Each is this repository's choice, 
 | --- | --- |
 | Every field name | The site gives no schema. |
 | `derivation` (optional in A; required in C, as `derived` or `delegated`) | The site states item 8 as conditional on the work being derived or delegated. A record needs a way to say which it is. In A it may be left out, so that an original task needs nothing beside the minimum information. |
+| `lineage.prior_evidence_refs` required in C (A takes either reference) | The site's item 8 reads "parent-task or prior-evidence references". The site describes a handoff as passing the applicable policy, prior evidence and a bounded task, so a record of C without prior evidence is not a handoff in this repository's reading. `lineage.parent_task_ref` stays optional in C, as in A. |
 | `delegated_scope.may_change` | The operator of this repository ruled that a task must say what the agent may change. The site's item 4 says "delegated scope" and no more. |
 | `policy_authority.capacity` as `owner` or `authorized_delegator` | Item 3 reads "Policy owner or authorized delegator". A record says which of the two the party is. |
 | The names `started_at`, `completed_at` and `issued_at` | Item 7 reads "Timestamps" and names none. These say when the work began and ended and when the record was issued. |
@@ -139,6 +173,7 @@ The site does not state any of the following. Each is this repository's choice, 
 | `requirements[].text` and `requirements[].reference` both required | The site's "instruction or policy reference" is one item. This repository splits it into `text`, the instruction, and `reference`, the reference, and requires both. |
 | `expected_evidence[].description` required | Item 7 reads "Expected evidence". An entry that describes nothing says nothing, so each entry has a `description`. |
 | `enforcement` with `kind` and `control` | It models one sentence of section 05 as a field. |
+| The names that the validator prints for the fields that the site does not state, such as `A4 delegated scope: what the recipient may change` | The site names its items and no fields. A refusal says which item is missing or wrong, and a field that the site does not state has to be named in the same way. |
 | `requirements[].origin` required on every requirement in C | The site says each obligation has its origin (section 08). It does not say that a requirement carries an `origin` object. A record of C has one on every requirement, so that a comparison with the parent can read it. |
 | `origin.policy_id` and `origin.immutable_ref` required in C | The site says each obligation has its origin and does not say what an origin consists of. The diagram writes a policy and a version. |
 | Lengths and formats: identifiers without whitespace, texts that are not blank, RFC 3339 timestamps, at least one entry in `requirements`, `expected_evidence`, `requirement_statuses`, `delegated_scope.may_change` and `lineage.prior_evidence_refs` | A field that is present says something. |
@@ -157,7 +192,7 @@ Each refused example is the accepted example named in its `base` with one item r
 }
 ```
 
-`base` is a file name in `accepted/`. `pointer` is the JSON pointer of the item, with `0` for the index of a list entry. `change` is `removed` (the item is absent from the refused example) or `emptied` (the item is present and empty; an emptied `lineage` is `{}`). `item` is the label of the item, for reports. Every item that a schema requires, at any depth, has a refused example in which it is removed. Some items also have one in which the item is present and blank or empty.
+`base` is a file name in `accepted/`. `pointer` is the JSON pointer of the item, with `0` for the index of a list entry. `change` is `removed` (the item is absent from the refused example) or `emptied` (the item is present and empty; an emptied `lineage` is `{}`). `item` is the label of the item, for reports. It is also the name that the command prints for the item, which D3 compares: for an item that the site states it is the label in `checks/site-items.json`, and `cargo test` fails when it is not the name of the pointer in exchange A or C. Every item that a schema requires, at any depth, has a refused example in which it is removed. Some items also have one in which the item is present and blank or empty.
 
 D2 lists `accepted/` and `refused/` and fails for each entry that this rule does not allow (`D2 fails: unexpected entry <path>`):
 
@@ -169,13 +204,39 @@ D2 lists `accepted/` and `refused/` and fails for each entry that this rule does
 The accepted examples:
 
 - Exchange A: `task-original.json` is an original task with no `derivation` and no `lineage`; one requirement has a deterministic `enforcement` with a control and the other a narrative one. `task-derived.json` is derived, and its `lineage` holds the parent task only.
-- Exchange C: `handoff-delegated.json` is delegated, its `lineage` holds both references and every `origin` is complete. `handoff-derived.json` is derived, its `lineage` holds prior evidence only, and one `origin` names the policy and its version and nothing else.
+- Exchange C: `handoff-delegated.json` is delegated, its `lineage` holds both references and every `origin` is complete. `handoff-derived.json` is derived, its `lineage` holds prior evidence only, and one `origin` names the policy and its version and nothing else. Both carry prior evidence, which C requires, and the validator accepts a handoff whose `lineage` holds prior evidence only. The refused example `missing-lineage-prior-evidence-refs.json` is `handoff-delegated.json` with `lineage.prior_evidence_refs` removed, so that its `lineage` holds the parent task only; it is refused for the item `A8 parent-task or prior-evidence references: prior evidence references`.
 
 Each accepted example of A and C names, in `expected_evidence[].requirement_ids`, only requirement IDs of its own record.
 
+### The changed cases
+
+`examples/exchange-a/changed/` and `examples/exchange-c/changed/` hold records that D2 does not read: D2 lists `accepted/` and `refused/` and nothing else, so its counts and its rules are as they were. D3 reads them. Each is an accepted example with one item replaced or added, and each is next to an expect file of its own:
+
+```json
+{
+  "base": "task-original.json",
+  "pointer": "/protocol_version",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A1 protocol version",
+  "reason": "expected the value \"0.1\""
+}
+```
+
+`base` is a file name in `accepted/`. `pointer` is the JSON pointer of the one item that differs from the base, and is empty when the whole record is replaced. `change` is `replaced` (the base has the item) or `added` (it does not). `verdict` is what the command prints:
+
+- `accepted`: `accepted`, exit 0. The case needs no `item`.
+- `invalid`: `refused: invalid <item>: <reason>`, exit 1. The case needs `item` and `reason`.
+- `empty`: `refused: missing <item> (empty)`, exit 1.
+- `missing`: `refused: missing <item>`, exit 1.
+
+`item` is the name of the item that the line names, which can be another field than the one that changed: a task that is made delegated, with no lineage, is refused for the lineage. The cases hold the values that the schemas constrain and the refused examples do not: a wrong type, a blank or whitespace identifier, a wrong protocol version, a value that is not in an enumeration, and a field that is made present with a value that is allowed and that no accepted example holds. There is a case for exchange B in none: D3 does not read exchange B, and the timestamp formats are items of B.
+
+The listing rules of D2 apply to `changed/` as they do to `refused/`: a file is `<name>.json` or `<name>.expect.json`, and any other entry is an unexpected entry. D3 fails for a case that is not its base with the one item changed, for a base that is not an accepted example, and for an expect file that is not valid, as it does for any case.
+
 ## Checks
 
-`checks/d2` runs the validator over the corpus.
+Two checks run over the corpus: D2, described here, and D3, in the section after this one. `checks/d2` runs the validator over the corpus.
 
 ```
 ./checks/d2
@@ -243,6 +304,79 @@ The list is the oracle that D2 measures the schemas against, and D2 cannot check
 
 The control puts the named item back into each refused example, taking it from the base, and expects the validator to accept the result. A control that is refused means the check cannot measure.
 
+## D3: the command line over the cases of A and C
+
+`checks/d3` runs the command line of the validator, `aealp-check`, on every case of exchange A (tasks) and exchange C (handoffs), and compares what it prints and its exit code with what the case expects. It runs the program and does not call the library, so what it measures is the printed verdict.
+
+```
+./checks/d3
+```
+
+The launcher has the properties of `checks/d2` that the section "Checks" describes, with `D3` where that section says `D2`: it finds the repository from the path that started it, refuses a symbolic link to itself, maps the exit status of `cargo` with what was printed (`D3 passes:` for 0, `D3 fails:` for 1, 2 as it is, anything else unmeasured), and holds no check. It passes its arguments to the program: `--root <dir>` names the repository to read, the current directory by default, and `--bin <file>` the command line to start. Without `--bin` the program builds `aealp-check` with `cargo build` in the current directory, which is the repository root when the launcher starts it, and starts the executable that cargo names. A launcher therefore starts the checker of the clone that holds it.
+
+### The cases
+
+Each case is a record, an expected exit code and the lines that the command must print, and nothing else on either stream.
+
+- `examples/<exchange>/accepted/<name>.json`: `accepted`, exit 0.
+- `examples/<exchange>/refused/<name>.json`, which D2 reads: `refused: missing <item>`, exit 1, where `<item>` is the `item` of the expect file of D2. When `change` is `emptied` and the item that the case holds is a string or a list, the line ends in ` (empty)`. An emptied object has no ` (empty)`: an object that lacks what it must hold is missing it. The `item` of an expect file is therefore the name that the command prints: for an item that the site states, the label in `checks/site-items.json`. D3 also checks the case file against its expect file, as the control of D2 does: the base is an accepted example of the exchange that has the pointer, the case lacks the pointer when `change` is `removed` and has it when `change` is `emptied`, and the case is the base with that one item removed or emptied and nothing else changed.
+- `examples/<exchange>/changed/<name>.json`, which only D3 reads: the line that its expect file says (the section "The changed cases").
+
+The cases are the examples of D2 for A and C, the accepted examples and every refused example, and the changed cases besides. D3 reads no case of exchange B.
+
+### What passes
+
+The program prints a date line (UTC, RFC 3339) and then one of:
+
+- `D3 passes: tasks <n> cases (<a> accepted, <r> refused), handoffs <n> cases (<a> accepted, <r> refused), every required item of A and C has a refusal case, 0 mismatches`, exit 0. A case counts as accepted when it expects `accepted` and as refused when it expects a refusal, whichever directory holds it. The line is printed only when no failure was observed and nothing was unmeasured.
+- One line `D3 fails: <reason>` for each failure, exit 1. The failures, with the start of each line after `D3 fails: `:
+  - `case <file>: expected exit <n> and output "<text>", got exit <n> and output "<text>"`: the command printed another text or exited with another code. The text is escaped: a newline is `\n`, and a backslash is doubled. `got no exit code` says that a signal ended the command, and ` and error output "<text>"` at the end says that it wrote to standard error.
+  - `no refusal case for <pointer> (<item>) in exchange <X>`: an item that the schema of exchange A or C requires, derived from the schema as D2 derives it (`crates/aealp-checks/src/required.rs`, one function for both checks), has no case in `refused/` in which it is removed. A case that only empties it does not count, and neither does a case in `changed/`, or a case whose file is not its base with the item removed, whatever its expect file claims. `(<item>)` is the name that the lists give the pointer, if any.
+  - `exchange <X> has no accepted cases (<directory>)` and `exchange <X> has no refused cases (<directory>)`.
+  - `refused case <file> has no expect file <file>`, `changed case <file> has no expect file <file>`, `expect file <file> has no refused case` and `expect file <file> has no changed case`.
+  - `refused case <file> does not hold with <expect file>: <why>`: the base is not an accepted example of the exchange, the base does not have the pointer, the case has a pointer that its expect file says is removed or lacks one that it says is emptied, the item cannot be put back into the case, or the case is not its base with that one item removed or emptied. The case is run and compared as any case, and it counts as a refusal case of no item.
+  - `expect file <file> is not valid: <why>` for a `refused/` expect file whose fields are not those of D2, `expect file <file> is not valid JSON: ...`, and `accepted case <file> is not valid JSON: ...`, `refused case <file> ...` and `changed case <file> ...` for a case that is not JSON.
+  - `changed case <file> does not hold with <expect file>: <why>`: the expect file is not valid, its base is not an accepted example of the exchange, or the case is not its base with the one item that the expect file names replaced or added.
+  - `unexpected entry <path>`: an entry of `accepted/`, `refused/` or `changed/` that the rules of the section "The examples" do not allow.
+- `unmeasured: <reason>`, exit 2. The causes, with the start of each line after `unmeasured: `:
+  - `cannot read <path>: no such directory` for `schemas` or `examples`, and `cannot read <path>: <error>` for a directory, a case or an expect file that cannot be read.
+  - `cannot build the checker: <why>`, when `cargo build` fails or names no executable, and `cannot run the checker <path>: <error>`, when the file does not exist or cannot be started. The reason is printed once, and no case is run.
+  - `cannot derive the required items of exchange <X> from its schema: <why>` and the lines about a schema keyword that carries `required` and is not followed, which are those of D2.
+  - `refusal-case coverage of the required items of exchange <X>, because an expect file cannot be read`: D3 cannot tell which items that exchange has a case for, so it prints no `no refusal case` line for it.
+  - The arguments are bad, or the current directory cannot be read.
+
+The exit code is 1 when a failure was observed, even if something else could not be measured, and the `unmeasured:` lines are printed as well. It is 2 only when no failure was observed and something could not be measured. Every name and text that a line holds is written with its control characters escaped, as D2 writes them, so that a file name or an output of the command cannot make a line of its own: a name that holds a newline and `D3 passes:` is written on one line that begins `D3 fails:` or `unmeasured:` when its file causes a failure or an unmeasured line, as a file in `accepted/` that is not JSON does. A valid case with such a name appears nowhere in the output. The program sets no time limit on the command.
+
+### What D3 does not check
+
+- How the agent did the work. A record is the only input, and nothing observes behaviour.
+- A report against the limits statement of its task. D3 checks that a task states what the recipient may change, as the item `A4 delegated scope: what the recipient may change`, and nothing compares a report with that statement.
+- Handoff by reference. The schema of C takes the Policy Package inline, and D3 reads records of that schema.
+- Exchange B. D3 does not read its examples, and does not compare the lines that the command prints for it. The command names the items of B in the way described under "The validator", and the tests of `aealp-check` run it on records of B.
+- That the command was built from the schemas that D3 reads. Without `--bin` it builds the command from the workspace of the current directory, and the launcher starts it in the repository root, so the schemas, the cases and the command are those of one clone. With a `--root` and a `--bin` that name other places they are not, and D3 does not tell.
+- Cases that the corpus does not hold. D3 compares the cases of the corpus. A command that prints the right line for each of them and a wrong line for another record is not found by D3.
+- What the expect files of the refused cases say, beyond what D3 compares. D3 checks each refused case against its base: the pointer is in the base, the case is the base with that item removed or emptied and nothing else changed, and the base is an accepted example. The coverage of the required items is read from the case files, so a case that is copied from another case under an expect file that claims another pointer is no coverage. From an expect file D3 takes the base, the pointer and the change, which it checks as the sentences above say, and the text it expects: the `item` of the line, which it compares with what the command prints, and, for an emptied item, the ` (empty)` that D3 reads from the type of the value in the case. D3 does not check that an emptied value is empty. The line that the command prints for it is compared with the expected line, and D2 does not check it either.
+- Records with more than one violation. The command prints one line for each violation, in the order of the pointers, and D3 compares cases that print one line. The corpus has no record with more than one violation: a handoff whose `lineage` is `{}` is one line, for the lineage. The order of several lines is checked by `cargo test` (`every_refused_item_has_a_line_of_its_own_in_the_order_of_the_pointers` in `crates/aealp-check/tests/cli.rs`) and not by D3.
+- The error branches of the command. D3 runs each case with `--exchange` and a file, and reads the verdict. It does not run the branches that print `error:` on standard error and exit 2: a file that does not exist, a file that is not JSON, a file without `--exchange`, `--exchange` without a value, an unknown exchange, `--exchange` without a file, an unknown option and a second file. `cargo test` runs them in `crates/aealp-check/tests/cli.rs`.
+- That the constraint list below is true. The program `pins` and `cargo test` check it, and D3 does not.
+
+### Value-level constraints
+
+D2 tests that an item is present and, for some, that it is not empty. A constraint on a value that is present, such as a type, a constant, a value of an enumeration, a pattern, a minimum length or a format, is tested by a record that holds a wrong value. The changed cases are those records, and the section "The changed cases" says how they are made.
+
+A class is one change to the schemas, and a case pins the class when the lines that the command prints for the case differ between the schemas and the changed schemas. That is the comparison that D3 makes. The classes are the deletion of one keyword from a schema (`type`, `enum`, `const`, `pattern`, `minLength`, `minItems`, `format` and `$ref`) and the removal of one value from an enumeration. A `$ref` is a keyword so that each field that names a definition has a class of its own, as a field that stops being held to `$defs/identifier` or `$defs/text`. A class is written `<schema>:<pointer of the keyword in the schema file>`, with `A`, `B` or `C` for the schema, as `A:/$defs/identifier/pattern`, and `<schema>:<pointer> without <value>` for an enumeration value. A change to the schema of A changes the records of C too, which takes it in.
+
+`checks/constraint-pins.json` lists every class. For each it says whether D2 would still pass with the class applied (`survives_d2`), and either the cases of exchanges A and C that pin it (`pinned_by`) or the reason that none does (`unpinned`). The classes that no case of A or C pins are the classes of exchange B, which D3 does not read, and three classes of the schema of C that the schema of A holds in the same form on the same field (`C:/type`, `C:/properties/requirements/type` and `C:/properties/requirements/items/type`): deleting one changes no judgement. `cargo test` measures every class against every case and fails when a class is missing from the list, when a case that is listed does not pin its class, and when a class that is listed as pinned by none is pinned by a case. The program prints the same measurement:
+
+```
+cargo run -q -p aealp-checks --bin pins
+cargo run -q -p aealp-checks --bin pins -- --classes
+```
+
+It prints a summary, for each case of exchanges A and C the classes that it pins, and the classes that none pins with their reasons; with `--classes` it prints each class first. It exits 0 when the list is true and 1 when it is not, and 2 when it cannot measure.
+
+The measurement has these limits. It changes the schemas in two ways, and a change of another kind, such as a pattern that is replaced by another or a minimum length that is raised, is not swept. A keyword of a definition that many fields share is one class, and is pinned by a case on one field that uses it; the other fields that use the definition have their own `$ref` classes and not their own classes for its keywords. A class can be pinned by a case that D2 reads although D2 passes with the class applied: the lines that D3 compares differ (`refused: missing <item> (empty)` against `refused: invalid <item>: ...`), and D2 compares the verdict and the pointer of the item. `survives_d2` says which classes D2 does not notice.
+
 ## Development
 
 ```
@@ -252,7 +386,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The tests of the launcher start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build, under each shell that the Checks section names that the system has. A shell that is missing is skipped, and the test prints that it was.
+The tests of the launchers start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build, under each shell that the Checks section names that the system has. A shell that is missing is skipped, and the test prints that it was. The tests of D3 start it on scratch copies of the corpus, with stand-ins for the command line that print what a broken checker would.
 
 ## Licence
 

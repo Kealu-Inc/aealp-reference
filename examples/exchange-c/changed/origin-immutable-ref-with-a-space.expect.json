@@ -1,0 +1,8 @@
+{
+  "base": "handoff-delegated.json",
+  "pointer": "/requirements/0/origin/immutable_ref",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "C origin of an inherited requirement: immutable version reference or digest",
+  "reason": "does not match the pattern ^\\S+$"
+}

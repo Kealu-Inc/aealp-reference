@@ -1,0 +1,208 @@
+//! The names under which the validator refuses an item.
+//!
+//! An item of a record is named by the label of the list that holds its pointer. Two lists are
+//! embedded at build time: `checks/site-items.json`, the items that the site states, and
+//! `checks/chosen-items.json`, the fields that this repository chose and the site does not state.
+//! Both have the shape
+//!
+//! ```json
+//! {"exchanges": {"A": [{"item": "A2 task ID", "pointer": "/task_id"}], "B": [], "C": []}}
+//! ```
+//!
+//! A pointer writes `0` for the index of a list entry. A pointer that an exchange names in both
+//! lists is an error: an item has one name.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use serde_json::Value;
+
+use crate::Exchange;
+
+const SITE_ITEMS: &str = include_str!("../../../checks/site-items.json");
+const CHOSEN_ITEMS: &str = include_str!("../../../checks/chosen-items.json");
+
+/// What the validator prints for a pointer that no list names, and for the whole record.
+const RECORD: &str = "(record)";
+
+/// The name of each item, by exchange and pointer.
+#[derive(Debug)]
+pub struct Names {
+    by_exchange: [BTreeMap<String, String>; 3],
+}
+
+impl Names {
+    /// Reads the two lists from their JSON text. The error is the reason, ready for `error:`.
+    pub fn from_sources(site: &str, chosen: &str) -> Result<Names, String> {
+        let mut names = Names {
+            by_exchange: [BTreeMap::new(), BTreeMap::new(), BTreeMap::new()],
+        };
+        for (file, text) in [
+            ("checks/site-items.json", site),
+            ("checks/chosen-items.json", chosen),
+        ] {
+            let doc: Value =
+                serde_json::from_str(text).map_err(|e| format!("{file} is not valid JSON: {e}"))?;
+            names.add(&doc).map_err(|why| format!("{file}: {why}"))?;
+        }
+        Ok(names)
+    }
+
+    /// The names embedded from `checks/site-items.json` and `checks/chosen-items.json`.
+    pub fn embedded() -> Result<&'static Names, String> {
+        static EMBEDDED: OnceLock<Result<Names, String>> = OnceLock::new();
+        EMBEDDED
+            .get_or_init(|| Names::from_sources(SITE_ITEMS, CHOSEN_ITEMS))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn add(&mut self, doc: &Value) -> Result<(), String> {
+        let exchanges = doc
+            .get("exchanges")
+            .and_then(Value::as_object)
+            .ok_or("exchanges must be an object")?;
+        for (letter, list) in exchanges {
+            let exchange = Exchange::parse(letter)
+                .filter(|_| matches!(letter.as_str(), "A" | "B" | "C"))
+                .ok_or_else(|| format!("exchanges names {letter:?}, not A, B or C"))?;
+            let list = list
+                .as_array()
+                .ok_or_else(|| format!("exchange {letter} must be a list"))?;
+            for (index, entry) in list.iter().enumerate() {
+                let text = |key: &str| {
+                    entry
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| {
+                            format!(
+                                "entry {index} of exchange {letter}: {key} must be a non-empty string"
+                            )
+                        })
+                };
+                let (item, pointer) = (text("item")?, text("pointer")?);
+                if !pointer.starts_with('/') {
+                    return Err(format!(
+                        "entry {index} of exchange {letter}: pointer must start with /"
+                    ));
+                }
+                if self.by_exchange[exchange.index()]
+                    .insert(pointer.to_owned(), item.to_owned())
+                    .is_some()
+                {
+                    return Err(format!(
+                        "exchange {letter} names {pointer} more than once, in this list or in the other"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The name of the item at `pointer` in a record of `exchange`, or `None`. A list index in the
+    /// pointer is read as `0`.
+    pub fn lookup(&self, exchange: Exchange, pointer: &str) -> Option<&str> {
+        self.by_exchange[exchange.index()]
+            .get(&generic(pointer))
+            .map(String::as_str)
+    }
+
+    /// The name that the validator prints for the item at `pointer`: its name in the lists, else
+    /// the pointer itself. The whole record, whose pointer is empty, is `(record)`.
+    pub fn item(&self, exchange: Exchange, pointer: &str) -> String {
+        if pointer.is_empty() {
+            return RECORD.to_owned();
+        }
+        self.lookup(exchange, pointer)
+            .map_or_else(|| pointer.to_owned(), str::to_owned)
+    }
+}
+
+/// `pointer` with the index of each list entry written as `0`.
+fn generic(pointer: &str) -> String {
+    pointer
+        .split('/')
+        .map(|token| {
+            if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+                "0"
+            } else {
+                token
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{generic, Names};
+    use crate::Exchange;
+
+    const SITE: &str = r#"{"exchanges": {"A": [{"item": "A2 task ID", "pointer": "/task_id"}],
+        "B": [{"item": "B6 method", "pointer": "/method"}],
+        "C": [{"item": "A2 task ID", "pointer": "/task_id"}]}}"#;
+    const CHOSEN: &str = r#"{"exchanges": {"A": [{"item": "A4 may change", "pointer": "/delegated_scope/may_change"},
+        {"item": "A6 entry", "pointer": "/requirements/0"}]}}"#;
+
+    #[test]
+    fn list_indices_are_read_as_zero() {
+        assert_eq!(generic("/requirements/12/text"), "/requirements/0/text");
+        assert_eq!(generic("/a/b"), "/a/b");
+        assert_eq!(generic("/a/1b/0"), "/a/1b/0");
+        assert_eq!(generic(""), "");
+    }
+
+    #[test]
+    fn an_item_is_named_by_either_list_and_by_the_exchange() {
+        let names = Names::from_sources(SITE, CHOSEN).unwrap();
+        assert_eq!(names.item(Exchange::A, "/task_id"), "A2 task ID");
+        assert_eq!(
+            names.item(Exchange::A, "/delegated_scope/may_change"),
+            "A4 may change"
+        );
+        assert_eq!(names.item(Exchange::A, "/requirements/3"), "A6 entry");
+        // Exchange B has no chosen items here, and exchange A has no /method.
+        assert_eq!(
+            names.item(Exchange::B, "/delegated_scope/may_change"),
+            "/delegated_scope/may_change"
+        );
+        assert_eq!(names.item(Exchange::A, "/method"), "/method");
+        assert_eq!(names.item(Exchange::B, "/method"), "B6 method");
+    }
+
+    #[test]
+    fn what_no_list_names_is_the_pointer_and_the_whole_record_is_the_record() {
+        let names = Names::from_sources(SITE, CHOSEN).unwrap();
+        assert_eq!(names.item(Exchange::C, "/nowhere/0"), "/nowhere/0");
+        assert_eq!(names.item(Exchange::C, ""), "(record)");
+        assert_eq!(names.lookup(Exchange::C, "/nowhere"), None);
+    }
+
+    #[test]
+    fn a_list_that_is_not_valid_is_an_error() {
+        let bad = [
+            "not json",
+            "{}",
+            r#"{"exchanges": {"D": []}}"#,
+            r#"{"exchanges": {"A": {}}}"#,
+            r#"{"exchanges": {"A": [{"item": " ", "pointer": "/x"}]}}"#,
+            r#"{"exchanges": {"A": [{"item": "x", "pointer": "x"}]}}"#,
+            r#"{"exchanges": {"A": [{"item": "x"}]}}"#,
+            r#"{"exchanges": {"a": []}}"#,
+            // A pointer twice in one list, and a pointer in both lists.
+            r#"{"exchanges": {"A": [{"item": "x", "pointer": "/x"}, {"item": "y", "pointer": "/x"}]}}"#,
+            r#"{"exchanges": {"A": [{"item": "x", "pointer": "/task_id"}]}}"#,
+        ];
+        for chosen in bad {
+            assert!(Names::from_sources(SITE, chosen).is_err(), "{chosen}");
+        }
+        assert!(Names::from_sources("{}", CHOSEN).is_err());
+    }
+
+    #[test]
+    fn the_embedded_lists_are_valid() {
+        let names = Names::embedded().unwrap();
+        assert_eq!(names.item(Exchange::A, "/task_id"), "A2 task ID");
+    }
+}
