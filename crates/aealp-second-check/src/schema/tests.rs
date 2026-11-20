@@ -76,23 +76,60 @@ fn a_schema_that_is_not_an_object_is_refused() {
 #[test]
 fn a_keyword_with_an_argument_of_the_wrong_kind_is_refused() {
     let wrong = [
-        json!({"type": 1}),
-        json!({"type": "text"}),
-        json!({"required": "a"}),
-        json!({"required": [1]}),
-        json!({"enum": []}),
-        json!({"enum": "a"}),
-        json!({"allOf": []}),
-        json!({"anyOf": {}}),
-        json!({"properties": []}),
-        json!({"minLength": -1}),
-        json!({"minItems": 1.5}),
-        json!({"pattern": 5}),
-        json!({"format": 5}),
-        json!({"$ref": 5}),
+        (json!({"type": 1}), "type: the argument must be a string"),
+        (json!({"type": "text"}), "type: text is not a type name"),
+        (
+            json!({"required": "a"}),
+            "required: the argument must be a list of member names",
+        ),
+        (
+            json!({"required": [1]}),
+            "required: the argument must be a string",
+        ),
+        (
+            json!({"enum": []}),
+            "enum: the argument must be a list with at least one value",
+        ),
+        (
+            json!({"enum": "a"}),
+            "enum: the argument must be a list with at least one value",
+        ),
+        (
+            json!({"allOf": []}),
+            "allOf: the argument must be a list with at least one schema",
+        ),
+        (
+            json!({"anyOf": {}}),
+            "anyOf: the argument must be a list with at least one schema",
+        ),
+        (
+            json!({"properties": []}),
+            "properties: the argument must be an object of schemas",
+        ),
+        (
+            json!({"minLength": -1}),
+            "minLength: the argument must be a non-negative integer",
+        ),
+        (
+            json!({"minItems": 1.5}),
+            "minItems: the argument must be a non-negative integer",
+        ),
+        (
+            json!({"pattern": 5}),
+            "pattern: the argument must be a string",
+        ),
+        (
+            json!({"format": 5}),
+            "format: the argument must be a string",
+        ),
+        (json!({"$ref": 5}), "$ref: the argument must be a string"),
     ];
-    for schema in wrong {
-        assert_ne!(error_of(schema.clone()), "the schema compiled", "{schema}");
+    for (schema, message) in wrong {
+        assert_eq!(
+            error_of(schema.clone()),
+            format!("urn:test:one/{message}"),
+            "{schema}"
+        );
     }
 }
 
@@ -174,19 +211,38 @@ fn a_reference_names_a_whole_document_or_a_definition() {
 
 #[test]
 fn the_children_of_a_schema_are_the_schemas_written_inside_it() {
+    // Each child requires a member of its own name, so that the list says which child is which.
     let registry = compile_one(json!({
-        "$defs": {"d": {}},
-        "allOf": [{}],
-        "anyOf": [{}, {}],
-        "not": {},
-        "if": {},
-        "then": {},
-        "properties": {"p": {}},
-        "items": {}
+        "$defs": {"d": {"required": ["defs"]}},
+        "allOf": [{"required": ["all-of"]}],
+        "anyOf": [{"required": ["any-of-0"]}, {"required": ["any-of-1"]}],
+        "not": {"required": ["not"]},
+        "if": {"required": ["if"]},
+        "then": {"required": ["then"]},
+        "properties": {"p": {"required": ["properties"]}},
+        "items": {"required": ["items"]}
     }))
     .expect("the schema compiles");
     let root = registry.root(0).expect("the root exists");
-    assert_eq!(root.children().len(), 9);
+    let children: Vec<&str> = root
+        .children()
+        .iter()
+        .map(|child| child.required[0].as_str())
+        .collect();
+    assert_eq!(
+        children,
+        [
+            "defs",
+            "all-of",
+            "any-of-0",
+            "any-of-1",
+            "not",
+            "if",
+            "then",
+            "properties",
+            "items"
+        ]
+    );
 }
 
 #[test]

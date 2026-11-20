@@ -7,8 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[dependencies]
-
 [[bin]]
 name = "aealp-install"
 path = "src/main.rs"

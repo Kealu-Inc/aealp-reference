@@ -43,6 +43,8 @@ use std::path::Path;
 use aealp_check::{Checker, Exchange, Level, Names};
 use serde_json::Value;
 
+use crate::pointer::{escape, unescape, within};
+
 /// The keywords whose deletion is a class.
 pub const KEYWORDS: [&str; 8] = [
     "$ref",
@@ -58,8 +60,43 @@ pub const KEYWORDS: [&str; 8] = [
 /// The path of the list under the repository root.
 pub const FILE: &str = "checks/constraint-pins.json";
 
-/// The directories of an exchange that hold cases.
-const DIRS: [&str; 3] = ["accepted", "refused", "changed"];
+/// A directory of cases of an exchange: the three kinds, and the three of the lighter level of a
+/// report, which are below `light/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    Accepted,
+    Refused,
+    Changed,
+    LightAccepted,
+    LightRefused,
+    LightChanged,
+}
+
+impl Dir {
+    /// The three directories that every exchange has.
+    const OF_AN_EXCHANGE: [Dir; 3] = [Dir::Accepted, Dir::Refused, Dir::Changed];
+
+    /// The three directories of the lighter level of a report.
+    const OF_THE_LIGHTER_LEVEL: [Dir; 3] =
+        [Dir::LightAccepted, Dir::LightRefused, Dir::LightChanged];
+
+    /// The path of the directory below `examples/<exchange>/`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Dir::Accepted => "accepted",
+            Dir::Refused => "refused",
+            Dir::Changed => "changed",
+            Dir::LightAccepted => "light/accepted",
+            Dir::LightRefused => "light/refused",
+            Dir::LightChanged => "light/changed",
+        }
+    }
+
+    /// Whether the directory is one of the lighter level.
+    pub fn is_light(self) -> bool {
+        Dir::OF_THE_LIGHTER_LEVEL.contains(&self)
+    }
+}
 
 /// A schema file that a class changes: one for each exchange, and the schema of exchange B at the
 /// lighter level.
@@ -100,7 +137,7 @@ impl Schema {
     pub fn level(self) -> Level {
         match self {
             Schema::BLight => Level::Light,
-            _ => Level::Detailed,
+            Schema::A | Schema::B | Schema::C => Level::Detailed,
         }
     }
 
@@ -138,9 +175,8 @@ pub struct Case {
     pub exchange: Exchange,
     /// The level at which the case is read: only a report has the lighter one.
     pub level: Level,
-    /// `accepted`, `refused` or `changed`, with `light/` before it for the directories of the
-    /// lighter level.
-    pub dir: &'static str,
+    /// The directory of the case.
+    pub dir: Dir,
     pub record: Value,
     /// For a refused case, the pointer that its expect file names.
     pub expect_pointer: Option<String>,
@@ -194,10 +230,6 @@ pub struct Declared {
     pub pinned_by: Option<Vec<String>>,
     /// Why no case pins the class, or `None`.
     pub unpinned: Option<String>,
-}
-
-fn escape(token: &str) -> String {
-    token.replace('~', "~0").replace('/', "~1")
 }
 
 /// The pointers of the keywords of [`KEYWORDS`] in a schema, in the order of the keys of each object.
@@ -274,7 +306,7 @@ fn mutate(doc: &Value, class: &Class) -> Result<Value, String> {
         .rfind('/')
         .ok_or("a keyword pointer has a /")?;
     let (parent, key) = (&class.pointer[..split], &class.pointer[split + 1..]);
-    let key = key.replace("~1", "/").replace("~0", "~");
+    let key = unescape(key);
     let parent = doc
         .pointer_mut(parent)
         .and_then(Value::as_object_mut)
@@ -344,30 +376,26 @@ pub fn load_cases(root: &Path) -> Result<Vec<Case>, String> {
     for exchange in Exchange::ALL {
         // The directories of the exchange and the levels that each is read at. The lighter level
         // of a report is a directory of its own.
-        let mut places: Vec<(String, &'static str, Vec<Level>)> = DIRS
+        let mut places: Vec<(String, Dir, Vec<Level>)> = Dir::OF_AN_EXCHANGE
             .iter()
             .map(|dir| {
-                let levels = if exchange == Exchange::B && *dir == "accepted" {
+                let levels = if exchange == Exchange::B && *dir == Dir::Accepted {
                     vec![Level::Detailed, Level::Light]
                 } else {
                     vec![Level::Detailed]
                 };
                 (
-                    format!("examples/{}/{dir}", exchange.example_dir()),
+                    format!("examples/{}/{}", exchange.example_dir(), dir.name()),
                     *dir,
                     levels,
                 )
             })
             .collect();
         if exchange == Exchange::B {
-            for (dir, light) in [
-                ("accepted", "light/accepted"),
-                ("refused", "light/refused"),
-                ("changed", "light/changed"),
-            ] {
+            for dir in Dir::OF_THE_LIGHTER_LEVEL {
                 places.push((
-                    format!("examples/{}/light/{dir}", exchange.example_dir()),
-                    light,
+                    format!("examples/{}/{}", exchange.example_dir(), dir.name()),
+                    dir,
                     vec![Level::Light],
                 ));
             }
@@ -379,7 +407,7 @@ pub fn load_cases(root: &Path) -> Result<Vec<Case>, String> {
             };
             for (name, has_expect) in names {
                 let record = read_json(&path.join(&name))?;
-                let expect_pointer = if dir == "refused" {
+                let expect_pointer = if matches!(dir, Dir::Refused | Dir::LightRefused) {
                     let sidecar = format!(
                         "{}.expect.json",
                         name.strip_suffix(".json").unwrap_or(&name)
@@ -392,7 +420,7 @@ pub fn load_cases(root: &Path) -> Result<Vec<Case>, String> {
                     None
                 };
                 let mut levels = levels.clone();
-                if dir == "light/accepted" && has_expect {
+                if dir == Dir::LightAccepted && has_expect {
                     levels.push(Level::Detailed);
                 }
                 for level in levels {
@@ -431,21 +459,20 @@ fn d2_fails_on(checker: &Checker, case: &Case) -> bool {
     }
     let result = checker.validate(case.exchange, &case.record);
     match (case.dir, case.expect_pointer.as_deref(), result) {
-        ("accepted", _, result) => result.is_err(),
-        ("refused", Some(pointer), result) => match result {
+        (Dir::Accepted, _, result) => result.is_err(),
+        (Dir::Refused, Some(pointer), result) => match result {
             Ok(()) => true,
             Err(violations) => {
-                let within = |at: &str| {
-                    at == pointer
-                        || at
-                            .strip_prefix(pointer)
-                            .is_some_and(|rest| rest.starts_with('/'))
-                };
                 !violations.iter().any(|v| v.pointer == pointer)
-                    || violations.iter().any(|v| !within(&v.pointer))
+                    || violations.iter().any(|v| !within(&v.pointer, pointer))
             }
         },
-        _ => false,
+        // A refused case without a pointer is read as an error of the case, and D2 reads no other
+        // directory.
+        (Dir::Refused, None, _)
+        | (Dir::Changed | Dir::LightAccepted | Dir::LightRefused | Dir::LightChanged, _, _) => {
+            false
+        }
     }
 }
 
@@ -459,10 +486,19 @@ pub fn sweep(root: &Path) -> Result<Vec<Row>, String> {
     }
     let names = Names::embedded()?;
     let cases = load_cases(root)?;
-    // The schemas are in the order A, B, B-light, C.
     let compile = |docs: &[(Schema, Value)]| {
-        let text = |at: usize| docs[at].1.to_string();
-        Checker::from_sources_with_light(&text(0), &text(1), &text(3), &text(2))
+        let text = |schema: Schema| {
+            docs.iter()
+                .find(|(of, _)| *of == schema)
+                .map(|(_, doc)| doc.to_string())
+                .ok_or_else(|| format!("the schema {} is not read", schema.letter()))
+        };
+        Checker::from_sources_with_light(
+            &text(Schema::A)?,
+            &text(Schema::B)?,
+            &text(Schema::C)?,
+            &text(Schema::BLight)?,
+        )
     };
     let baseline = compile(&texts)?;
     let before: Vec<Vec<String>> = cases

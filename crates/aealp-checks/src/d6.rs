@@ -51,20 +51,21 @@ pub struct Report {
 
 /// The repository root: the directory given with `--root`, or the current directory. The launcher
 /// that the trials card adds starts the program in the repository root.
-pub fn root_from_args(args: Vec<String>) -> Result<PathBuf, String> {
+pub fn root_from_args(args: Vec<OsString>) -> Result<PathBuf, String> {
     let mut root = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--root" => {
+        match arg.to_str() {
+            Some("--root") => {
                 let dir = args.next().ok_or("--root needs a directory")?;
                 root = Some(PathBuf::from(dir));
             }
-            other => {
+            Some(other) => {
                 return Err(format!(
                     "unknown argument {other:?}; the only option is --root <dir>"
                 ))
             }
+            None => return Err("an argument is not valid UTF-8".to_owned()),
         }
     }
     match root {
@@ -148,34 +149,33 @@ fn snapshot(root: &Path) -> io::Result<Snapshot> {
     Ok(out)
 }
 
-fn name(path: &Path) -> String {
-    show_path(path)
-}
-
 /// The first difference between a tree that was installed and the source, or `None`. The kind, the
 /// bytes and whether a file is executable count; the modification times and the mode of a
 /// directory do not.
 fn content_difference(source: &Snapshot, found: &Snapshot) -> Option<String> {
     for (path, want) in source {
         let Some(have) = found.get(path) else {
-            return Some(format!("{} is missing", name(path)));
+            return Some(format!("{} is missing", show_path(path)));
         };
         if have.kind != want.kind {
             return Some(format!(
                 "{} is a {:?}, not a {:?}",
-                name(path),
+                show_path(path),
                 have.kind,
                 want.kind
             ));
         }
         if want.kind == Kind::File {
             if have.sha256 != want.sha256 {
-                return Some(format!("{} has other bytes than the source", name(path)));
+                return Some(format!(
+                    "{} has other bytes than the source",
+                    show_path(path)
+                ));
             }
             if (have.mode & 0o111 != 0) != (want.mode & 0o111 != 0) {
                 return Some(format!(
                     "{} is {}executable and the source is not",
-                    name(path),
+                    show_path(path),
                     if want.mode & 0o111 != 0 { "not " } else { "" }
                 ));
             }
@@ -184,7 +184,7 @@ fn content_difference(source: &Snapshot, found: &Snapshot) -> Option<String> {
     found
         .keys()
         .find(|path| !source.contains_key(*path))
-        .map(|path| format!("{} is not in the source", name(path)))
+        .map(|path| format!("{} is not in the source", show_path(path)))
 }
 
 /// The first difference between two snapshots of one tree, or `None`: an entry that is new or gone,
@@ -193,10 +193,10 @@ fn exact_difference(before: &Snapshot, after: &Snapshot) -> Option<String> {
     // An entry that is gone or new is named before a change of attribute, so that the directory
     // that held it, whose modification time moved with it, is not the one reported.
     if let Some(path) = before.keys().find(|path| !after.contains_key(*path)) {
-        return Some(format!("{} is gone", name(path)));
+        return Some(format!("{} is gone", show_path(path)));
     }
     if let Some(path) = after.keys().find(|path| !before.contains_key(*path)) {
-        return Some(format!("{} is new", name(path)));
+        return Some(format!("{} is new", show_path(path)));
     }
     for (path, was) in before {
         let is = &after[path];
@@ -211,7 +211,7 @@ fn exact_difference(before: &Snapshot, after: &Snapshot) -> Option<String> {
         } else {
             continue;
         };
-        return Some(format!("{} changed: {what}", name(path)));
+        return Some(format!("{} changed: {what}", show_path(path)));
     }
     None
 }
@@ -234,14 +234,14 @@ impl Scratch {
                 Err(e) => {
                     return Err(format!(
                         "cannot create a temporary directory in {}: {e}",
-                        name(&base)
+                        show_path(&base)
                     ))
                 }
             }
         }
         Err(format!(
             "cannot create a temporary directory in {}: {}",
-            name(&base),
+            show_path(&base),
             last.map(|e| e.to_string()).unwrap_or_default()
         ))
     }
@@ -249,6 +249,8 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        // A directory that cannot be removed is left in the temporary directory: nothing is left to
+        // report to, since the result of the check is already decided.
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -287,7 +289,7 @@ fn unmeasured<T>(reason: impl Into<String>) -> Result<T, Outcome> {
 /// was installed under: `CARGO_HOME` and `RUSTUP_HOME` of the check's own environment, or the
 /// directories below the real HOME that they default to. A variable that the check's environment
 /// sets is left as it is, and a real HOME that is missing or empty gives none.
-pub fn toolchain_env(
+fn toolchain_env(
     real_home: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
     rustup_home: Option<&OsStr>,
@@ -306,6 +308,42 @@ pub fn toolchain_env(
         }
     }
     out
+}
+
+/// The file of the source that step 3 edits: the first regular file in path order.
+fn file_to_edit(source: &Snapshot, source_dir: &Path) -> Result<PathBuf, String> {
+    source
+        .iter()
+        .find(|(_, entry)| entry.kind == Kind::File)
+        .map(|(path, _)| path.clone())
+        .ok_or_else(|| {
+            format!(
+                "{} holds no regular file, so there is no file for step 3 to edit",
+                show_path(source_dir)
+            )
+        })
+}
+
+/// The environment that the installer is started with: the three directories that it writes to, and
+/// the toolchain of the check's own environment.
+fn installer_env(home: &Path, claude_config: &Path, xdg: &Path) -> Vec<(OsString, OsString)> {
+    let mut env: Vec<(OsString, OsString)> = vec![
+        ("HOME".into(), home.as_os_str().to_owned()),
+        (
+            "CLAUDE_CONFIG_DIR".into(),
+            claude_config.as_os_str().to_owned(),
+        ),
+        ("XDG_DATA_HOME".into(), xdg.as_os_str().to_owned()),
+    ];
+    let var = |key: &str| std::env::var_os(key);
+    for (variable, value) in toolchain_env(
+        var("HOME").as_deref(),
+        var("CARGO_HOME").as_deref(),
+        var("RUSTUP_HOME").as_deref(),
+    ) {
+        env.push((variable.into(), value));
+    }
+    env
 }
 
 /// Everything the four steps share.
@@ -328,49 +366,26 @@ struct Setup {
 impl Setup {
     fn new(root: &Path) -> Result<Setup, String> {
         let launcher = root.join("install.sh");
-        fs::metadata(&launcher).map_err(|e| format!("cannot read {}: {e}", name(&launcher)))?;
+        fs::metadata(&launcher)
+            .map_err(|e| format!("cannot read {}: {e}", show_path(&launcher)))?;
         let source_dir = root.join("skill").join("aealp");
-        let source =
-            snapshot(&source_dir).map_err(|e| format!("cannot read {}: {e}", name(&source_dir)))?;
-        let edit = source
-            .iter()
-            .find(|(_, entry)| entry.kind == Kind::File)
-            .map(|(path, _)| path.clone())
-            .ok_or_else(|| {
-                format!(
-                    "{} holds no regular file, so there is no file for step 3 to edit",
-                    name(&source_dir)
-                )
-            })?;
+        let source = snapshot(&source_dir)
+            .map_err(|e| format!("cannot read {}: {e}", show_path(&source_dir)))?;
+        let edit = file_to_edit(&source, &source_dir)?;
         let scratch = Scratch::new()?;
         if scratch.0.as_os_str().as_bytes().contains(&b'\n') {
             return Err(format!(
                 "the temporary directory {} has a newline in its name, and the installer records one path to a line",
-                name(&scratch.0)
+                show_path(&scratch.0)
             ));
         }
         let home = scratch.0.join("home");
         let claude_config = scratch.0.join("claude");
         let xdg = scratch.0.join("data");
         for dir in [&home, &claude_config, &xdg] {
-            fs::create_dir(dir).map_err(|e| format!("cannot create {}: {e}", name(dir)))?;
+            fs::create_dir(dir).map_err(|e| format!("cannot create {}: {e}", show_path(dir)))?;
         }
-        let mut env: Vec<(OsString, OsString)> = vec![
-            ("HOME".into(), home.clone().into_os_string()),
-            (
-                "CLAUDE_CONFIG_DIR".into(),
-                claude_config.clone().into_os_string(),
-            ),
-            ("XDG_DATA_HOME".into(), xdg.clone().into_os_string()),
-        ];
-        let var = |key: &str| std::env::var_os(key);
-        for (variable, value) in toolchain_env(
-            var("HOME").as_deref(),
-            var("CARGO_HOME").as_deref(),
-            var("RUSTUP_HOME").as_deref(),
-        ) {
-            env.push((variable.into(), value));
-        }
+        let env = installer_env(&home, &claude_config, &xdg);
         Ok(Setup {
             root: root.to_path_buf(),
             launcher,
@@ -409,9 +424,9 @@ fn start(setup: &Setup, args: &[&str]) -> Result<Run, Outcome> {
     for (variable, value) in &setup.env {
         command.env(variable, value);
     }
-    let output = command
-        .output()
-        .map_err(|e| Outcome::Unmeasured(format!("cannot start {}: {e}", name(&setup.launcher))))?;
+    let output = command.output().map_err(|e| {
+        Outcome::Unmeasured(format!("cannot start {}: {e}", show_path(&setup.launcher)))
+    })?;
     let Some(code) = output.status.code() else {
         return fail("the installer was ended by a signal");
     };
@@ -425,7 +440,7 @@ fn start(setup: &Setup, args: &[&str]) -> Result<Run, Outcome> {
 /// The line that the installer prints for a path: the word padded to nine characters, a space and
 /// the path.
 fn status_line(word: &str, path: &Path) -> String {
-    format!("{word:<9} {}", name(path))
+    format!("{word:<9} {}", show_path(path))
 }
 
 fn quote(lines: &[&str]) -> String {
@@ -499,11 +514,11 @@ fn step1(setup: &Setup) -> Result<(String, Installed), Outcome> {
         }
     }
     let list = read_list(setup)?;
-    let text = String::from_utf8_lossy(&list).into_owned();
     for (label, path) in [("Claude", &setup.claude), ("Cursor", &setup.cursor)] {
-        if !text
-            .lines()
-            .any(|l| l.as_bytes() == path.as_os_str().as_bytes())
+        // The lines are compared as bytes, as the installer wrote them.
+        if !list
+            .split(|byte| *byte == b'\n')
+            .any(|line| line == path.as_os_str().as_bytes())
         {
             return fail(format!(
                 "the list of installed paths does not record the {label} skill path"
@@ -557,7 +572,7 @@ fn step3(setup: &Setup, installed: &Installed) -> Result<String, Outcome> {
         .open(&edited)
         .and_then(|mut file| file.write_all(b"\nedited by D6 install step 3\n"));
     if let Err(e) = edit {
-        return unmeasured(format!("cannot edit {}: {e}", name(&edited)));
+        return unmeasured(format!("cannot edit {}: {e}", show_path(&edited)));
     }
     let run = start(setup, &[])?;
     expect_output(
@@ -572,7 +587,7 @@ fn step3(setup: &Setup, installed: &Installed) -> Result<String, Outcome> {
     if claude.get(&setup.edit).map(|e| &e.sha256) != Some(&source_entry.sha256) {
         return fail(format!(
             "the edited file {} is not back to the source bytes",
-            name(&setup.edit)
+            show_path(&setup.edit)
         ));
     }
     if let Some(difference) = content_difference(&setup.source, &claude) {
@@ -588,11 +603,37 @@ fn step3(setup: &Setup, installed: &Installed) -> Result<String, Outcome> {
     }
     Ok(format!(
         "after an edit of {} in the Claude skill path the run printed updated for it and unchanged for the Cursor skill path, and the edited file has the source bytes again",
-        name(&setup.edit)
+        show_path(&setup.edit)
     ))
 }
 
 const KEPT: &[u8] = b"placed by D6 install step 4\n";
+
+/// Passes when `path` is not there, fails with `still` when it is, and is unmeasured when it cannot
+/// be read.
+fn expect_absent(path: &Path, still: &str) -> Result<(), Outcome> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => unmeasured(format!("cannot read {}: {e}", show_path(path))),
+        Ok(_) => fail(still),
+    }
+}
+
+/// Passes when the file that step 4 placed beside a skill path is there as it was placed.
+fn expect_kept(path: &Path) -> Result<(), Outcome> {
+    match fs::read(path) {
+        Ok(bytes) if bytes == KEPT => Ok(()),
+        Ok(_) => fail(format!(
+            "--uninstall changed the file {} that stood beside a skill path",
+            show_path(path)
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => fail(format!(
+            "--uninstall removed the file {} that stood beside a skill path",
+            show_path(path)
+        )),
+        Err(e) => unmeasured(format!("cannot read {}: {e}", show_path(path))),
+    }
+}
 
 fn step4(setup: &Setup) -> Result<String, Outcome> {
     let kept = [
@@ -601,7 +642,7 @@ fn step4(setup: &Setup) -> Result<String, Outcome> {
     ];
     for path in &kept {
         if let Err(e) = fs::write(path, KEPT) {
-            return unmeasured(format!("cannot write {}: {e}", name(path)));
+            return unmeasured(format!("cannot write {}: {e}", show_path(path)));
         }
     }
     let run = start(setup, &["--uninstall"])?;
@@ -616,34 +657,14 @@ fn step4(setup: &Setup) -> Result<String, Outcome> {
         ("the Claude skill path", &setup.claude),
         ("the Cursor skill path", &setup.cursor),
     ] {
-        match fs::symlink_metadata(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return unmeasured(format!("cannot read {}: {e}", name(path))),
-            Ok(_) => return fail(format!("{label} is still there after --uninstall")),
-        }
+        expect_absent(path, &format!("{label} is still there after --uninstall"))?;
     }
-    match fs::symlink_metadata(&setup.list) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return unmeasured(format!("cannot read {}: {e}", name(&setup.list))),
-        Ok(_) => return fail("the list of installed paths is still there after --uninstall"),
-    }
+    expect_absent(
+        &setup.list,
+        "the list of installed paths is still there after --uninstall",
+    )?;
     for path in &kept {
-        match fs::read(path) {
-            Ok(bytes) if bytes == KEPT => {}
-            Ok(_) => {
-                return fail(format!(
-                    "--uninstall changed the file {} that stood beside a skill path",
-                    name(path)
-                ))
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return fail(format!(
-                    "--uninstall removed the file {} that stood beside a skill path",
-                    name(path)
-                ))
-            }
-            Err(e) => return unmeasured(format!("cannot read {}: {e}", name(path))),
-        }
+        expect_kept(path)?;
     }
     Ok("--uninstall printed removed for both skill paths, both are absent and the list file is gone, and the file placed beside each in its skills directory is still there".to_string())
 }
@@ -658,6 +679,23 @@ fn fails_line(n: u32, reason: &str) -> String {
     escape_controls(&format!("D6 install step {n} fails: {reason}"))
 }
 
+/// A step after the first: its number and what runs it.
+type Step<'a> = (u32, &'a dyn Fn() -> Result<String, Outcome>);
+
+/// Records the end of step `n`, which did not pass, and returns the exit code that it gives.
+fn stop(n: u32, outcome: Outcome, lines: &mut Vec<String>) -> u8 {
+    match outcome {
+        Outcome::Fail(reason) => {
+            lines.push(fails_line(n, &reason));
+            1
+        }
+        Outcome::Unmeasured(reason) => {
+            lines.push(escape_controls(&format!("unmeasured: {reason}")));
+            2
+        }
+    }
+}
+
 fn measure(root: &Path, lines: &mut Vec<String>) -> u8 {
     let setup = match Setup::new(root) {
         Ok(setup) => setup,
@@ -666,31 +704,22 @@ fn measure(root: &Path, lines: &mut Vec<String>) -> u8 {
             return 2;
         }
     };
-    let mut installed = None;
-    for n in 1..=4u32 {
-        let result = match n {
-            1 => step1(&setup).map(|(text, state)| {
-                installed = Some(state);
-                text
-            }),
-            2 => installed
-                .as_ref()
-                .map_or_else(|| fail("step 1 left no state"), |s| step2(&setup, s)),
-            3 => installed
-                .as_ref()
-                .map_or_else(|| fail("step 1 left no state"), |s| step3(&setup, s)),
-            _ => step4(&setup),
-        };
-        match result {
+    let installed = match step1(&setup) {
+        Ok((text, installed)) => {
+            lines.push(passes_line(1, &text));
+            installed
+        }
+        Err(outcome) => return stop(1, outcome, lines),
+    };
+    let steps: [Step; 3] = [
+        (2, &|| step2(&setup, &installed)),
+        (3, &|| step3(&setup, &installed)),
+        (4, &|| step4(&setup)),
+    ];
+    for (n, step) in steps {
+        match step() {
             Ok(text) => lines.push(passes_line(n, &text)),
-            Err(Outcome::Fail(reason)) => {
-                lines.push(fails_line(n, &reason));
-                return 1;
-            }
-            Err(Outcome::Unmeasured(reason)) => {
-                lines.push(escape_controls(&format!("unmeasured: {reason}")));
-                return 2;
-            }
+            Err(outcome) => return stop(n, outcome, lines),
         }
     }
     0
@@ -707,7 +736,7 @@ pub fn run(root: &Path) -> Report {
 mod tests {
     use super::*;
 
-    fn temp(_label: &str) -> Scratch {
+    fn temp() -> Scratch {
         Scratch::new().unwrap()
     }
 
@@ -732,6 +761,26 @@ mod tests {
         assert!(root_from_args(vec!["--other".into()])
             .unwrap_err()
             .contains("unknown argument"));
+    }
+
+    #[test]
+    fn an_argument_that_is_not_utf_8_is_refused_and_does_not_panic() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = OsString::from_vec(vec![b'-', b'-', 0xff]);
+        assert_eq!(
+            root_from_args(vec![bad.clone()]).unwrap_err(),
+            "an argument is not valid UTF-8"
+        );
+        assert_eq!(
+            root_from_args(vec!["--root".into(), bad.clone(), bad]).unwrap_err(),
+            "an argument is not valid UTF-8"
+        );
+        // A directory that is not UTF-8 is a root like another.
+        let dir = OsString::from_vec(vec![b'/', 0xff]);
+        assert_eq!(
+            root_from_args(vec!["--root".into(), dir.clone()]).unwrap(),
+            PathBuf::from(dir)
+        );
     }
 
     #[test]
@@ -782,7 +831,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_holds_every_entry_and_does_not_follow_a_link() {
-        let scratch = temp("snapshot");
+        let scratch = temp();
         let tree = scratch.0.join("tree");
         file(&tree.join("a.txt"), "a");
         file(&tree.join("d/b.txt"), "bb");
@@ -803,7 +852,7 @@ mod tests {
 
     #[test]
     fn the_content_difference_names_what_is_missing_changed_or_extra() {
-        let scratch = temp("content");
+        let scratch = temp();
         let source = scratch.0.join("source");
         file(&source.join("a.txt"), "a");
         file(&source.join("d/b.txt"), "b");
@@ -842,7 +891,7 @@ mod tests {
 
     #[test]
     fn the_exact_difference_sees_a_change_of_mode_bytes_time_or_entries() {
-        let scratch = temp("exact");
+        let scratch = temp();
         let tree = scratch.0.join("tree");
         file(&tree.join("a.txt"), "a");
         file(&tree.join("b.txt"), "b");
@@ -936,7 +985,7 @@ mod tests {
 
     #[test]
     fn a_missing_launcher_or_source_cannot_be_measured() {
-        let scratch = temp("unmeasured");
+        let scratch = temp();
         let mut lines = Vec::new();
         assert_eq!(measure(&scratch.0, &mut lines), 2);
         assert_eq!(lines.len(), 1);

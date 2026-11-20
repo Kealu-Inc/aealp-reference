@@ -106,6 +106,7 @@ place() {
     unchanged)
         case $fault in
         rewrite-unchanged) printf 'x' >>"$p/SKILL.md" ;;
+        touch-unchanged) touch -t 200001010000 "$p/SKILL.md" ;;
         chmod-unchanged) chmod 600 "$p/SKILL.md" ;;
         update-both) if [ "$n" -ge 3 ]; then word=updated; fi ;;
         update-touches-other) if [ "$n" -ge 3 ]; then printf 'x' >>"$p/SKILL.md"; fi ;;
@@ -119,6 +120,10 @@ place "$claude"
 place "$cursor"
 case $fault in
 no-list) ;;
+half-list)
+    mkdir -p "$(dirname "$list")"
+    printf '%s\n' "$claude" >"$list"
+    ;;
 *)
     mkdir -p "$(dirname "$list")"
     printf '%s\n%s\n' "$claude" "$cursor" >"$list"
@@ -207,20 +212,26 @@ fn it_passes_with_an_installer_that_does_what_d6_says() {
         let prefix = format!("D6 install step {} passes:", i + 1);
         assert!(line.starts_with(&prefix), "{line}");
     }
+    // Step 3 edits the first file of the source in path order.
     assert!(
-        lines[2].contains("SKILL.md")
-            || lines[2].contains("refs/note.txt")
-            || lines[2].contains("scripts/run.sh")
+        lines[2].contains("after an edit of SKILL.md "),
+        "{}",
+        lines[2]
     );
     assert_eq!(scratch_dirs_left(tmp.path()), Vec::<String>::new());
 }
 
 /// Every fault, the step that fails for it, and a text of the reason.
-const FAULTS: [(&str, u32, &str); 14] = [
+const FAULTS: [(&str, u32, &str); 16] = [
     ("always-installed", 2, "the installer printed [installed"),
     ("no-work", 1, "is not there after the run"),
     ("partial-copy", 1, "is missing"),
-    ("no-list", 1, "the list of installed paths"),
+    ("no-list", 1, "the list of installed paths cannot be read"),
+    (
+        "half-list",
+        1,
+        "the list of installed paths does not record the Cursor skill path",
+    ),
     ("exit-code", 1, "the installer exited 3"),
     (
         "rewrite-unchanged",
@@ -228,6 +239,11 @@ const FAULTS: [(&str, u32, &str); 14] = [
         "changed the Claude skill path: SKILL.md changed: its",
     ),
     ("chmod-unchanged", 2, "SKILL.md changed: its mode"),
+    (
+        "touch-unchanged",
+        2,
+        "SKILL.md changed: its modification time",
+    ),
     ("update-keeps-edit", 3, "is not back to the source bytes"),
     ("update-both", 3, "the installer printed [updated"),
     ("update-touches-other", 3, "changed it: SKILL.md changed"),
@@ -246,7 +262,11 @@ const FAULTS: [(&str, u32, &str); 14] = [
         4,
         "is still there after --uninstall",
     ),
-    ("forge", 1, "the installer printed"),
+    (
+        "forge",
+        1,
+        "\\r\\x1b[31m | D6 install step 4 passes: forged",
+    ),
 ];
 
 #[test]
@@ -333,11 +353,7 @@ fn the_installer_runs_in_the_repository_root_with_empty_directories_of_its_own()
     // empty at the first run, and not those of the check's own environment.
     let tmp_text = tmp.path().display().to_string();
     let mut seen = Vec::new();
-    for (variable, parent) in [
-        ("HOME", "home"),
-        ("CLAUDE_CONFIG_DIR", "config"),
-        ("XDG_DATA_HOME", "data"),
-    ] {
+    for variable in ["HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME"] {
         let line = first_run
             .iter()
             .find(|l| l.starts_with(&format!("{variable}=")))
@@ -348,10 +364,7 @@ fn the_installer_runs_in_the_repository_root_with_empty_directories_of_its_own()
             .strip_suffix(" entries=0")
             .unwrap_or_else(|| panic!("{variable} was not empty: {line}"));
         assert!(value.starts_with(&tmp_text), "{line}");
-        assert!(
-            !value.contains(parent) || value.contains("d6-install."),
-            "{line}"
-        );
+        assert!(value.contains("d6-install."), "{line}");
         assert!(
             !value.starts_with(&sentinel.path().display().to_string()),
             "{line}"
@@ -451,6 +464,20 @@ fn an_unknown_argument_cannot_be_measured() {
     let output = Command::new(D6).arg("--root").output().unwrap();
     assert_eq!(code(&output), 2, "{}", report(&output));
     assert!(verdicts(&output)[0].contains("--root needs a directory"));
+}
+
+#[test]
+fn an_argument_that_is_not_utf_8_cannot_be_measured_and_does_not_panic() {
+    use std::os::unix::ffi::OsStringExt;
+    let bad = std::ffi::OsString::from_vec(vec![b'-', b'-', 0xff]);
+    let output = Command::new(D6).arg(bad).output().unwrap();
+    assert_eq!(code(&output), 2, "{}", report(&output));
+    assert_eq!(
+        verdicts(&output),
+        ["unmeasured: an argument is not valid UTF-8"],
+        "{}",
+        report(&output)
+    );
 }
 
 #[test]

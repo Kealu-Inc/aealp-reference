@@ -43,7 +43,7 @@ fn the_lighter_level_and_the_changed_cases_of_a_report_are_not_read() {
     let baseline = run(&repo());
     assert_eq!(baseline.exit_code, 0, "{}", text(&baseline));
     assert!(
-        baseline.lines[0].contains("B 2 accepted 30 refused"),
+        baseline.lines[0].contains("B 2 accepted 31 refused"),
         "{}",
         baseline.lines[0]
     );

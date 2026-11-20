@@ -9,14 +9,14 @@
 
 use std::process::ExitCode;
 
-use aealp_checks::{d6, utc_now_rfc3339};
+use aealp_checks::{d6, escape_controls, utc_now_rfc3339};
 
 fn main() -> ExitCode {
     println!("{}", utc_now_rfc3339());
-    let root = match d6::root_from_args(std::env::args().skip(1).collect()) {
+    let root = match d6::root_from_args(std::env::args_os().skip(1).collect()) {
         Ok(root) => root,
         Err(reason) => {
-            println!("unmeasured: {reason}");
+            println!("{}", escape_controls(&format!("unmeasured: {reason}")));
             return ExitCode::from(2);
         }
     };

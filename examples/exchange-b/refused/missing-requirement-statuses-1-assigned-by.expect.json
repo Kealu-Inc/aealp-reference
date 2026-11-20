@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B5 status for each requirement: assigned by",
+  "pointer": "/requirement_statuses/1/assigned_by",
+  "change": "removed"
+}

@@ -14,7 +14,7 @@
 //! target equal to the source, so that a file the source does not have is removed. A file is
 //! written to a temporary name beside its target and renamed onto it.
 //!
-//! An uninstall removes the recorded paths that pass [`check_skill_path`], prints `removed` and the
+//! An uninstall removes the recorded paths that pass `check_skill_path`, prints `removed` and the
 //! path for each, and then removes the list. A recorded line that is not an absolute path, has a
 //! `..` component, or does not end in `skills/aealp` is refused, and nothing is removed for it.
 //! A symbolic link is never followed: a target that is one is refused at install and at removal.
@@ -27,7 +27,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// The name that messages on standard error start with.
@@ -44,7 +44,7 @@ const EXECUTABLE_MODE: u32 = 0o755;
 const FILE_MODE: u32 = 0o644;
 
 /// The text that `--help` prints.
-pub const USAGE: &str = "\
+const USAGE: &str = "\
 Installs the AEALP agent skill from skill/aealp/ of this repository into the
 directories Claude Code and Cursor read.
 
@@ -89,7 +89,7 @@ impl Environment {
 
 /// What the arguments ask for.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Action {
+enum Action {
     Install,
     Uninstall,
     Help,
@@ -98,7 +98,7 @@ pub enum Action {
 /// Reads the arguments one by one, as the installer of the aspice skills does: `--help` ends the
 /// reading with a request for the usage, and an unknown argument ends it with a refusal, whatever
 /// follows either.
-pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, String> {
+fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, String> {
     let mut action = Action::Install;
     for arg in args {
         match arg.to_str() {
@@ -117,19 +117,19 @@ pub fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, S
 
 /// Where the installer writes.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Layout {
+struct Layout {
     /// `<config>/skills/aealp`, where Claude Code reads the skill.
-    pub claude: PathBuf,
+    claude: PathBuf,
     /// `$HOME/.cursor/skills/aealp`, where Cursor reads it.
-    pub cursor: PathBuf,
+    cursor: PathBuf,
     /// The list of installed paths.
-    pub list: PathBuf,
+    list: PathBuf,
 }
 
 /// The targets and the list for `env`. `HOME` that is unset or empty is refused, as is a `HOME`,
 /// `CLAUDE_CONFIG_DIR` or `XDG_DATA_HOME` that is not an absolute path or has a `..` component,
 /// because a path that a removal would refuse is not recorded.
-pub fn layout(env: &Environment) -> Result<Layout, String> {
+fn layout(env: &Environment) -> Result<Layout, String> {
     let home = home(env)?;
     let config = match non_empty(&env.claude_config_dir) {
         Some(value) => absolute_root("CLAUDE_CONFIG_DIR", value)?,
@@ -149,7 +149,7 @@ pub fn layout(env: &Environment) -> Result<Layout, String> {
 }
 
 /// The list of installed paths for `env`.
-pub fn list_file(env: &Environment) -> Result<PathBuf, String> {
+fn list_file(env: &Environment) -> Result<PathBuf, String> {
     // HOME is read whether or not XDG_DATA_HOME is set: a run without a HOME is refused whole.
     let home = home(env)?;
     let data = match non_empty(&env.xdg_data_home) {
@@ -189,7 +189,7 @@ fn absolute_root(name: &str, value: &OsStr) -> Result<PathBuf, String> {
 /// Whether `bytes` is a path that the installer may record and remove: absolute, with no `..`
 /// component, ending in `skills/aealp`, in the plain form of a path (no `.` and no empty
 /// component), and on one line. The error is the end of a sentence that starts with the path.
-pub fn check_skill_path(bytes: &[u8]) -> Result<PathBuf, String> {
+fn check_skill_path(bytes: &[u8]) -> Result<PathBuf, String> {
     if bytes.contains(&b'\n') {
         return Err("holds a newline".to_string());
     }
@@ -218,14 +218,14 @@ enum Node {
 
 /// How a run found a target, and what it printed for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
+enum Status {
     Installed,
     Updated,
     Unchanged,
 }
 
 impl Status {
-    pub fn word(self) -> &'static str {
+    fn word(self) -> &'static str {
         match self {
             Status::Installed => "installed",
             Status::Updated => "updated",
@@ -236,13 +236,13 @@ impl Status {
 
 /// The line that a status or a removal prints: the word padded to nine characters, a space and the
 /// path, the format of `printf '%-9s %s\n'` of the installer of the aspice skills.
-pub fn status_line(word: &str, path: &Path) -> String {
+fn status_line(word: &str, path: &Path) -> String {
     format!("{word:<9} {}", show(path))
 }
 
 /// `path` as a message prints it: its lossy text with every control character written out, so that
 /// a name cannot start a line of its own.
-pub fn show(path: &Path) -> String {
+fn show(path: &Path) -> String {
     show_os(path.as_os_str())
 }
 
@@ -394,53 +394,80 @@ fn sync(node: &Node, path: &Path) -> Result<(), String> {
         Err(e) => return Err(io_error("read", path, &e)),
     };
     match node {
-        Node::Dir(children) => {
-            match &meta {
-                Some(meta) if meta.is_dir() => {}
-                Some(_) => {
-                    remove_any(path)?;
-                    make_dir(path)?;
-                }
-                None => make_dir(path)?,
-            }
-            let current = fs::symlink_metadata(path).map_err(|e| io_error("read", path, &e))?;
-            if mode_of(&current) != DIR_MODE {
-                set_mode(path, DIR_MODE)?;
-            }
-            let entries = fs::read_dir(path).map_err(|e| io_error("read", path, &e))?;
-            for entry in entries {
-                let entry = entry.map_err(|e| io_error("read", path, &e))?;
-                if !children.contains_key(&entry.file_name()) {
-                    remove_any(&entry.path())?;
-                }
-            }
-            for (name, child) in children {
-                sync(child, &path.join(name))?;
-            }
-            Ok(())
+        Node::Dir(children) => sync_dir(children, path, meta.as_ref()),
+        Node::File { executable, bytes } => sync_file(bytes, *executable, path, meta.as_ref()),
+    }
+}
+
+/// Makes `path`, which `meta` describes if it exists, the directory that holds `children`.
+fn sync_dir(
+    children: &BTreeMap<OsString, Node>,
+    path: &Path,
+    meta: Option<&fs::Metadata>,
+) -> Result<(), String> {
+    match meta {
+        Some(meta) if meta.is_dir() => {}
+        Some(_) => {
+            remove_any(path)?;
+            make_dir(path)?;
         }
-        Node::File { executable, bytes } => {
-            let mode = file_mode(*executable);
-            if let Some(meta) = &meta {
-                if meta.is_dir() {
-                    remove_any(path)?;
-                } else if meta.is_file() && meta.len() == bytes.len() as u64 {
-                    let found = fs::read(path).map_err(|e| io_error("read", path, &e))?;
-                    if found == *bytes {
-                        if mode_of(meta) != mode {
-                            set_mode(path, mode)?;
-                        }
-                        return Ok(());
-                    }
-                }
-            }
-            write_atomic(path, bytes, mode)
+        None => make_dir(path)?,
+    }
+    let current = fs::symlink_metadata(path).map_err(|e| io_error("read", path, &e))?;
+    if mode_of(&current) != DIR_MODE {
+        set_mode(path, DIR_MODE)?;
+    }
+    let entries = fs::read_dir(path).map_err(|e| io_error("read", path, &e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| io_error("read", path, &e))?;
+        if !children.contains_key(&entry.file_name()) {
+            remove_any(&entry.path())?;
         }
     }
+    for (name, child) in children {
+        sync(child, &path.join(name))?;
+    }
+    Ok(())
+}
+
+/// Makes `path`, which `meta` describes if it exists, the file with `bytes`: it is left alone when it
+/// holds them and only its mode is wrong, and written through a temporary name otherwise.
+fn sync_file(
+    bytes: &[u8],
+    executable: bool,
+    path: &Path,
+    meta: Option<&fs::Metadata>,
+) -> Result<(), String> {
+    let mode = file_mode(executable);
+    if let Some(meta) = meta {
+        if meta.is_dir() {
+            remove_any(path)?;
+        } else if meta.is_file() && meta.len() == bytes.len() as u64 {
+            let found = fs::read(path).map_err(|e| io_error("read", path, &e))?;
+            if found == *bytes {
+                if mode_of(meta) != mode {
+                    set_mode(path, mode)?;
+                }
+                return Ok(());
+            }
+        }
+    }
+    write_atomic(path, bytes, mode)
 }
 
 fn make_dir(path: &Path) -> Result<(), String> {
     fs::create_dir(path).map_err(|e| io_error("create", path, &e))
+}
+
+/// Creates `dir` and the directories above it that do not exist. Each is made with `DIR_MODE`, which
+/// the umask can only take bits away from, so that a directory the installer makes is never
+/// writable by the group or by others, whatever the umask is.
+fn create_parents(dir: &Path) -> Result<(), String> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(DIR_MODE)
+        .create(dir)
+        .map_err(|e| io_error("create", dir, &e))
 }
 
 fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
@@ -468,33 +495,43 @@ fn temporary_beside(path: &Path) -> PathBuf {
 }
 
 /// Writes `bytes` to a temporary name beside `path`, gives it `mode`, and renames it onto `path`.
-/// The temporary name is created new: a file or a link that stands there is removed first, and the
-/// bytes are never written through it.
+/// The temporary name is created new, with `mode` less what the umask takes away, so that it is
+/// never writable by more than `mode` allows while the bytes are written: a file or a link that
+/// stands there is removed first, and the bytes are never written through it.
 fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
     let temporary = temporary_beside(path);
     let result = write_temporary(&temporary, bytes, mode)
         .and_then(|()| fs::rename(&temporary, path).map_err(|e| io_error("write", path, &e)));
     if result.is_err() {
+        // The write already failed and that error is the one returned: a temporary file that cannot
+        // be removed either adds nothing to say.
         let _ = fs::remove_file(&temporary);
     }
     result
 }
 
-fn write_temporary(temporary: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
+/// Creates the temporary file `temporary` new, with `mode` less what the umask takes away: a file or
+/// a link that stands there is removed first.
+fn create_temporary(temporary: &Path, mode: u32) -> Result<fs::File, String> {
     let create = || {
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(mode)
             .open(temporary)
     };
-    let mut file = match create() {
+    match create() {
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
             fs::remove_file(temporary).map_err(|e| io_error("remove", temporary, &e))?;
             create()
         }
         other => other,
     }
-    .map_err(|e| io_error("create", temporary, &e))?;
+    .map_err(|e| io_error("create", temporary, &e))
+}
+
+fn write_temporary(temporary: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
+    let mut file = create_temporary(temporary, mode)?;
     file.write_all(bytes)
         .map_err(|e| io_error("write", temporary, &e))?;
     file.set_permissions(fs::Permissions::from_mode(mode))
@@ -544,7 +581,7 @@ fn say(out: &mut dyn Write, line: &str) -> Result<(), String> {
 
 /// Installs the skill below `root` into the two targets that `env` names, prints one line for each,
 /// and records the paths. Everything that can be refused is refused before the first write.
-pub fn install(env: &Environment, root: &Path, out: &mut dyn Write) -> Result<(), String> {
+fn install(env: &Environment, root: &Path, out: &mut dyn Write) -> Result<(), String> {
     let layout = layout(env)?;
     let source = read_source(&root.join("skill").join(SKILL))?;
     let mut targets: Vec<&Path> = vec![layout.claude.as_path()];
@@ -567,14 +604,14 @@ pub fn install(env: &Environment, root: &Path, out: &mut dyn Write) -> Result<()
     let merged = merged_list(existing.as_deref(), &paths);
     if existing.as_deref() != Some(&merged[..]) {
         if let Some(dir) = layout.list.parent() {
-            fs::create_dir_all(dir).map_err(|e| io_error("create", dir, &e))?;
+            create_parents(dir)?;
         }
         write_atomic(&layout.list, &merged, FILE_MODE)?;
     }
     for (path, status) in plan {
         if status != Status::Unchanged {
             if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).map_err(|e| io_error("create", parent, &e))?;
+                create_parents(parent)?;
             }
             sync(&source, path)?;
         }
@@ -603,11 +640,7 @@ fn remove_recorded(line: &[u8]) -> Result<Option<PathBuf>, String> {
 /// Removes the paths that the list records, each with what it holds and nothing beside it, prints
 /// `removed` and the path for each, and removes the list. A recorded line that is refused is named
 /// on `err` and nothing is removed for it; the list is then kept, and the result is an error.
-pub fn uninstall(
-    env: &Environment,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<(), String> {
+fn uninstall(env: &Environment, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), String> {
     let list = list_file(env)?;
     let Some(bytes) = read_list(&list)? else {
         return say(
@@ -664,6 +697,8 @@ pub fn run(
     match result {
         Ok(()) => 0,
         Err(message) => {
+            // Where standard error cannot be written there is nowhere left to say so: the exit
+            // status 1 is what reports it.
             let _ = writeln!(err, "{PROGRAM}: {message}");
             1
         }
@@ -916,14 +951,32 @@ mod tests {
         assert!(err.is_empty());
     }
 
+    /// A directory below the temporary directory of the system that is removed with what it holds
+    /// when it is dropped, whether the test passed or not.
+    struct UnitDir(PathBuf);
+
+    impl UnitDir {
+        fn new(label: &str) -> UnitDir {
+            let dir = std::env::temp_dir()
+                .join(format!("aealp-install-unit-{label}.{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir(&dir).unwrap();
+            UnitDir(dir)
+        }
+    }
+
+    impl Drop for UnitDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn a_link_at_the_temporary_name_is_replaced_and_not_written_through() {
-        let dir = std::env::temp_dir().join(format!("aealp-install-unit.{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
-        let victim = dir.join("victim");
+        let dir = UnitDir::new("link");
+        let victim = dir.0.join("victim");
         fs::write(&victim, "victim\n").unwrap();
-        let target = dir.join("SKILL.md");
+        let target = dir.0.join("SKILL.md");
         std::os::unix::fs::symlink(&victim, temporary_beside(&target)).unwrap();
         write_atomic(&target, b"new\n", FILE_MODE).unwrap();
         assert_eq!(fs::read_to_string(&victim).unwrap(), "victim\n");
@@ -933,21 +986,42 @@ mod tests {
             FILE_MODE
         );
         assert!(!temporary_beside(&target).exists());
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn a_failed_write_leaves_no_temporary_file() {
-        let dir =
-            std::env::temp_dir().join(format!("aealp-install-unit-fail.{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir(&dir).unwrap();
+        let dir = UnitDir::new("fail");
         // The target is a non-empty directory, so the rename fails.
-        let target = dir.join("blocked");
+        let target = dir.0.join("blocked");
         fs::create_dir(&target).unwrap();
         fs::write(target.join("x"), "x").unwrap();
         assert!(write_atomic(&target, b"new\n", FILE_MODE).is_err());
         assert!(!temporary_beside(&target).exists());
-        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_temporary_file_is_created_with_no_bit_that_its_mode_lacks() {
+        // The mode that the file ends with is set after the bytes are written, so the mode that it
+        // is created with is what bounds who can write to it meanwhile. Whatever the umask is, no
+        // bit outside `0o400` is set at creation.
+        let dir = UnitDir::new("mode");
+        let temporary = dir.0.join("temporary");
+        create_temporary(&temporary, 0o400).unwrap();
+        let mode = fs::metadata(&temporary).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode & !0o400, 0, "{mode:o}");
+    }
+
+    #[test]
+    fn the_directories_above_a_path_are_made_without_write_for_the_group_or_others() {
+        let dir = UnitDir::new("parents");
+        let deep = dir.0.join("a/b/c");
+        create_parents(&deep).unwrap();
+        for part in ["a", "a/b", "a/b/c"] {
+            let mode = fs::metadata(dir.0.join(part)).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode & 0o022, 0, "{part}: {mode:o}");
+            assert_eq!(mode & !DIR_MODE, 0, "{part}: {mode:o}");
+        }
+        // A directory that is there is accepted, and none is made twice.
+        create_parents(&deep).unwrap();
     }
 }

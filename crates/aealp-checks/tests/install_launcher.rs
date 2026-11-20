@@ -76,7 +76,7 @@ fn the_launcher_is_an_executable_posix_sh_file() {
 
 /// The commands of the launcher, comments and blank lines left out and each line trimmed. A change
 /// to what the launcher does is a change to this list, and needs review.
-const LAUNCHER_CODE: [&str; 20] = [
+const LAUNCHER_CODE: [&str; 24] = [
     "case $0 in",
     "*/*) dir=${0%/*} ;;",
     "*) dir=. ;;",
@@ -94,6 +94,10 @@ const LAUNCHER_CODE: [&str; 20] = [
     "fi",
     r#"cd "$here" || {"#,
     r#"echo "install.sh: cannot enter the directory of the launcher" >&2"#,
+    "exit 1",
+    "}",
+    "command -v cargo >/dev/null 2>&1 || {",
+    r#"echo "install.sh: cannot find cargo, which builds and runs the installer" >&2"#,
     "exit 1",
     "}",
     r#"exec cargo run -q -p aealp-install -- "$@""#,
@@ -138,6 +142,7 @@ fn it_prints_the_usage_from_any_current_directory() {
 
 #[test]
 fn it_runs_under_each_shell_that_the_system_has() {
+    let mut ran = Vec::new();
     for shell in ["sh", "dash", "bash", "zsh"] {
         for flags in [&[][..], &["-e"][..]] {
             let output = match command(shell)
@@ -148,10 +153,11 @@ fn it_runs_under_each_shell_that_the_system_has() {
                 .serial_output()
             {
                 Ok(output) => output,
-                Err(_) => {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     println!("{shell} is not on this system, so it is skipped");
                     continue;
                 }
+                Err(e) => panic!("{shell} cannot be started: {e}"),
             };
             assert_eq!(
                 output.status.code(),
@@ -160,8 +166,10 @@ fn it_runs_under_each_shell_that_the_system_has() {
                 report(&output)
             );
             assert!(stdout(&output).contains("--uninstall"), "{shell} {flags:?}");
+            ran.push(shell);
         }
     }
+    assert!(ran.contains(&"sh"), "the system has no sh: {ran:?}");
     // The bare file name, from the directory that holds it.
     let output = command("sh")
         .args(["install.sh", "--help"])
@@ -169,6 +177,27 @@ fn it_runs_under_each_shell_that_the_system_has() {
         .serial_output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", report(&output));
+}
+
+#[test]
+fn without_cargo_on_the_path_the_launcher_says_so_and_exits_1() {
+    // The launcher runs no program of the system before it starts cargo, so an empty directory is a
+    // path that holds no cargo and nothing else.
+    let empty = tempfile::tempdir().unwrap();
+    let output = Command::new("/bin/sh")
+        .arg(launcher())
+        .arg("--help")
+        .env_clear()
+        .env("PATH", empty.path())
+        .current_dir("/")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", report(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "install.sh: cannot find cargo, which builds and runs the installer\n"
+    );
 }
 
 #[test]

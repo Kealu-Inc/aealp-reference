@@ -96,18 +96,34 @@ fn a_list_for_another_exchange_is_not_read() {
 #[test]
 fn a_list_that_is_not_usable_is_refused() {
     let broken = [
-        "{",
-        r#"{"exchanges": {}}"#,
-        r#"{"exchanges": {"A": {}}}"#,
-        r#"{"exchanges": {"A": [{"item": "x"}]}}"#,
-        r#"{"exchanges": {"A": [{"pointer": "/a"}]}}"#,
-        r#"{"exchanges": {"A": [{"item": 1, "pointer": "/a"}]}}"#,
+        (
+            "{",
+            "name list 0 is not JSON: EOF while parsing an object at line 1 column 1",
+        ),
+        (
+            r#"{"exchanges": {}}"#,
+            "name list 0 has no list for exchange A",
+        ),
+        (
+            r#"{"exchanges": {"A": {}}}"#,
+            "name list 0 has no list for exchange A",
+        ),
+        (
+            r#"{"exchanges": {"A": [{"item": "x"}]}}"#,
+            "name list 0 has an entry without an item and a pointer",
+        ),
+        (
+            r#"{"exchanges": {"A": [{"pointer": "/a"}]}}"#,
+            "name list 0 has an entry without an item and a pointer",
+        ),
+        (
+            r#"{"exchanges": {"A": [{"item": 1, "pointer": "/a"}]}}"#,
+            "name list 0 has an entry without an item and a pointer",
+        ),
     ];
-    for document in broken {
-        assert!(
-            Names::from_documents("A", &[document]).is_err(),
-            "{document}"
-        );
+    for (document, message) in broken {
+        let problem = Names::from_documents("A", &[document]).expect_err(document);
+        assert_eq!(problem.to_string(), message, "{document}");
     }
 }
 
@@ -128,9 +144,10 @@ fn described_pointers(
     found: &mut BTreeSet<String>,
     depth: usize,
 ) {
-    if depth > 32 {
-        return;
-    }
+    assert!(
+        depth <= 32,
+        "the schema nests deeper than 32 levels at {prefix}"
+    );
     for name in &schema.required {
         found.insert(format!("{prefix}/{name}"));
     }
