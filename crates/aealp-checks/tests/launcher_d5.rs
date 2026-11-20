@@ -123,7 +123,14 @@ fn scratch_workspace() -> tempfile::TempDir {
         copy_tree(&repo().join(part), &dir.path().join(part));
     }
     // A second crate of the repository is not the stand-in, and a copy of it would be mixed with it.
+    // The manifest of the copy stops listing it as a member too, or cargo cannot load the workspace
+    // when the directory is gone, and finds two workspace roots when the stand-in is put there.
     let _ = fs::remove_dir_all(dir.path().join(SECOND));
+    let manifest = dir.path().join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let listed = format!(", \"{SECOND}\"");
+    assert!(text.contains(&listed), "the workspace does not list {SECOND}");
+    fs::write(&manifest, text.replace(&listed, "")).unwrap();
     dir
 }
 
