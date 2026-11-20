@@ -1,7 +1,8 @@
-//! The skill `skill/aealp/SKILL.md`: the front matter that Claude Code and Cursor read, and the
-//! statements that it makes about the checker, which the checker of this repository must bear out.
-//! The installer copies the bytes of the skill and loads nothing, so these tests are all that holds
-//! the shape of the file and what it says of the checker.
+//! The skill `skill/aealp/SKILL.md`: the front matter that Claude Code and Cursor read, the template
+//! of each exchange, the section that says how to write and check a record, and the statements that
+//! it makes about the checker, which the checker of this repository must bear out. The installer
+//! copies the bytes of the skill and loads nothing, so these tests are all that holds the shape of
+//! the file and what it says of the checker.
 
 use std::fs;
 use std::path::PathBuf;
@@ -9,9 +10,10 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use aealp_checks::d3::build_cli;
+use serde_json::Value;
 
 mod common;
-use common::repo;
+use common::{read_json, repo};
 
 fn skill() -> String {
     fs::read_to_string(repo().join("skill/aealp/SKILL.md")).unwrap()
@@ -26,15 +28,51 @@ fn checker() -> PathBuf {
 
 /// What the checker prints for `file` as a record of `exchange`, and its exit code.
 fn check(exchange: &str, file: &str) -> (String, Option<i32>) {
+    check_path(exchange, &repo().join(file))
+}
+
+fn check_path(exchange: &str, file: &std::path::Path) -> (String, Option<i32>) {
     let output = Command::new(checker())
         .args(["--exchange", exchange])
-        .arg(repo().join(file))
+        .arg(file)
         .output()
         .unwrap();
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         output.status.code(),
     )
+}
+
+/// The text of each block of code that is marked `json`, in the order of the file.
+fn json_blocks(text: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut current: Option<Vec<&str>> = None;
+    for line in text.lines() {
+        match (&mut current, line) {
+            (None, "```json") => current = Some(Vec::new()),
+            (Some(block), "```") => {
+                blocks.push(block.join("\n"));
+                current = None;
+            }
+            (Some(block), line) => block.push(line),
+            (None, _) => {}
+        }
+    }
+    assert!(current.is_none(), "a block of code is not closed");
+    blocks
+}
+
+/// The part of the skill from the line `heading` to the next heading of the same level.
+fn section<'a>(text: &'a str, heading: &str) -> &'a str {
+    let start = text
+        .find(&format!("\n{heading}\n"))
+        .unwrap_or_else(|| panic!("no heading {heading:?}"))
+        + 1;
+    let rest = &text[start + heading.len()..];
+    let end = rest
+        .find("\n## ")
+        .map_or(text.len(), |at| start + heading.len() + at);
+    &text[start..end]
 }
 
 #[test]
@@ -54,6 +92,20 @@ fn the_front_matter_is_the_name_and_the_description_between_two_lines_of_dashes(
     // The name is the name of the directory that the installer makes, and the body begins after a
     // blank line.
     assert_eq!(lines[4], "");
+}
+
+#[test]
+fn the_description_says_when_an_agent_uses_the_skill_and_names_the_checker() {
+    let text = skill();
+    let description = text.lines().nth(2).unwrap();
+    for words in [
+        "asked to write an AEALP 0.1 record",
+        "Policy Package",
+        "Evidence Record",
+        "aealp-check",
+    ] {
+        assert!(description.contains(words), "{words}: {description}");
+    }
 }
 
 #[test]
@@ -92,4 +144,145 @@ fn a_handoff_whose_lineage_lacks_the_prior_evidence_is_refused_as_the_skill_says
             Some(1)
         )
     );
+}
+
+#[test]
+fn the_item_tables_and_the_limits_are_kept() {
+    let text = skill();
+    for heading in [
+        "## What this skill does not do",
+        "## Exchange A: a task with its Policy Package",
+        "## Exchange B: the work product with an Evidence Record",
+        "## Exchange C: a handoff",
+        "## Write and check a record",
+        "## Further limits of the checker",
+    ] {
+        assert!(text.contains(&format!("\n{heading}\n")), "{heading}");
+    }
+    assert_eq!(text.matches("| Site item | Field |").count(), 2);
+    for row in [
+        "| 2 Task ID and intended outcome | `task_id`, `intended_outcome` |",
+        "| 4 Recipient and delegated scope | `recipient.party_id`, `delegated_scope.may_change`, optional `delegated_scope.description` |",
+        "| 5 Status for each requirement | `requirement_statuses[]`, each with `requirement_id` and `status` |",
+    ] {
+        assert!(text.contains(row), "{row}");
+    }
+    for limit in [
+        "It does not enforce behaviour at run time.",
+        "It does not check that work stays within the stated limits.",
+        "It does not check that requirement IDs are unique,",
+        "It does not check that an immutable reference is immutable.",
+    ] {
+        assert!(text.contains(limit), "{limit}");
+    }
+}
+
+/// The exchange of each template, the heading that the template stands under and the example of
+/// the repository that it is.
+const TEMPLATES: [(&str, &str, &str); 3] = [
+    (
+        "a",
+        "## Exchange A: a task with its Policy Package",
+        "examples/exchange-a/accepted/task-original.json",
+    ),
+    (
+        "b",
+        "## Exchange B: the work product with an Evidence Record",
+        "examples/exchange-b/accepted/report-detailed.json",
+    ),
+    (
+        "c",
+        "## Exchange C: a handoff",
+        "examples/exchange-c/accepted/handoff-delegated.json",
+    ),
+];
+
+#[test]
+fn the_skill_has_one_template_for_each_exchange_under_its_section() {
+    let text = skill();
+    let blocks = json_blocks(&text);
+    assert_eq!(blocks.len(), 3);
+    for (exchange, heading, _) in TEMPLATES {
+        let found = json_blocks(section(&text, heading));
+        assert_eq!(found.len(), 1, "exchange {exchange}: {found:?}");
+    }
+}
+
+#[test]
+fn the_template_of_each_exchange_is_accepted_by_the_checker() {
+    let text = skill();
+    let dir = tempfile::tempdir().unwrap();
+    for (exchange, heading, _) in TEMPLATES {
+        let block = json_blocks(section(&text, heading)).remove(0);
+        let file = dir.path().join(format!("template-{exchange}.json"));
+        fs::write(&file, format!("{block}\n")).unwrap();
+        assert_eq!(
+            check_path(exchange, &file),
+            ("accepted\n".to_owned(), Some(0)),
+            "the template of exchange {exchange}"
+        );
+    }
+}
+
+#[test]
+fn the_template_of_each_exchange_is_an_accepted_example_of_the_repository() {
+    let text = skill();
+    for (exchange, heading, example) in TEMPLATES {
+        let block = json_blocks(section(&text, heading)).remove(0);
+        let template: Value = serde_json::from_str(&block).unwrap();
+        assert_eq!(
+            template,
+            read_json(&repo().join(example)),
+            "the template of exchange {exchange}"
+        );
+        assert_eq!(check(exchange, example), ("accepted\n".to_owned(), Some(0)));
+    }
+}
+
+#[test]
+fn a_template_without_a_required_item_is_refused_so_that_the_test_above_measures() {
+    let text = skill();
+    let block = json_blocks(section(&text, TEMPLATES[0].1)).remove(0);
+    let mut template: Value = serde_json::from_str(&block).unwrap();
+    template.as_object_mut().unwrap().remove("task_id");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("task.json");
+    fs::write(&file, template.to_string()).unwrap();
+    assert_eq!(
+        check_path("a", &file),
+        ("refused: missing A2 task ID\n".to_owned(), Some(1))
+    );
+}
+
+#[test]
+fn the_section_on_writing_and_checking_a_record_says_what_to_do_in_order() {
+    let text = skill();
+    let part = section(&text, "## Write and check a record");
+    let in_order = [
+        "Write the record to the file the user names.",
+        "Run `aealp-check --exchange a|b|c <file>` when `aealp-check` is on the PATH.",
+        "When you are in a clone of the repository, run `cargo run -q -p aealp-check -- --exchange a|b|c <file>` instead.",
+        "Fix every refusal line, and run the command again.",
+        "Answer only when the command prints `accepted`.",
+        "When no checker can be run, write the record all the same, and say in your answer that the record is unchecked.",
+    ];
+    let mut from = 0;
+    for step in in_order {
+        let at = part[from..]
+            .find(step)
+            .unwrap_or_else(|| panic!("{step:?} is not in the section, or is out of order"));
+        from += at + step.len();
+    }
+    // The old heading is not left beside the new one.
+    assert!(!text.contains("\n## Check a record\n"));
+}
+
+#[test]
+fn the_command_that_the_skill_names_takes_the_exchange_letters_it_lists() {
+    // `--exchange a|b|c`: each letter is a value that the command takes.
+    for (exchange, _, example) in TEMPLATES {
+        assert_eq!(check(exchange, example).1, Some(0), "{exchange}");
+    }
+    let (_, code) = check("d", "examples/exchange-a/accepted/task-original.json");
+    assert_eq!(code, Some(2));
 }

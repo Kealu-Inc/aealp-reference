@@ -1,6 +1,6 @@
 ---
 name: aealp
-description: Use when a task arrives with a Policy Package, when you return a work product with an Evidence Record, or when you hand work to another agent and pass the parent task's obligations on, under AEALP 0.1 (https://aealp.org, status Proposed). It names the three records, their fields and the command that checks a record.
+description: Use when you are asked to write an AEALP 0.1 record, when a task arrives with a Policy Package, when you return a work product with an Evidence Record, or when you hand work to another agent and pass the parent task's obligations on, under AEALP 0.1 (https://aealp.org, status Proposed). It names the three records and their fields, gives a template for each, and says how to write a record to a file and check it with the command aealp-check.
 ---
 
 # AEALP 0.1
@@ -32,6 +32,74 @@ Each entry of `requirements[]` has `requirement_id`, `text` (the instruction), `
 
 `derivation` (`original`, `derived` or `delegated`) is optional. Absent means original work. When it is `derived` or `delegated`, `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` or both.
 
+This task record is one that the checker accepts. Start from it and replace each value with the value of your task. The key `enforcement` is optional, and the first requirement shows it. `derivation` and `lineage` are absent, so the record reads as original work.
+
+```json
+{
+  "protocol_version": "0.1",
+  "record_id": "rec-a-0001",
+  "task_id": "task-0001",
+  "intended_outcome": "The changelog lists every change merged for release 0.4.",
+  "policy_authority": {
+    "party_id": "party-release-owner",
+    "capacity": "owner"
+  },
+  "recipient": {
+    "party_id": "agent-writer-1"
+  },
+  "delegated_scope": {
+    "description": "Edit the changelog of the repository docs-site.",
+    "may_change": [
+      "CHANGELOG.md"
+    ]
+  },
+  "policy": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "requirements": [
+    {
+      "requirement_id": "req-1",
+      "text": "Every pull request merged for the release appears once.",
+      "scope": "The entries for release 0.4 in CHANGELOG.md",
+      "mandatory": true,
+      "reference": "policy-release-notes, rule 1",
+      "verification": "The list of merged pull requests used as input, compared with the entries of CHANGELOG.md",
+      "enforcement": {
+        "kind": "deterministic",
+        "control": "changelog-coverage-check in the release pipeline"
+      }
+    },
+    {
+      "requirement_id": "req-2",
+      "text": "No entry names a change that was not merged.",
+      "scope": "The entries for release 0.4 in CHANGELOG.md",
+      "mandatory": true,
+      "reference": "policy-release-notes, rule 2",
+      "verification": "A diff of CHANGELOG.md read against the merged pull requests",
+      "enforcement": {
+        "kind": "narrative"
+      }
+    }
+  ],
+  "expected_evidence": [
+    {
+      "description": "The list of merged pull requests used as input.",
+      "requirement_ids": [
+        "req-1"
+      ]
+    },
+    {
+      "description": "A diff of CHANGELOG.md.",
+      "requirement_ids": [
+        "req-1",
+        "req-2"
+      ]
+    }
+  ]
+}
+```
+
 When you write a task:
 
 - State in `delegated_scope.may_change` what the recipient may change. Each entry is one statement. A task that permits no change says so in one entry.
@@ -62,6 +130,71 @@ The schema is `schemas/exchange-b-report.schema.json`. The report is returned wi
 
 `status` is one of `met`, `not_met`, `not_evaluated` and `unsupported`. Each entry of `requirement_statuses[]` carries `assigned_by` and `basis`. The site says every status names who assigned it and on what basis. `protocol_version` is optional in B.
 
+This report is one that the checker accepts. The checker judges a report at the detailed level, and the template meets it: each status has `assigned_by` and `basis`. Start from it and replace each value with the value of your report.
+
+```json
+{
+  "record_id": "rec-b-0002",
+  "task_id": "task-0002",
+  "run_id": "run-0002",
+  "attempt_id": "attempt-1",
+  "policy_addressed": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "issuer": {
+    "party_id": "agent-checker-1",
+    "relationship": "independent verifier"
+  },
+  "input_artifacts": [
+    {
+      "artifact_id": "artifact-merged-prs",
+      "digest": "sha256:58331a39617456d9cf366d05811c65a37f4cd369d55040d274b5fc3c4d7c7a30"
+    }
+  ],
+  "output_artifacts": [
+    {
+      "artifact_id": "artifact-changelog",
+      "digest": "sha256:26404bf8ef52f7094ef8ef40933bc8d2bc1b78d9dc892b5262d55bf7fe597766"
+    }
+  ],
+  "requirement_statuses": [
+    {
+      "requirement_id": "req-1",
+      "status": "met",
+      "assigned_by": "agent-checker-1",
+      "basis": "Each merged pull request was matched to one changelog entry."
+    },
+    {
+      "requirement_id": "req-2",
+      "status": "unsupported",
+      "assigned_by": "agent-checker-1",
+      "basis": "The checker cannot read the unmerged branches that the requirement refers to."
+    }
+  ],
+  "method": "The merged pull requests were listed and each was entered in the changelog.",
+  "supporting_record_refs": [
+    "rec-support-0001"
+  ],
+  "timestamps": {
+    "started_at": "2026-11-19T10:00:00Z",
+    "completed_at": "2026-11-19T10:05:00Z",
+    "issued_at": "2026-11-19T10:06:00Z"
+  },
+  "exceptions_and_limitations": [
+    "Requirement req-2 was not checked.",
+    "The check ran against the state of the repository at 10:00Z."
+  ],
+  "parent_evidence_refs": [
+    "rec-b-0001"
+  ],
+  "input_evidence_refs": [
+    "rec-b-0001"
+  ],
+  "protocol_version": "0.1"
+}
+```
+
 When you write a report:
 
 - Give one status for each requirement of the task. The checker does not compare the two records, so a requirement left without a status is not caught.
@@ -85,6 +218,90 @@ The CARRY rule, from section 08 of the site:
 - The child cannot weaken a parent obligation.
 - The child cannot receive more authority than the parent holds, without an authorized, recorded policy change.
 
+This handoff is one that the checker accepts. Start from it and replace each value with the value of your handoff. It is a task whose `derivation` is `delegated`, whose `lineage` holds the prior evidence, and whose requirements carry an `origin`.
+
+```json
+{
+  "protocol_version": "0.1",
+  "record_id": "rec-c-0001",
+  "task_id": "task-0003",
+  "intended_outcome": "The release 0.4 changelog entry for pull request 42 is corrected.",
+  "policy_authority": {
+    "party_id": "party-release-owner",
+    "capacity": "owner"
+  },
+  "recipient": {
+    "party_id": "agent-writer-2"
+  },
+  "delegated_scope": {
+    "description": "Edit the 0.4 section of the changelog of the repository docs-site.",
+    "may_change": [
+      "the 0.4 section of CHANGELOG.md"
+    ]
+  },
+  "policy": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "requirements": [
+    {
+      "requirement_id": "req-c1",
+      "text": "Every pull request merged for the release appears once.",
+      "scope": "The entry for pull request 42 in the 0.4 section of CHANGELOG.md",
+      "mandatory": true,
+      "reference": "policy-release-notes, rule 1",
+      "verification": "The list of merged pull requests used as input, compared with the entries of CHANGELOG.md",
+      "enforcement": {
+        "kind": "deterministic",
+        "control": "changelog-coverage-check in the release pipeline"
+      },
+      "origin": {
+        "policy_id": "policy-release-notes",
+        "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a",
+        "task_id": "task-0001",
+        "requirement_id": "req-1"
+      }
+    },
+    {
+      "requirement_id": "req-c2",
+      "text": "No entry names a change that was not merged.",
+      "scope": "The entry for pull request 42 in the 0.4 section of CHANGELOG.md",
+      "mandatory": true,
+      "reference": "policy-release-notes, rule 2",
+      "verification": "A diff of CHANGELOG.md read against the merged pull requests",
+      "origin": {
+        "policy_id": "policy-release-notes",
+        "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a",
+        "task_id": "task-0001",
+        "requirement_id": "req-2"
+      }
+    }
+  ],
+  "expected_evidence": [
+    {
+      "description": "The list of merged pull requests used as input.",
+      "requirement_ids": [
+        "req-c1"
+      ]
+    },
+    {
+      "description": "A diff of CHANGELOG.md.",
+      "requirement_ids": [
+        "req-c1",
+        "req-c2"
+      ]
+    }
+  ],
+  "derivation": "delegated",
+  "lineage": {
+    "parent_task_ref": "task-0001",
+    "prior_evidence_refs": [
+      "rec-b-0001"
+    ]
+  }
+}
+```
+
 When you hand work on:
 
 - Copy each parent requirement that applies to the child task into the child's `requirements[]`, and set its `origin` to the policy and version it came from. Set `origin.task_id` and `origin.requirement_id` to the parent task and the requirement there.
@@ -94,15 +311,20 @@ When you hand work on:
 
 The checker sees one record. It does not compare the child's record with the parent's, so that the child keeps the parent obligations and holds no more authority than the parent is for the agent and its reviewer to establish.
 
-## Check a record
+## Write and check a record
 
-The checker is in the repository Kealu-Inc/aealp-reference, which this skill was installed from. The installed skill holds no copy of it and records no path to a clone. In a clone of the repository:
+The user names the file that the record goes to. Write the record there as JSON, starting from the template of its exchange (A, B or C above), and check it:
 
-```
-cargo run -q -p aealp-check -- --exchange a|b|c <file>
-```
+1. Write the record to the file the user names.
+2. Run `aealp-check --exchange a|b|c <file>` when `aealp-check` is on the PATH. When you are in a clone of the repository, run `cargo run -q -p aealp-check -- --exchange a|b|c <file>` instead.
+3. Fix every refusal line, and run the command again.
+4. Answer only when the command prints `accepted`.
 
-For an accepted record it prints `accepted` and exits 0. For a refused record it prints one line for each refused item and exits 1: `refused: missing A2 task ID` when the item is absent, `refused: missing A6 individually identified requirements (empty)` when it is present and empty, and `refused: invalid A1 protocol version: expected the value "0.1"` when its value is wrong. A file that cannot be read, or is not JSON, prints `error: ...` and exits 2.
+When no checker can be run, write the record all the same, and say in your answer that the record is unchecked. Do not say that it is accepted.
+
+The checker is in the repository Kealu-Inc/aealp-reference, which this skill was installed from. The installed skill holds no copy of it and records no path to a clone.
+
+For an accepted record the command prints `accepted` and exits 0. For a refused record it prints one line for each refused item and exits 1: `refused: missing A2 task ID` when the item is absent, `refused: missing A6 individually identified requirements (empty)` when it is present and empty, and `refused: invalid A1 protocol version: expected the value "0.1"` when its value is wrong. A file that cannot be read, or is not JSON, prints `error: ...` and exits 2.
 
 Check a task with `--exchange a`, a report with `--exchange b` and a handoff with `--exchange c`. The directories `examples/exchange-a/accepted/`, `examples/exchange-b/accepted/` and `examples/exchange-c/accepted/` hold records the checker accepts, and `examples/<exchange>/refused/` holds records with one required item removed or emptied.
 

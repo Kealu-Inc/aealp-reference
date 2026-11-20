@@ -33,6 +33,10 @@ name = "d5"
 path = "src/bin/d5.rs"
 
 [[bin]]
+name = "d6"
+path = "src/bin/d6.rs"
+
+[[bin]]
 name = "pins"
 path = "src/bin/pins.rs"
 
