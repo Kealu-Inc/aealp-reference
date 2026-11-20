@@ -24,4 +24,8 @@ cd "$here" || {
     echo "install.sh: cannot enter the directory of the launcher" >&2
     exit 1
 }
+command -v cargo >/dev/null 2>&1 || {
+    echo "install.sh: cannot find cargo, which builds and runs the installer" >&2
+    exit 1
+}
 exec cargo run -q -p aealp-install -- "$@"

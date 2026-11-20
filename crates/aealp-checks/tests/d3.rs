@@ -114,12 +114,12 @@ fn failures(report: &Report) -> Vec<&String> {
 
 /// The number of `<name>.json` files of a directory, not counting `<name>.expect.json`.
 fn count_cases(dir: &Path) -> usize {
-    fs::read_dir(dir).map_or(0, |entries| {
-        entries
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".json") && !name.ends_with(".expect.json"))
-            .count()
-    })
+    // A directory that cannot be read is a failure of the test, not a count of 0.
+    fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".json") && !name.ends_with(".expect.json"))
+        .count()
 }
 
 /// How many cases of `examples/<exchange>` the binary should accept and refuse, counted without
@@ -140,6 +140,14 @@ fn counts(exchange: &str) -> (usize, usize) {
         }
     }
     (accepted, refused)
+}
+
+/// The number of lines that D3 fails with when a checker is wrong on every case: one for each case
+/// of the tasks and of the handoffs.
+fn every_case() -> usize {
+    let (ta, tr) = counts("exchange-a");
+    let (ha, hr) = counts("exchange-c");
+    ta + tr + ha + hr
 }
 
 fn pass_line() -> String {
@@ -647,7 +655,12 @@ fn a_checker_that_prints_nothing_or_always_refuses_fails() {
     ] {
         let report = run_with(dir.path(), body);
         assert_eq!(report.exit_code, 1, "{body}: {}", text(&report));
-        assert!(failures(&report).len() > 100, "{body}: {}", text(&report));
+        assert_eq!(
+            failures(&report).len(),
+            every_case(),
+            "{body}: {}",
+            text(&report)
+        );
         assert!(!text(&report).contains("D3 passes:"), "{body}");
     }
 }
@@ -752,7 +765,12 @@ fn what_the_checker_prints_beyond_the_line_fails() {
     ] {
         let report = run_with(dir.path(), body);
         assert_eq!(report.exit_code, 1, "{why}: {}", text(&report));
-        assert!(failures(&report).len() > 100, "{why}: {}", text(&report));
+        assert_eq!(
+            failures(&report).len(),
+            every_case(),
+            "{why}: {}",
+            text(&report)
+        );
     }
     let report = run_with(dir.path(), "{real} \"$@\"\nrc=$?\necho oops >&2\nexit $rc");
     assert!(failures(&report)[0].contains("and error output \"oops\\n\""));
@@ -803,6 +821,26 @@ fn an_exchange_without_refused_cases_fails() {
     assert!(
         text(&report).contains("D3 fails: no refusal case for /task_id (A2 task ID) in exchange C")
     );
+}
+
+#[test]
+fn an_exchange_whose_refused_directory_is_empty_fails_though_its_changed_cases_are_refused() {
+    // The changed cases of C are refused cases too, and are not the refusal cases of `refused/`.
+    let dir = scratch();
+    let refused = dir.path().join("examples/exchange-c/refused");
+    for entry in fs::read_dir(&refused).unwrap() {
+        fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert!(
+        report.lines.contains(
+            &"D3 fails: exchange C has no refused cases (examples/exchange-c/refused)".to_owned()
+        ),
+        "{}",
+        text(&report)
+    );
+    assert!(!text(&report).contains("D3 passes:"));
 }
 
 #[test]
@@ -1088,10 +1126,12 @@ fn a_workspace_that_cannot_be_built_is_unmeasured() {
     assert!(!text(&report).contains("D3 passes:"));
     let error = build_cli(empty.path()).unwrap_err();
     assert!(error.starts_with("cargo build exited 101"), "{error}");
-    // A directory that does not exist.
-    assert!(build_cli(&empty.path().join("none")).is_err());
+    // A directory that does not exist: cargo is not started at all.
+    let error = build_cli(&empty.path().join("none")).unwrap_err();
+    assert!(error.starts_with("cannot run cargo: "), "{error}");
 }
 
+/// CE-9581: the regression of a directory that holds no manifest and lies inside another clone.
 #[test]
 fn an_empty_directory_inside_a_clone_is_not_built_as_that_clone() {
     // `cargo build` without `--manifest-path` takes the nearest `Cargo.toml` of a parent

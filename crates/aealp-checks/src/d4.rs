@@ -48,7 +48,7 @@
 //! file name or an output of the binary cannot make a line of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aealp_check::{Exchange, Level, Names};
 use serde_json::Value;
@@ -63,11 +63,11 @@ use crate::d3::{
 use crate::{escape_controls, show_path};
 
 /// The bare-followed report, a file of `light/accepted/`.
-pub const BARE_FOLLOWED: &str = "report-followed.json";
+const BARE_FOLLOWED: &str = "report-followed.json";
 
 /// The complete per-requirement report that the bare-followed report is made from, a file of
 /// `light/accepted/`.
-pub const COMPLETE: &str = "report-statuses.json";
+const COMPLETE: &str = "report-statuses.json";
 
 /// The field of the status of each requirement, the item that a bare followed stands for.
 const STATUSES: &str = "requirement_statuses";
@@ -75,8 +75,16 @@ const STATUSES: &str = "requirement_statuses";
 /// The field of the bare followed.
 const FOLLOWED: &str = "followed";
 
-/// The levels in the order of the pass line, and the word for each.
-const LEVELS: [(Level, &str); 2] = [(Level::Light, "light"), (Level::Detailed, "detailed")];
+/// The levels in the order of the pass line. The word for each is `Level::name`.
+const LEVELS: [Level; 2] = [Level::Light, Level::Detailed];
+
+/// The directory of the accepted reports of the lighter level, below the root.
+fn light_accepted(root: &Path) -> PathBuf {
+    root.join("examples")
+        .join(Exchange::B.example_dir())
+        .join("light")
+        .join("accepted")
+}
 
 /// The corpus of `level`: where its cases are, below `examples/exchange-b/`.
 fn corpus(root: &Path, level: Level) -> Corpus {
@@ -89,7 +97,7 @@ fn corpus(root: &Path, level: Level) -> Corpus {
             // says how the report is read at the detailed level. Every report of `accepted/` is
             // read at the lighter level too.
             let accepted = vec![
-                (own.join("accepted"), Kind::Refused),
+                (light_accepted(root), Kind::Refused),
                 (dir.join("accepted"), Kind::Accepted),
             ];
             (own, accepted)
@@ -116,15 +124,15 @@ pub(crate) fn measure_reports(
     cases: &mut Vec<Case>,
 ) -> Option<Measured> {
     let mut light = None;
-    for (level, word) in LEVELS {
-        let tally = tallies.entry(word).or_default();
+    for level in LEVELS {
+        let tally = tallies.entry(level.name()).or_default();
         let measured = measure_corpus(root, &corpus(root, level), found, tally, cases);
         if level == Level::Light {
             light = measured;
         }
     }
     if let Some(measured) = &light {
-        let tally = tallies.entry("detailed").or_default();
+        let tally = tallies.entry(Level::Detailed.name()).or_default();
         read_at_detailed(root, measured, found, tally, cases);
     }
     light
@@ -135,15 +143,15 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
     let mut found = Findings::default();
     let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
     let mut cases = Vec::new();
-    let mut light = None;
-    if directories_exist(root, &mut found) {
-        light = measure_reports(root, &mut found, &mut tallies, &mut cases);
-    }
     let mut pair_run = false;
-    if let Some(binary) = resolve_binary(cli, &mut found) {
-        if compare_cases(&binary, &cases, &mut found) {
-            if let Some(measured) = &light {
-                pair_run = check_pair(root, &binary, measured, &mut found);
+    // Without the directories there is nothing to run the checker on, and it is not built for it.
+    if directories_exist(root, &mut found) {
+        let light = measure_reports(root, &mut found, &mut tallies, &mut cases);
+        if let Some(binary) = resolve_binary(cli, &mut found) {
+            if compare_cases(&binary, &cases, &mut found) {
+                if let Some(measured) = &light {
+                    pair_run = check_pair(root, &binary, measured, &mut found);
+                }
             }
         }
     }
@@ -171,23 +179,29 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
         lines.push("unmeasured: the bare-followed pair was not run".to_owned());
         2
     } else {
-        let part = |word: &str| {
-            let tally = tallies.get(word);
-            let (accepted, refused) = tally.map_or((0, 0), |t| (t.accepted, t.refused));
-            format!(
-                "{word} {} cases ({accepted} accepted, {refused} refused)",
-                accepted + refused
-            )
-        };
-        lines.push(format!(
-            "D4 passes: {}, {}, every required item of B has a refusal case at each level, bare followed accepted at light and refused at detailed, 0 mismatches",
-            part("light"),
-            part("detailed")
-        ));
+        lines.push(pass_line(&tallies));
         0
     };
     let lines = lines.iter().map(|line| escape_controls(line)).collect();
     Report { lines, exit_code }
+}
+
+/// The line of a pass: the cases of each level that were run, counted as accepted and refused.
+fn pass_line(tallies: &BTreeMap<&str, Tally>) -> String {
+    let part = |level: Level| {
+        let tally = tallies.get(level.name());
+        let (accepted, refused) = tally.map_or((0, 0), |t| (t.accepted, t.refused));
+        format!(
+            "{} {} cases ({accepted} accepted, {refused} refused)",
+            level.name(),
+            accepted + refused
+        )
+    };
+    format!(
+        "D4 passes: {}, {}, every required item of B has a refusal case at each level, bare followed accepted at light and refused at detailed, 0 mismatches",
+        part(Level::Light),
+        part(Level::Detailed)
+    )
 }
 
 /// Keeps the first of equal lines, in order.
@@ -205,7 +219,7 @@ fn read_at_detailed(
     tally: &mut Tally,
     cases: &mut Vec<Case>,
 ) {
-    let Some((dir, listing)) = measured.listings.first() else {
+    let Some((dir, listing)) = measured.listing_of(&light_accepted(root)) else {
         return;
     };
     for expect_name in &listing.expects {
@@ -271,9 +285,17 @@ fn bare_followed_of(complete: &Value) -> Option<Value> {
 /// is when both reports could be read and the binary was started on the bare-followed report at both
 /// levels.
 fn check_pair(root: &Path, binary: &Path, measured: &Measured, found: &mut Findings) -> bool {
-    let Some((dir, listing)) = measured.listings.first() else {
-        return false;
-    };
+    match pair_report(root, measured, found) {
+        Some(followed_path) => run_pair(root, binary, &followed_path, found),
+        None => false,
+    }
+}
+
+/// Reads the bare-followed pair: the two reports must be accepted cases that could be read, the
+/// first must be the second with its statuses replaced, and the first must have its expect file.
+/// Returns the path of the bare-followed report, or `None` when the pair cannot be run.
+fn pair_report(root: &Path, measured: &Measured, found: &mut Findings) -> Option<PathBuf> {
+    let (dir, listing) = measured.listing_of(&light_accepted(root))?;
     let followed_path = dir.join(BARE_FOLLOWED);
     let complete_path = dir.join(COMPLETE);
     let mut ready = true;
@@ -290,13 +312,13 @@ fn check_pair(root: &Path, binary: &Path, measured: &Measured, found: &mut Findi
         }
     }
     if !ready {
-        return false;
+        return None;
     }
     let (Some(followed), Some(complete)) = (
         measured.accepted.get(BARE_FOLLOWED),
         measured.accepted.get(COMPLETE),
     ) else {
-        return false;
+        return None;
     };
     match bare_followed_of(complete) {
         None => {
@@ -304,7 +326,7 @@ fn check_pair(root: &Path, binary: &Path, measured: &Measured, found: &mut Findi
                 "the bare-followed pair: {} has no requirement statuses to replace",
                 rel(root, &complete_path)
             ));
-            return false;
+            return None;
         }
         Some(expected) if expected != *followed => found.failures.push(format!(
             "the bare-followed pair: {} is not {} with its requirement statuses replaced by followed true",
@@ -313,15 +335,23 @@ fn check_pair(root: &Path, binary: &Path, measured: &Measured, found: &mut Findi
         )),
         Some(_) => {}
     }
-    if !listing
-        .expects
-        .contains(&BARE_FOLLOWED.replace(".json", ".expect.json"))
-    {
+    let expect_name = format!(
+        "{}.expect.json",
+        BARE_FOLLOWED.strip_suffix(".json").unwrap_or(BARE_FOLLOWED)
+    );
+    if !listing.expects.contains(&expect_name) {
         found.failures.push(format!(
             "the bare-followed pair: {} has no expect file for its reading at the detailed level",
             rel(root, &followed_path)
         ));
     }
+    Some(followed_path)
+}
+
+/// Starts the binary on the bare-followed report at both levels: it must accept it at the lighter
+/// level and refuse it for the status of each requirement at the detailed level. Returns whether
+/// both runs were made.
+fn run_pair(root: &Path, binary: &Path, followed_path: &Path, found: &mut Findings) -> bool {
     // The name of the status item is the one that the lists give the pointer, not what an expect
     // file says.
     let item = match Names::embedded() {
@@ -341,7 +371,7 @@ fn check_pair(root: &Path, binary: &Path, measured: &Measured, found: &mut Findi
         ),
     ];
     for (level, expected) in pair {
-        let observed = match observe(binary, Exchange::B, Some(level), &followed_path) {
+        let observed = match observe(binary, Exchange::B, Some(level), followed_path) {
             Ok(observed) => observed,
             Err(e) => {
                 found
@@ -353,7 +383,7 @@ fn check_pair(root: &Path, binary: &Path, measured: &Measured, found: &mut Findi
         if let Some(difference) = mismatch(&expected, &observed) {
             found.failures.push(format!(
                 "the bare-followed pair: {} at the {} level: {difference}",
-                rel(root, &followed_path),
+                rel(root, followed_path),
                 level.name()
             ));
         }

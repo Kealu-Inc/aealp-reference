@@ -18,14 +18,22 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Scratch {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        loop {
+        let base = std::env::temp_dir();
+        // A name that is taken is tried again, a hundred times at most; any other error is the
+        // answer, so that a temporary directory that is missing or cannot be written ends the test.
+        for _ in 0..100 {
             let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("aealp-install-test.{}.{n}", std::process::id()));
-            if fs::create_dir(&path).is_ok() {
-                return Scratch(path);
+            let path = base.join(format!("aealp-install-test.{}.{n}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Scratch(path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => panic!(
+                    "cannot create a scratch directory in {}: {e}",
+                    base.display()
+                ),
             }
         }
+        panic!("every scratch name in {} is taken", base.display());
     }
 }
 
@@ -414,6 +422,7 @@ fn an_update_makes_the_target_equal_to_the_source() {
 fn an_update_restores_an_edited_file_and_a_removed_extra_file_is_reported_as_updated() {
     let fx = fixture();
     assert_eq!(code(&fx.install()), 0);
+    write(&fx.cursor().join("SKILL.md"), "edited\n", 0o644);
     write(&fx.cursor().join("only-extra.txt"), "x\n", 0o644);
     let output = fx.install();
     assert_lines(
@@ -1128,5 +1137,191 @@ fn no_temporary_file_is_left_beside_what_was_written() {
         for name in snapshot(&dir).keys() {
             assert!(!name.contains("aealp-install-"), "{name}");
         }
+    }
+}
+
+#[test]
+fn a_directory_that_the_installer_makes_is_not_writable_by_the_group_or_others_under_any_umask() {
+    let fx = fixture();
+    // The program starts under the umask 000, which gives a directory made without a mode of its
+    // own the mode 777.
+    let output = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("umask 000; exec \"$0\"")
+        .arg(PROGRAM)
+        .env_clear()
+        .env("HOME", &fx.home)
+        .env("CLAUDE_CONFIG_DIR", &fx.config)
+        .env("XDG_DATA_HOME", &fx.xdg)
+        .current_dir(&fx.root)
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 0, "{}", report(&output));
+    for made in [
+        fx.config.join("skills"),
+        fx.xdg.join("aealp"),
+        fx.home.join(".cursor"),
+        fx.home.join(".cursor/skills"),
+    ] {
+        let mode = fs::metadata(&made).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o755, "{}: {mode:o}", made.display());
+    }
+    let mode = fs::metadata(fx.list()).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o644, "the list: {mode:o}");
+}
+
+#[test]
+fn the_list_is_written_before_the_first_target_so_that_a_run_that_stops_is_still_reached() {
+    let fx = fixture();
+    // The second target cannot be made: the directory above it is not writable.
+    let cursor_dir = fx.home.join(".cursor");
+    fs::create_dir(&cursor_dir).unwrap();
+    fs::set_permissions(&cursor_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let writable = fs::create_dir(cursor_dir.join("probe")).is_ok();
+    if writable {
+        // The user can write where the mode forbids it, so the run cannot be made to stop.
+        fs::set_permissions(&cursor_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        println!("skipped: the user can write to a directory whose mode forbids it");
+        return;
+    }
+    let output = fx.install();
+    assert_eq!(code(&output), 1, "{}", report(&output));
+    assert!(
+        stderr(&output).starts_with("aealp-install: cannot create "),
+        "{}",
+        report(&output)
+    );
+    // The first target was written and printed, and the list records both paths.
+    assert_eq!(
+        stdout(&output),
+        format!("{}\n", line("installed", &fx.claude()))
+    );
+    assert_equals_source(&fx, &fx.claude());
+    assert_eq!(
+        fs::read_to_string(fx.list()).unwrap(),
+        format!("{}\n{}\n", fx.claude().display(), fx.cursor().display())
+    );
+    // An uninstall reaches the path that was written.
+    fs::set_permissions(&cursor_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = fx.uninstall();
+    assert_lines(&output, &[line("removed", &fx.claude())]);
+    assert!(!fx.claude().exists());
+    assert!(!fx.list().exists());
+}
+
+#[test]
+fn a_home_with_a_newline_is_refused_when_the_config_dir_is_fine() {
+    // The path of the Cursor target is the one with the newline: the second of the two that the
+    // installer checks.
+    let fx = fixture();
+    let home = format!("{}/new\nhome", fx.base().display());
+    let output = fx.command().env("HOME", &home).output().unwrap();
+    assert_eq!(code(&output), 1, "{}", report(&output));
+    assert!(
+        stderr(&output).contains("holds a newline"),
+        "{}",
+        report(&output)
+    );
+    assert_eq!(stdout(&output), "");
+    assert!(!fx.base().join("new\nhome").exists());
+    assert!(!fx.claude().exists());
+    assert!(!fx.list().exists());
+}
+
+#[test]
+fn an_xdg_data_home_with_a_newline_is_not_refused_because_its_path_is_not_recorded() {
+    let fx = fixture();
+    let data = fx.base().join("da\nta");
+    let output = fx.command().env("XDG_DATA_HOME", &data).output().unwrap();
+    assert_lines(
+        &output,
+        &[
+            line("installed", &fx.claude()),
+            line("installed", &fx.cursor()),
+        ],
+    );
+    let list = data.join("aealp/installed");
+    assert_eq!(
+        fs::read_to_string(&list).unwrap(),
+        format!("{}\n{}\n", fx.claude().display(), fx.cursor().display())
+    );
+    let output = fx
+        .command()
+        .env("XDG_DATA_HOME", &data)
+        .arg("--uninstall")
+        .output()
+        .unwrap();
+    assert_lines(
+        &output,
+        &[line("removed", &fx.claude()), line("removed", &fx.cursor())],
+    );
+    assert!(!list.exists());
+}
+
+#[test]
+fn a_config_dir_with_a_line_separator_that_is_not_a_control_character_is_installed_and_removed() {
+    // U+2028 ends a line for some readers and is no control character, so the installer takes it
+    // as any other character of a name: the list splits at the newline only.
+    let fx = fixture();
+    let config = fx.base().join("conf\u{2028}ig");
+    let claude = config.join("skills/aealp");
+    let output = fx
+        .command()
+        .env("CLAUDE_CONFIG_DIR", &config)
+        .output()
+        .unwrap();
+    assert_lines(
+        &output,
+        &[line("installed", &claude), line("installed", &fx.cursor())],
+    );
+    assert_eq!(
+        fs::read_to_string(fx.list()).unwrap(),
+        format!("{}\n{}\n", claude.display(), fx.cursor().display())
+    );
+    let output = fx
+        .command()
+        .env("CLAUDE_CONFIG_DIR", &config)
+        .arg("--uninstall")
+        .output()
+        .unwrap();
+    assert_lines(
+        &output,
+        &[line("removed", &claude), line("removed", &fx.cursor())],
+    );
+    assert!(!claude.exists() && !fx.list().exists());
+}
+
+const USAGE_TEXT: &str = "\
+Installs the AEALP agent skill from skill/aealp/ of this repository into the
+directories Claude Code and Cursor read.
+
+  install.sh [--uninstall] [-h | --help]
+
+  --uninstall  remove the skill paths an earlier run recorded, and nothing else
+  -h, --help   print this text and exit
+
+The skill is copied to $CLAUDE_CONFIG_DIR/skills/aealp when CLAUDE_CONFIG_DIR is
+set and not empty, to $HOME/.claude/skills/aealp otherwise, and to
+$HOME/.cursor/skills/aealp. One line for each path says installed, updated or
+unchanged, and an uninstall says removed. An update makes the path equal to
+skill/aealp/, so a file that the skill does not have is removed from it, and a
+path that is equal is not touched.
+
+The paths are recorded in ${XDG_DATA_HOME:-$HOME/.local/share}/aealp/installed.
+An uninstall removes the recorded paths, and refuses a recorded line that is not
+an absolute path, has a .. component, does not end in skills/aealp, or names a
+symbolic link. A symbolic link is never followed, and a file beside a skill path
+is never touched. Nothing is downloaded, no binary is installed and no settings
+file is edited.
+";
+
+#[test]
+fn the_usage_is_this_text_and_both_spellings_print_it() {
+    let fx = fixture();
+    for flag in ["--help", "-h"] {
+        let output = fx.run(&[flag]);
+        assert_eq!(code(&output), 0, "{}", report(&output));
+        assert_eq!(stdout(&output), USAGE_TEXT, "{flag}");
+        assert_eq!(stderr(&output), "", "{flag}");
     }
 }

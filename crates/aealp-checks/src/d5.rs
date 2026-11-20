@@ -21,8 +21,8 @@
 //!   with `workspace = true` is the entry of the same key in `[workspace.dependencies]` of the
 //!   manifest of the workspace, read as a dependency is.
 //! - No source reference: no `.rs` file under the second directory names `aealp_check`,
-//!   `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, in code, a comment or a
-//!   string; none holds `include!`, `include_str!`, `include_bytes!` or a `path` attribute with a
+//!   `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, whatever the case of its
+//!   letters, in code, a comment or a string; none holds `include!`, `include_str!`, `include_bytes!` or a `path` attribute with a
 //!   string that lies, resolved against the directory of the file (or of the manifest, for the
 //!   macros), inside the directory of either package; and no symbolic link under the second
 //!   directory leads into either. The `path` of `[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` and
@@ -51,12 +51,12 @@
 //! file name or an output of a program cannot make a line of its own.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 
-use serde_json::Value;
+use aealp_check::Level;
 use toml::de::{DeString, DeTable, DeValue};
 use toml::Spanned;
 
@@ -64,7 +64,8 @@ pub use crate::d2::Report;
 use crate::d2::{rel, Findings};
 pub use crate::d3::Cli;
 use crate::d3::{
-    directories_exist, measure_exchanges, mismatch, observe, resolve_binary, Case, Tally,
+    build_artifact, directories_exist, measure_exchanges, mismatch, observe, resolve_binary, Case,
+    Tally,
 };
 use crate::d4::{dedupe, measure_reports};
 use crate::{escape_controls, escape_name, show_path};
@@ -117,8 +118,6 @@ struct Readings {
     separate: Option<String>,
     manifest: Option<String>,
     source: Option<String>,
-    /// The name of the second package, which the build needs.
-    package: Option<String>,
 }
 
 impl Readings {
@@ -157,9 +156,15 @@ struct Tree {
 pub fn run(root: &Path, options: &Options) -> Report {
     let mut found = Findings::default();
     let second_dir = root.join(&options.second);
-    let readings = read_second(root, &second_dir, &mut found);
+    let (readings, package) = read_second(root, &second_dir, &mut found);
     found.failures.extend(readings.failures().cloned());
-    let programs = start_programs(options, &second_dir, &readings, &mut found);
+    let programs = start_programs(
+        options,
+        &second_dir,
+        &readings,
+        package.as_deref(),
+        &mut found,
+    );
     let mut tallies_ac = BTreeMap::new();
     let mut tallies_b = BTreeMap::new();
     let mut cases = Vec::new();
@@ -205,8 +210,8 @@ fn pass_line(
     let count = |tally: Option<&Tally>| tally.map_or(0, |t| t.accepted + t.refused);
     let tasks = count(tallies_ac.get(&'A'));
     let handoffs = count(tallies_ac.get(&'C'));
-    let light = count(tallies_b.get("light"));
-    let detailed = count(tallies_b.get("detailed"));
+    let light = count(tallies_b.get(Level::Light.name()));
+    let detailed = count(tallies_b.get(Level::Detailed.name()));
     format!(
         "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports at the lighter level {light}, reports at the detailed level {detailed}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
         tasks + handoffs + light + detailed
@@ -220,9 +225,10 @@ fn start_programs(
     options: &Options,
     second_dir: &Path,
     readings: &Readings,
+    package: Option<&str>,
     found: &mut Findings,
 ) -> Option<(PathBuf, PathBuf)> {
-    let second = match (&options.second_bin, &readings.package) {
+    let second = match (&options.second_bin, package) {
         (Some(path), _) => Some(path.clone()),
         (None, Some(package)) if readings.rust.is_none() => {
             build_second(second_dir, package, found)
@@ -281,62 +287,27 @@ fn build_second(dir: &Path, package: &str, found: &mut Findings) -> Option<PathB
 }
 
 fn build_binary(dir: &Path, package: &str) -> Result<PathBuf, String> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = Command::new(&cargo)
-        .args(["build", "-q", "--message-format=json", "--manifest-path"])
-        .arg(dir.join("Cargo.toml"))
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run cargo: {e}"))?;
-    if !output.status.success() {
-        let status = output
-            .status
-            .code()
-            .map_or_else(|| "a signal".to_owned(), |code| code.to_string());
-        let first = String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or("")
-            .to_owned();
-        return Err(format!("cargo build exited {status}: {first}"));
-    }
-    let mut found = None;
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let Ok(message) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let is_second = message["reason"] == "compiler-artifact"
-            && message["target"]["name"] == package
-            && message["target"]["kind"]
-                .as_array()
-                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"));
-        if let (true, Some(path)) = (is_second, message["executable"].as_str()) {
-            found = Some(PathBuf::from(path));
-        }
-    }
-    found.ok_or_else(|| format!("cargo build named no executable for {package}"))
+    let manifest = dir.join("Cargo.toml");
+    build_artifact(
+        dir,
+        &[OsStr::new("--manifest-path"), manifest.as_os_str()],
+        package,
+    )
 }
 
 // The readings of the second crate.
 
-/// Makes the four readings of the second crate at `dir`.
-fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> Readings {
+/// Makes the four readings of the second crate at `dir`, and returns them with the name of its
+/// package, which the build needs.
+fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> (Readings, Option<String>) {
     let mut readings = Readings::default();
+    let mut package = None;
     let Some(protected) = read_protected(root, found) else {
-        return readings;
+        return (readings, package);
     };
     if !dir.is_dir() {
-        let what = if dir.exists() {
-            "is not a directory"
-        } else {
-            "does not exist"
-        };
-        readings.rust = Some(format!(
-            "the second crate is missing: {} {what}",
-            under(root, dir)
-        ));
-        return readings;
+        readings.rust = Some(missing_reading(root, dir));
+        return (readings, package);
     }
     let mut tree = Tree::default();
     walk(dir, root, &mut tree, found);
@@ -365,22 +336,9 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> Readings {
         None => None,
     };
     if let Some(manifest) = &manifest {
-        // A source file that the manifest names outside the second directory is read with the tree.
-        let second = resolve(dir);
-        for (_, _, text) in target_paths(manifest) {
-            let path = dir.join(text);
-            let is_rust = path.extension().is_some_and(|extension| extension == "rs");
-            if is_rust
-                && path.is_file()
-                && !resolve(&path).starts_with(&second)
-                && holding(&protected, &path).is_none()
-                && !tree.sources.contains(&path)
-            {
-                tree.sources.push(path);
-            }
-        }
+        add_named_sources(manifest, dir, &protected, &mut tree);
         readings.rust = rust_reading(manifest, root, dir, &tree);
-        readings.package = package_name(manifest).map(|(name, _)| name.to_owned());
+        package = package_name(manifest).map(|(name, _)| name.to_owned());
         readings.manifest = manifest_reading(manifest, root, dir, &protected, found);
     }
     readings.separate = separate_reading(root, dir, manifest.as_ref(), &protected);
@@ -389,7 +347,41 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> Readings {
             .as_ref()
             .and_then(|manifest| target_reading(manifest, dir, &protected))
     });
-    readings
+    (readings, package)
+}
+
+/// The line for a second directory that is not a directory.
+fn missing_reading(root: &Path, dir: &Path) -> String {
+    let what = if dir.exists() {
+        "is not a directory"
+    } else {
+        "does not exist"
+    };
+    format!("the second crate is missing: {} {what}", under(root, dir))
+}
+
+/// Adds to `tree` the `.rs` files that the manifest names outside the second directory, so that
+/// they are read with the files of the tree. A file inside either protected package is not added:
+/// the reading of the targets names its path.
+fn add_named_sources(
+    manifest: &Manifest<'_>,
+    dir: &Path,
+    protected: &[Protected],
+    tree: &mut Tree,
+) {
+    let second = resolve(dir);
+    for (_, _, text) in target_paths(manifest) {
+        let path = dir.join(text);
+        let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+        if is_rust
+            && path.is_file()
+            && !resolve(&path).starts_with(&second)
+            && holding(protected, &path).is_none()
+            && !tree.sources.contains(&path)
+        {
+            tree.sources.push(path);
+        }
+    }
 }
 
 /// The first package and the package of the repository checks, read from their manifests. An
@@ -792,6 +784,8 @@ fn workspace_manifest(
         .and_then(|package| package.get("workspace"))
         .and_then(string_of);
     let candidates: Vec<PathBuf> = match explicit {
+        // The directory that `workspace` names, with its `..` folded by the text of the key and no
+        // look at the disk: the line of a failure then names the file as the key spells it.
         Some(text) => vec![lexical(&dir.join(text)).join("Cargo.toml")],
         None => {
             let top = resolve(root);
@@ -845,12 +839,24 @@ fn inherited_hits(
             return Vec::new();
         }
     };
+    let workspace_dir = path.parent().unwrap_or(dir);
+    workspace_hits(inheriting, manifest, &workspace, workspace_dir, protected)
+}
+
+/// The hits of `inherited_hits` once the manifest of the workspace is read, in the directory
+/// `workspace_dir`.
+fn workspace_hits(
+    inheriting: &[(String, &Spanned<DeString<'_>>)],
+    manifest: &Manifest<'_>,
+    workspace: &Manifest<'_>,
+    workspace_dir: &Path,
+    protected: &[Protected],
+) -> Vec<(usize, String)> {
     let Some(table) = sub_table(&workspace.doc, "workspace")
         .and_then(|section| sub_table(section, "dependencies"))
     else {
         return Vec::new();
     };
-    let workspace_dir = path.parent().unwrap_or(dir);
     let mut hits = Vec::new();
     for (label, key) in inheriting {
         for (entry_key, value) in table.iter() {
@@ -864,7 +870,7 @@ fn inherited_hits(
                 false,
                 workspace_dir,
                 protected,
-                &workspace,
+                workspace,
             );
             if let Some((_, hit)) = hit {
                 let offset = key.span().start;
@@ -1030,6 +1036,7 @@ fn source_reading(
         .chain(protected.iter().map(|p| p.name.as_str()))
     {
         for word in [name.to_owned(), name.replace('-', "_")] {
+            let word = word.to_ascii_lowercase();
             if !words.contains(&word) {
                 words.push(word);
             }
@@ -1095,10 +1102,14 @@ fn reference_in(
     }
 }
 
-/// The first whole-word occurrence in `text` of one of `words`: its offset and the word. A word
+/// The first whole-word occurrence in `text` of one of `words`, which are in lower case: its offset
+/// and the word. The case of an ASCII letter does not matter, as it does not for `same_name`. A word
 /// stands whole where the characters on both sides of it are not letters, digits or underscores.
 fn first_word<'w>(text: &str, words: &'w [String]) -> Option<(usize, &'w str)> {
     let in_word = |c: char| c.is_alphanumeric() || c == '_';
+    // Lowering the ASCII letters keeps every byte offset.
+    let lower = text.to_ascii_lowercase();
+    let text = lower.as_str();
     let mut first: Option<(usize, &str)> = None;
     for word in words {
         let mut from = 0;
@@ -1314,6 +1325,9 @@ mod tests {
             ("aealp_check2 aealp_checker _aealp_check", None),
             ("aealp-second-check", None),
             ("", None),
+            // The case of a letter does not matter.
+            ("// AEALP-CHECK", Some((3, "aealp-check"))),
+            ("use Aealp_Checks::x;", Some((4, "aealp_checks"))),
         ] {
             assert_eq!(first_word(text, &words), expected, "{text}");
         }

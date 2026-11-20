@@ -9,6 +9,7 @@
 //! program a stand-in that is built once (`--second-bin`); the tests that change what the second
 //! program does let D5 build the copy, as it does in the repository.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
@@ -19,52 +20,13 @@ use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use aealp_checks::d3::{self, build_cli, Cli};
 use aealp_checks::d4;
+use toml::de::DeTable;
+
+mod second_stand_in;
 
 const SECOND: &str = "crates/aealp-second-check";
 
 const STAND_IN: &str = "aealp-second-stand-in";
-
-const STAND_IN_MANIFEST: &str = r#"[package]
-name = "aealp-second-stand-in"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[workspace]
-
-[[bin]]
-name = "aealp-second-stand-in"
-path = "src/main.rs"
-"#;
-
-/// The marker of the one place where a test puts a fault.
-const FAULT: &str = "    // FAULT\n";
-
-const STAND_IN_MAIN: &str = r#"//! A second program for the tests of D5. It starts the executable that the variable AEALP_FIRST_BIN
-//! names with its own arguments, and passes the output and the exit code through.
-
-use std::io::Write;
-use std::process::{Command, ExitCode};
-
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    // FAULT
-    let Some(first) = std::env::var_os("AEALP_FIRST_BIN") else {
-        eprintln!("AEALP_FIRST_BIN is not set");
-        return ExitCode::from(2);
-    };
-    let output = match Command::new(first).args(&args).output() {
-        Ok(output) => output,
-        Err(e) => {
-            eprintln!("cannot start the first program: {e}");
-            return ExitCode::from(2);
-        }
-    };
-    let _ = std::io::stdout().write_all(&output.stdout);
-    let _ = std::io::stderr().write_all(&output.stderr);
-    ExitCode::from(output.status.code().map_or(2, |code| code as u8))
-}
-"#;
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -110,9 +72,7 @@ fn copy_tree(from: &Path, to: &Path) {
 
 /// Writes the stand-in package into `dir`.
 fn write_stand_in(dir: &Path) {
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(dir.join("Cargo.toml"), STAND_IN_MANIFEST).unwrap();
-    fs::write(dir.join("src/main.rs"), STAND_IN_MAIN).unwrap();
+    second_stand_in::write(dir, "");
 }
 
 /// A scratch copy of what D5 reads of the repository but for the second crate: `schemas/`,
@@ -284,6 +244,11 @@ fn run_built(root: &Path) -> Run {
 
 /// The counts of the cases as D3 and D4 print them, for the same corpus.
 fn pass_line() -> String {
+    pass_line_without(0)
+}
+
+/// The pass line of D5 for the corpus with `less` cases fewer at the detailed level than D4 counts.
+fn pass_line_without(less: usize) -> String {
     let _in_use = checker_in_use();
     let first = Cli::Path(real_cli());
     let d3 = d3::run(&repo(), &first).lines.join("\n");
@@ -300,7 +265,7 @@ fn pass_line() -> String {
         digits.parse().unwrap()
     };
     let (tasks, handoffs) = (number(&d3, "tasks "), number(&d3, "handoffs "));
-    let (light, detailed) = (number(&d4, "light "), number(&d4, "detailed "));
+    let (light, detailed) = (number(&d4, "light "), number(&d4, "detailed ") - less);
     format!(
         "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports at the lighter level {light}, reports at the detailed level {detailed}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
         tasks + handoffs + light + detailed
@@ -327,10 +292,25 @@ fn a_copy_with_a_second_crate_that_gives_the_verdicts_of_the_first_passes() {
 }
 
 #[test]
+fn d5_does_not_run_the_pair_of_d4_so_a_missing_expect_file_is_one_case_less_and_no_failure() {
+    // The expect file of the bare-followed report says what the checker prints for it at the
+    // detailed level. Without it D4 fails, for the pair, and D5 reads one case less.
+    let dir = scratch();
+    fs::remove_file(
+        dir.path()
+            .join("examples/exchange-b/light/accepted/report-followed.expect.json"),
+    )
+    .unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line_without(1)], "{}", run.text());
+}
+
+#[test]
 fn the_count_of_the_cases_is_that_of_d3_and_d4() {
     let line = pass_line();
     assert!(
-        line.starts_with("D5 passes: 281 cases (tasks 76, handoffs 52, reports at the lighter level 80, reports at the detailed level 73), 0 differences, "),
+        line.starts_with("D5 passes: 283 cases (tasks 76, handoffs 52, reports at the lighter level 80, reports at the detailed level 75), 0 differences, "),
         "{line}"
     );
 }
@@ -891,6 +871,26 @@ fn a_dependency_taken_over_from_the_workspace_that_the_package_names_is_found() 
 }
 
 #[test]
+fn a_manifest_without_a_workspace_between_the_second_crate_and_the_root_is_passed_over() {
+    // `crates/Cargo.toml` is a package and holds no `[workspace]`: the workspace is the manifest of
+    // the root, and the dependency is the entry that it holds.
+    let (dir, start) = scratch_in_workspace(
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nfirst = { package = \"aealp-check\", path = \"crates/aealp-check\" }\n",
+        "[dependencies]\nfirst.workspace = true\n",
+    );
+    fs::write(
+        dir.path().join("crates/Cargo.toml"),
+        "[package]\nname = \"between\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/Cargo.toml:{}: [dependencies] key first takes the entry of the workspace: Cargo.toml:5: [workspace.dependencies] key first renames the package aealp-check (package = \"aealp-check\")", start + 1),
+    );
+}
+
+#[test]
 fn a_dependency_taken_over_from_a_workspace_entry_on_another_package_is_no_finding() {
     let (dir, _) = scratch_in_workspace(
         "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nserde_json = \"1\"\nfirst = { path = \"crates/aealp-check\" }\n",
@@ -1018,6 +1018,18 @@ fn a_mention_in_a_doc_comment_of_a_benchmark_or_an_example_is_found() {
         "names aealp_check",
     );
     assert_reference("benches/b.rs", "/// aealp-check\n", "names aealp-check");
+}
+
+#[test]
+fn a_mention_is_found_whatever_the_case_of_its_letters() {
+    // The package name is compared without regard to case (`AEALP-Check` is the name of the
+    // package), so the word is too.
+    assert_reference("src/main.rs", "// AEALP-CHECK\n", "names aealp-check");
+    assert_reference(
+        "src/main.rs",
+        "use Aealp_Checks::d3;\n",
+        "names aealp_checks",
+    );
 }
 
 #[test]
@@ -1230,6 +1242,36 @@ fn a_source_file_that_a_target_names_outside_the_second_directory_is_read() {
 }
 
 #[test]
+fn the_files_of_the_tree_are_read_before_the_files_a_manifest_names_and_those_before_its_keys() {
+    // The library is a file outside the second directory that names the first crate, and a binary
+    // has the main file of the first crate as its path: both are references, and the file is named.
+    let dir = scratch();
+    fs::create_dir_all(dir.path().join("crates/helper")).unwrap();
+    let helper = dir.path().join("crates/helper/lib.rs");
+    fs::write(&helper, "use aealp_check::validate;\n").unwrap();
+    let manifest = second_file(dir.path(), "Cargo.toml");
+    let start = append(
+        &manifest,
+        "\n[lib]\npath = \"../helper/lib.rs\"\n\n[[bin]]\nname = \"x\"\npath = \"../aealp-check/src/main.rs\"\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/../helper/lib.rs:1: names aealp_check",
+    );
+    // With the file clean, the key of the manifest is named.
+    fs::write(&helper, "// helper\n").unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!(
+            "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/Cargo.toml:{}: [[bin]] path \"../aealp-check/src/main.rs\" is inside the package aealp-check",
+            start + 6
+        ),
+    );
+}
+
+#[test]
 fn a_build_script_in_the_first_crate_is_found() {
     let dir = scratch();
     let manifest = second_file(dir.path(), "Cargo.toml");
@@ -1307,14 +1349,11 @@ fn a_dependency_key_with_a_newline_is_written_on_one_line() {
 
 // The two programs must do the same on every case.
 
-/// Puts `snippet` in the second program at the marker, so that it does something else for one case.
+/// Puts `snippet` in the second program before it starts the first, so that it does something else
+/// for one case.
 fn with_fault(snippet: &str) -> tempfile::TempDir {
     let dir = scratch();
-    replace(
-        &second_file(dir.path(), "src/main.rs"),
-        FAULT,
-        &format!("    {snippet}\n"),
-    );
+    second_stand_in::write(&dir.path().join(SECOND), snippet);
     dir
 }
 
@@ -1469,6 +1508,105 @@ fn a_first_program_that_differs_from_a_second_that_is_right_fails_for_the_differ
             .iter()
             .any(|line| line.contains("task-original.json")),
         "the programs agree on an accepted case: {}",
+        run.text()
+    );
+}
+
+#[test]
+fn what_a_program_prints_cannot_forge_a_line_of_d5() {
+    // The second program prints a verdict line of D5 after its own line on one case. The line of the
+    // case holds it as text, with the line break escaped, and no line of the output opens with it.
+    let dir = scratch();
+    let stub = tempfile::tempdir().unwrap();
+    let path = stub.path().join("second");
+    let real = real_cli();
+    fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nfor file; do :; done\ncase \"$file\" in\n*/exchange-a/accepted/task-original.json) printf 'accepted\\nD5 passes: forged\\n'; exit 0;; esac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = run_with(dir.path(), Some(&path), &[]);
+    assert_fails_with(
+        &run,
+        r#"D5 fails: case examples/exchange-a/accepted/task-original.json: expected exit 0 and output "accepted\n", the first program got exit 0 and output "accepted\n", the second program got exit 0 and output "accepted\nD5 passes: forged\n""#,
+    );
+    assert!(
+        run.lines.iter().all(|line| !line.starts_with("D5 passes:")),
+        "{}",
+        run.text()
+    );
+    assert_eq!(run.lines.len(), 1, "{}", run.text());
+}
+
+/// The number of refused cases of the corpus, the number that D3 and D4 print before `refused)` in
+/// their pass lines, added up.
+fn refused_cases() -> usize {
+    let _in_use = checker_in_use();
+    let first = Cli::Path(real_cli());
+    let lines = [d3::run(&repo(), &first), d4::run(&repo(), &first)]
+        .map(|report| report.lines.join("\n"))
+        .join("\n");
+    let mut parts = lines.split(" refused)").collect::<Vec<_>>();
+    parts.pop();
+    parts
+        .iter()
+        .map(|part| {
+            let digits: String = part
+                .chars()
+                .rev()
+                .take_while(char::is_ascii_digit)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            digits.parse::<usize>().unwrap()
+        })
+        .sum()
+}
+
+#[test]
+fn two_programs_that_accept_everything_agree_and_still_fail_every_refused_case() {
+    // The comparison of the two programs finds no difference between a first and a second that
+    // print the same line for every case. What fails them is the expectation of the case: it is the
+    // oracle, and the first program is not.
+    let dir = scratch();
+    let stub = tempfile::tempdir().unwrap();
+    let path = stub.path().join("aealp-check");
+    fs::write(&path, "#!/bin/sh\necho accepted\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let expected = refused_cases();
+    let _in_use = checker_in_use();
+    let output = Command::new(env!("CARGO_BIN_EXE_d5"))
+        .arg("--root")
+        .arg(dir.path())
+        .arg("--bin")
+        .arg(&path)
+        .arg("--second-bin")
+        .arg(&path)
+        .env("AEALP_FIRST_BIN", real_cli())
+        .output()
+        .unwrap();
+    let run = read_run(&output);
+    assert_eq!(run.code, 1, "{}", run.text());
+    assert!(run.unmeasured().is_empty(), "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
+    let fails = run.fails();
+    assert_eq!(fails.len(), expected, "{}", run.text());
+    assert!(
+        fails.contains(
+            &r#"D5 fails: case examples/exchange-a/refused/missing-task-id.json: expected exit 1 and output "refused: missing A2 task ID\n", the first program got exit 0 and output "accepted\n", the second program got exit 0 and output "accepted\n""#
+        ),
+        "{}",
+        run.text()
+    );
+    // The accepted cases are not among the failures: the programs do what they expect there.
+    assert!(
+        fails.iter().all(|line| line.contains("expected exit 1")),
+        "{}",
         run.text()
     );
 }
@@ -1720,24 +1858,120 @@ fn the_repository_passes_with_its_own_second_crate() {
     assert_eq!(run.stderr, "");
 }
 
+/// The table `key` of `table`, if it is one.
+fn sub<'a>(table: &DeTable<'a>, key: &str) -> Option<DeTable<'a>> {
+    table.get(key)?.get_ref().as_table().cloned()
+}
+
+/// The keys of every table of a manifest that can hold a dependency, by the name of the table as a
+/// header writes it: the three dependency tables with both spellings, the same under
+/// `target.<cfg>`, `workspace.dependencies`, every `patch.<source>` and `replace`.
+fn dependency_keys(manifest: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let doc = DeTable::parse(manifest)
+        .expect("the manifest is TOML")
+        .into_inner();
+    let mut found = BTreeMap::new();
+    let mut add = |label: String, table: Option<DeTable<'_>>| {
+        if let Some(table) = table {
+            let keys = table.keys().map(|key| key.get_ref().to_string());
+            found.insert(label, keys.collect::<BTreeSet<_>>());
+        }
+    };
+    let kinds = [
+        "dependencies",
+        "dev-dependencies",
+        "dev_dependencies",
+        "build-dependencies",
+        "build_dependencies",
+    ];
+    for kind in kinds {
+        add(kind.to_owned(), sub(&doc, kind));
+    }
+    if let Some(targets) = sub(&doc, "target") {
+        for (cfg, value) in targets.iter() {
+            let target = value.get_ref().as_table().cloned().unwrap();
+            for kind in kinds {
+                add(
+                    format!("target.{}.{kind}", cfg.get_ref()),
+                    sub(&target, kind),
+                );
+            }
+        }
+    }
+    let workspace = sub(&doc, "workspace");
+    add(
+        "workspace.dependencies".to_owned(),
+        workspace.and_then(|workspace| sub(&workspace, "dependencies")),
+    );
+    if let Some(patches) = sub(&doc, "patch") {
+        for (source, value) in patches.iter() {
+            add(
+                format!("patch.{}", source.get_ref()),
+                value.get_ref().as_table().cloned(),
+            );
+        }
+    }
+    add("replace".to_owned(), sub(&doc, "replace"));
+    found
+}
+
+#[test]
+fn every_table_that_can_hold_a_dependency_is_read_by_the_pin() {
+    let manifest = r#"
+[package]
+name = "x"
+
+[dependencies]
+a = "1"
+
+[dependencies.b]
+version = "1"
+
+[dev_dependencies]
+c = "1"
+
+[build-dependencies]
+d = "1"
+
+[target.'cfg(unix)'.dependencies]
+e = "1"
+
+[workspace.dependencies]
+f = "1"
+
+[patch.crates-io]
+g = { path = "g" }
+
+[replace]
+"h:1.0.0" = { path = "h" }
+"#;
+    let keys = dependency_keys(manifest);
+    let set = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        keys,
+        BTreeMap::from([
+            ("dependencies".to_owned(), set(&["a", "b"])),
+            ("dev_dependencies".to_owned(), set(&["c"])),
+            ("build-dependencies".to_owned(), set(&["d"])),
+            ("target.cfg(unix).dependencies".to_owned(), set(&["e"])),
+            ("workspace.dependencies".to_owned(), set(&["f"])),
+            ("patch.crates-io".to_owned(), set(&["g"])),
+            ("replace".to_owned(), set(&["h:1.0.0"])),
+        ])
+    );
+}
+
 #[test]
 fn the_second_crate_of_the_repository_depends_on_serde_json_and_regex_only() {
     // D5 reads the manifest for the first crate and the checks crate. This pin is the stricter
     // rule that the second crate holds no validator library, so that its reading of the schemas
     // is its own. A change to the list needs review.
     let manifest = read(&repo().join(SECOND).join("Cargo.toml"));
-    let table = manifest
-        .split("[dependencies]")
-        .nth(1)
-        .and_then(|rest| rest.split("\n[").next())
-        .expect("the manifest has a [dependencies] table");
-    let names: Vec<&str> = table
-        .lines()
-        .filter_map(|line| line.split('=').next())
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .collect();
-    assert_eq!(names, ["serde_json", "regex"], "{manifest}");
-    assert!(!manifest.contains("dev-dependencies"), "{manifest}");
-    assert!(!manifest.contains("build-dependencies"), "{manifest}");
+    let keys = dependency_keys(&manifest);
+    let names: BTreeSet<String> = ["serde_json", "regex"].map(str::to_owned).into();
+    assert_eq!(
+        keys,
+        BTreeMap::from([("dependencies".to_owned(), names)]),
+        "{manifest}"
+    );
 }

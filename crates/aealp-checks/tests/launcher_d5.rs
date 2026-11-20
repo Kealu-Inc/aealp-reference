@@ -20,97 +20,12 @@ use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use aealp_checks::d3::build_cli;
+mod launcher_support;
+mod second_stand_in;
+use launcher_support::{copy_tree, first_program, repo, run_building, target_dir};
 
 const SECOND: &str = "crates/aealp-second-check";
-
-const STAND_IN_MANIFEST: &str = r#"[package]
-name = "aealp-second-stand-in"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[workspace]
-
-[[bin]]
-name = "aealp-second-stand-in"
-path = "src/main.rs"
-"#;
-
-const STAND_IN_MAIN: &str = r#"//! A second program for the tests of D5. It starts the executable that the variable AEALP_FIRST_BIN
-//! names with its own arguments, and passes the output and the exit code through.
-
-use std::io::Write;
-use std::process::{Command, ExitCode};
-
-fn main() -> ExitCode {
-    let Some(first) = std::env::var_os("AEALP_FIRST_BIN") else {
-        eprintln!("AEALP_FIRST_BIN is not set");
-        return ExitCode::from(2);
-    };
-    let output = match Command::new(first).args(std::env::args_os().skip(1)).output() {
-        Ok(output) => output,
-        Err(e) => {
-            eprintln!("cannot start the first program: {e}");
-            return ExitCode::from(2);
-        }
-    };
-    let _ = std::io::stdout().write_all(&output.stdout);
-    let _ = std::io::stderr().write_all(&output.stderr);
-    ExitCode::from(output.status.code().map_or(2, |code| code as u8))
-}
-"#;
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn target_dir() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target"))
-}
-
-/// Held while a launcher runs with the real `cargo`, which builds programs under `target/`.
-static BUILDING: Mutex<()> = Mutex::new(());
-
-fn building() -> MutexGuard<'static, ()> {
-    BUILDING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// The checker, built once from this workspace and copied to a file of its own. The stand-in starts
-/// the copy, which no `cargo build` replaces.
-fn first_program() -> PathBuf {
-    static COPY: OnceLock<PathBuf> = OnceLock::new();
-    COPY.get_or_init(|| {
-        let _building = building();
-        let built = build_cli(&repo()).expect("the checker builds");
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("launcher-d5");
-        fs::create_dir_all(&dir).unwrap();
-        let copy = dir.join("aealp-check");
-        fs::copy(built, &copy).unwrap();
-        copy
-    })
-    .clone()
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            // fs::copy keeps the permission bits, so the launcher stays executable.
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
 
 /// A scratch copy of everything the launcher needs, without `target/` and `.git/`, and without a
 /// second crate.
@@ -152,25 +67,21 @@ fn scratch_clone() -> tempfile::TempDir {
 /// A scratch copy that has the stand-in where the second crate of the repository stands.
 fn scratch_with_second() -> tempfile::TempDir {
     let dir = scratch_workspace();
-    let second = dir.path().join(SECOND);
-    fs::create_dir_all(second.join("src")).unwrap();
-    fs::write(second.join("Cargo.toml"), STAND_IN_MANIFEST).unwrap();
-    fs::write(second.join("src/main.rs"), STAND_IN_MAIN).unwrap();
+    second_stand_in::write(&dir.path().join(SECOND), "");
     dir
 }
 
 /// Starts the launcher of the copy `root` from the directory `cwd` with the real `cargo`, `args`
 /// after it, and the first program for the stand-in.
 fn run_launcher_with(root: &Path, cwd: &Path, args: &[&Path]) -> Output {
-    let first = first_program();
-    let _building = building();
-    Command::new(root.join("checks/d5"))
-        .args(args)
-        .current_dir(cwd)
-        .env("CARGO_TARGET_DIR", target_dir())
-        .env("AEALP_FIRST_BIN", first)
-        .output()
-        .unwrap()
+    let first = first_program("launcher-d5");
+    run_building(
+        Command::new(root.join("checks/d5"))
+            .args(args)
+            .current_dir(cwd)
+            .env("CARGO_TARGET_DIR", target_dir())
+            .env("AEALP_FIRST_BIN", first),
+    )
 }
 
 fn run_launcher(root: &Path) -> Output {
@@ -376,12 +287,12 @@ fn a_compile_error_in_the_check_makes_the_launcher_exit_2() {
 fn a_compile_error_in_the_check_makes_the_launcher_exit_2_under_sh_e() {
     // With -e, a cargo that exits 101 must not end the launcher before it prints its line.
     let dir = scratch_with_a_check_that_does_not_compile();
-    let output = Command::new("sh")
-        .arg("-e")
-        .arg(dir.path().join("checks/d5"))
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(
+        Command::new("sh")
+            .arg("-e")
+            .arg(dir.path().join("checks/d5"))
+            .env("CARGO_TARGET_DIR", target_dir()),
+    );
     assert_a_compile_error_is_unmeasured(&output);
 }
 
@@ -1293,7 +1204,7 @@ fn the_launcher_prints_the_pass_line_with_the_four_readings_and_exits_0() {
         .find(|line| line.starts_with("D5 passes: "))
         .expect("a pass line");
     assert!(
-        line.starts_with("D5 passes: 281 cases (tasks 76, handoffs 52, reports at the lighter level 80, reports at the detailed level 73), 0 differences, "),
+        line.starts_with("D5 passes: 283 cases (tasks 76, handoffs 52, reports at the lighter level 80, reports at the detailed level 75), 0 differences, "),
         "{line}"
     );
     assert!(

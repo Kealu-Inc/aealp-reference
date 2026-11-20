@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use aealp_checks::pins::{
-    disagreements, load_cases, read_declared, report, sweep, Declared, Mutation, Row, FILE,
+    disagreements, load_cases, read_declared, report, sweep, Declared, Dir, Mutation, Row, FILE,
 };
 use serde_json::{json, Value};
 
@@ -94,6 +94,8 @@ fn the_classes_that_d2_would_not_notice_are_pinned_by_cases_of_d3() {
         .iter()
         .filter(|row| row.survives_d2 && !is_b(&row.class.id))
         .collect();
+    // A floor and not a count: the classes change with the schemas. The sweep that stops reading
+    // the schemas gives a number far below it, and the loop below would then pass over nothing.
     assert!(survivors.len() >= 50, "{}", survivors.len());
     let unpinned: Vec<&str> = survivors
         .iter()
@@ -237,6 +239,7 @@ fn the_classes_are_the_deletion_of_a_keyword_and_the_removal_of_an_enumeration_v
         .filter(|row| row.class.mutation == Mutation::Delete)
         .count();
     let drops = rows.len() - deletions;
+    // Floors and not counts, for the reason given at the first of them in this file.
     assert!(deletions > 100 && drops >= 10, "{deletions} {drops}");
     for row in rows {
         match &row.class.mutation {
@@ -408,10 +411,12 @@ fn cases_are_read_from_the_three_directories_of_each_exchange() {
     };
     assert_eq!(in_dir("a", "accepted"), 2);
     assert_eq!(in_dir("a", "refused"), 35);
-    assert_eq!(in_dir("b", "refused"), 30);
+    assert_eq!(in_dir("b", "refused"), 31);
     assert_eq!(in_dir("c", "refused"), 40);
+    // Floors, which the changed cases of A and C may grow past: the files that pin a class are
+    // added with the keyword that it is about. The counts of the other directories are exact.
     assert!(in_dir("a", "changed") > 30 && in_dir("c", "changed") > 5);
-    assert_eq!(in_dir("b", "changed"), 40);
+    assert_eq!(in_dir("b", "changed"), 41);
     // The lighter level of a report has its own three directories.
     assert_eq!(in_dir("b", "light/accepted"), 2 + 1);
     assert_eq!(in_dir("b", "light/refused"), 26);
@@ -424,7 +429,7 @@ fn cases_are_read_from_the_three_directories_of_each_exchange() {
     assert_eq!(refused.expect_pointer.as_deref(), Some("/task_id"));
     assert!(cases
         .iter()
-        .filter(|case| case.dir != "refused")
+        .filter(|case| !matches!(case.dir, Dir::Refused | Dir::LightRefused))
         .all(|case| case.expect_pointer.is_none()));
 }
 
@@ -476,11 +481,20 @@ fn a_report_is_read_at_the_level_that_d4_reads_it_at() {
         .iter()
         .filter(|case| case.exchange != aealp_check::Exchange::B)
         .all(|case| case.level == Level::Detailed));
-    // D2 reads the detailed level only, so a case of the lighter level is no case for it.
+    // The refused cases of the lighter level carry the pointer of their expect file too, and D2,
+    // which reads the detailed level only, takes no case of the lighter level.
+    let light_refused: Vec<_> = cases
+        .iter()
+        .filter(|case| case.dir == Dir::LightRefused)
+        .collect();
+    assert_eq!(light_refused.len(), 26);
+    assert!(light_refused
+        .iter()
+        .all(|case| case.expect_pointer.is_some()));
     assert!(cases
         .iter()
-        .filter(|case| case.dir.starts_with("light/"))
-        .all(|case| case.expect_pointer.is_none()));
+        .filter(|case| case.dir.is_light())
+        .all(|case| case.level == Level::Light || case.dir == Dir::LightAccepted));
 }
 
 #[test]
@@ -579,4 +593,10 @@ fn the_program_prints_the_report_and_exits_with_whether_the_list_is_true() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
+    let out = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        out.lines().nth(1),
+        Some("unmeasured: unknown argument \"--nope\"; the options are --root <dir> and --classes"),
+        "{out}"
+    );
 }

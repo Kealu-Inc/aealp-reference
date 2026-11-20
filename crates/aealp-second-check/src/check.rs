@@ -54,3 +54,6 @@ pub fn judge(record: &Value, exchange: Exchange, level: Level) -> Result<Verdict
         Verdict::Refused(lines)
     })
 }
+
+#[cfg(test)]
+mod tests;

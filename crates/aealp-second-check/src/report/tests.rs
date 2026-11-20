@@ -104,7 +104,13 @@ fn an_item_below_one_that_is_only_wrong_is_still_printed() {
         violation(&["lineage"], wrong(Reason::ForbiddenValue)),
         violation(&["lineage", "prior_evidence_refs"], Finding::Missing),
     ];
-    assert_eq!(lines(found, &names()).len(), 2);
+    assert_eq!(
+        lines(found, &names()),
+        vec![
+            "refused: invalid A8 lineage: is a value that the schema forbids",
+            "refused: missing A8 lineage: prior evidence"
+        ]
+    );
 }
 
 #[test]
@@ -113,7 +119,13 @@ fn a_sibling_of_a_missing_item_is_printed() {
         violation(&["lineage"], Finding::Missing),
         violation(&["task_id"], Finding::Empty),
     ];
-    assert_eq!(lines(found, &names()).len(), 2);
+    assert_eq!(
+        lines(found, &names()),
+        vec![
+            "refused: missing A8 lineage",
+            "refused: missing A2 task ID (empty)"
+        ]
+    );
 }
 
 #[test]
@@ -197,7 +209,13 @@ fn entries_with_the_same_name_and_different_faults_give_a_line_each() {
         violation(&["requirements", "0", "text"], wrong(pattern())),
         violation(&["requirements", "1", "text"], Finding::Missing),
     ];
-    assert_eq!(lines(found, &names()).len(), 2);
+    assert_eq!(
+        lines(found, &names()),
+        vec![
+            "refused: invalid A6 requirements: text: does not match the pattern \\S",
+            "refused: missing A6 requirements: text"
+        ]
+    );
 }
 
 #[test]

@@ -1,0 +1,53 @@
+{
+  "record_id": "rec-b-0001",
+  "task_id": "task-0001",
+  "run_id": "run-0001",
+  "attempt_id": "attempt-1",
+  "policy_addressed": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "issuer": {
+    "party_id": "agent-writer-1",
+    "relationship": "performer"
+  },
+  "input_artifacts": [
+    {
+      "artifact_id": "artifact-merged-prs",
+      "digest": "sha256:58331a39617456d9cf366d05811c65a37f4cd369d55040d274b5fc3c4d7c7a30"
+    }
+  ],
+  "output_artifacts": [
+    {
+      "artifact_id": "artifact-changelog",
+      "digest": "sha256:26404bf8ef52f7094ef8ef40933bc8d2bc1b78d9dc892b5262d55bf7fe597766"
+    }
+  ],
+  "requirement_statuses": [
+    {
+      "requirement_id": "req-1",
+      "status": "met",
+      "assigned_by": "agent-writer-1",
+      "basis": "Each merged pull request has one entry in the changelog."
+    },
+    {
+      "requirement_id": "req-2",
+      "status": "not_evaluated",
+      "basis": "Pull requests merged after 09:00Z were not considered."
+    }
+  ],
+  "method": "The merged pull requests were listed and each was entered in the changelog.",
+  "supporting_record_refs": [
+    "rec-support-0001"
+  ],
+  "timestamps": {
+    "started_at": "2026-11-19T09:00:00Z",
+    "completed_at": "2026-11-19T09:20:00Z",
+    "issued_at": "2026-11-19T09:21:00Z"
+  },
+  "exceptions_and_limitations": [
+    "Pull requests merged after 09:00Z were not considered."
+  ],
+  "parent_evidence_refs": [],
+  "input_evidence_refs": []
+}

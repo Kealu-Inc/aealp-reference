@@ -4,7 +4,7 @@
 mod common;
 
 use std::ffi::OsString;
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
 
 use common::{repository_root, run, scratch_file, stderr_of, stdout_of};
 
@@ -234,4 +234,39 @@ fn a_refusal_prints_nothing_on_standard_error() {
     let output = run(&["--exchange", "b", &bare_followed_report()]);
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr_of(&output).is_empty());
+}
+
+/// A pipe that nothing reads: the first write to it fails with a broken pipe.
+fn pipe_with_no_reader() -> std::io::PipeWriter {
+    let (reader, writer) = std::io::pipe().expect("a pipe can be made");
+    drop(reader);
+    writer
+}
+
+#[test]
+fn a_verdict_that_cannot_be_written_is_an_error_and_exits_2() {
+    let output = Command::new(common::BINARY)
+        .args(["--exchange", "a", &accepted_task()])
+        .stdout(Stdio::from(pipe_with_no_reader()))
+        .output()
+        .expect("the program under test starts");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let message = stderr_of(&output);
+    assert!(
+        message.starts_with("error: The result cannot be written: "),
+        "standard error is {message:?}"
+    );
+    assert_eq!(message.lines().count(), 1, "{message:?}");
+}
+
+#[test]
+fn an_error_that_cannot_be_reported_still_exits_2_and_leaves_standard_output_empty() {
+    let output = Command::new(common::BINARY)
+        .arg("--exchange")
+        .stderr(Stdio::from(pipe_with_no_reader()))
+        .output()
+        .expect("the program under test starts");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
 }

@@ -130,12 +130,12 @@ fn level_dir(root: &Path, level: Level, kind: &str) -> PathBuf {
 
 /// The number of `<name>.json` files of a directory, not counting `<name>.expect.json`.
 fn count_cases(dir: &Path) -> usize {
-    fs::read_dir(dir).map_or(0, |entries| {
-        entries
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".json") && !name.ends_with(".expect.json"))
-            .count()
-    })
+    // A directory that cannot be read is a failure of the test, not a count of 0.
+    fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".json") && !name.ends_with(".expect.json"))
+        .count()
 }
 
 /// How many of the verdicts of the expect files of a directory are `accepted`, and how many are
@@ -195,13 +195,18 @@ fn the_repository_passes_and_counts_every_case_of_each_level() {
     assert_eq!(report.lines, [pass_line()]);
     // The examples of D2 are all in the detailed level, and the changed cases come on top. The
     // lighter level has its own accepted reports, and reads those of the detailed level too.
+    // The counts of the files, which `pass_line` also derives, are these: a case that is added or
+    // lost changes them, and this test with them.
+    assert_eq!(counts(Level::Light), (8, 72));
+    assert_eq!(counts(Level::Detailed), (5, 70));
+}
+
+/// The number of lines that D4 fails with when a checker is wrong on every case: one for each case
+/// of each level, and one for each of the two runs of the bare-followed pair.
+fn every_case_and_the_pair() -> usize {
     let (la, lr) = counts(Level::Light);
     let (da, dr) = counts(Level::Detailed);
-    assert!(da >= 4 && dr >= 69, "{da} {dr}");
-    assert!(la >= 8 && lr >= 71, "{la} {lr}");
-    // Both levels have a refusal case for the status item, and a bare followed in each count.
-    let line = pass_line();
-    assert!(line.contains("light ") && line.contains("detailed "));
+    la + lr + da + dr + 2
 }
 
 #[test]
@@ -389,6 +394,59 @@ fn who_assigned_a_status_and_the_basis_have_a_refusal_case_at_the_detailed_level
         // The lighter level has no such case and asks for none: the item is optional there.
         assert!(!text(&report).contains("light"), "{}", text(&report));
     }
+}
+
+/// Copies every report below `dir`, a directory below `root`, to the same path below `side`, with
+/// its `requirement_statuses` cut to the first entry: what a checker sees that reads the first
+/// entry of the list only.
+fn copy_with_the_first_status_only(root: &Path, dir: &Path, side: &Path) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            copy_with_the_first_status_only(root, &path, side);
+            continue;
+        }
+        let name = path.to_string_lossy().into_owned();
+        if !name.ends_with(".json") || name.ends_with(".expect.json") {
+            continue;
+        }
+        let mut report = read_json(&path);
+        if let Some(statuses) = report
+            .get_mut("requirement_statuses")
+            .and_then(Value::as_array_mut)
+        {
+            statuses.truncate(1);
+        }
+        let copy = side.join(path.strip_prefix(root).unwrap());
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        write_json(&copy, &report);
+    }
+}
+
+#[test]
+fn a_checker_that_reads_the_first_status_only_fails_on_the_case_that_removes_an_item_of_the_second()
+{
+    let dir = scratch();
+    let side = tempfile::tempdir().unwrap();
+    copy_with_the_first_status_only(dir.path(), &dir.path().join(B), side.path());
+    // The stand-in starts the real checker on the copy of the case in `side`.
+    let body = format!(
+        "case \"$5\" in\n{root}/*) file={side}/${{5#{root}/}};;\n*) file=$5;;\nesac\nexec {{real}} \"$1\" \"$2\" \"$3\" \"$4\" \"$file\"",
+        root = dir.path().display(),
+        side = side.path().display()
+    );
+    let report = run_with(dir.path(), &body);
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failures(&report),
+        ["D4 fails: case examples/exchange-b/refused/missing-requirement-statuses-1-assigned-by.json at the detailed level: expected exit 1 and output \"refused: missing B5 status for each requirement: assigned by\\n\", got exit 0 and output \"accepted\\n\""],
+        "{}",
+        text(&report)
+    );
+    // The real checker reads every entry, and the same corpus passes.
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+    assert_eq!(report.lines, [pass_line()]);
 }
 
 #[test]
@@ -725,7 +783,12 @@ fn a_checker_that_prints_nothing_or_always_refuses_fails() {
     ] {
         let report = run_with(dir.path(), body);
         assert_eq!(report.exit_code, 1, "{body}: {}", text(&report));
-        assert!(failures(&report).len() > 70, "{body}: {}", text(&report));
+        assert_eq!(
+            failures(&report).len(),
+            every_case_and_the_pair(),
+            "{body}: {}",
+            text(&report)
+        );
         assert!(!text(&report).contains("D4 passes:"), "{body}");
     }
 }
@@ -806,6 +869,25 @@ fn a_checker_that_accepts_one_record_at_one_level_fails_for_that_case_at_that_le
 }
 
 #[test]
+fn a_checker_that_reads_followed_false_at_the_detailed_level_as_it_does_at_the_lighter_one_fails() {
+    // The detailed level does not read `followed`: complete statuses beside `followed: false` are
+    // accepted there and refused at the lighter level, which is why the levels are not nested.
+    let dir = scratch();
+    let report = run_with(
+        dir.path(),
+        "case \"$4:$5\" in\ndetailed:*/exchange-b/changed/followed-false-beside-statuses.json) echo 'refused: invalid B5 status for each requirement: bare confirmation of the lighter level: expected the value true'; exit 1;; esac\nexec {real} \"$@\"",
+    );
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    let found = failures(&report);
+    assert_eq!(found.len(), 1, "{}", text(&report));
+    assert!(
+        found[0].starts_with("D4 fails: case examples/exchange-b/changed/followed-false-beside-statuses.json at the detailed level: expected exit 0 and output \"accepted\\n\", got exit 1"),
+        "{}",
+        found[0]
+    );
+}
+
+#[test]
 fn an_accepted_report_of_the_detailed_level_is_read_at_the_lighter_level_too() {
     // A checker that refuses it at the lighter level only: one failure, at that level.
     let dir = scratch();
@@ -856,7 +938,12 @@ fn what_the_checker_prints_beyond_the_line_fails() {
     ] {
         let report = run_with(dir.path(), body);
         assert_eq!(report.exit_code, 1, "{why}: {}", text(&report));
-        assert!(failures(&report).len() > 140, "{why}: {}", text(&report));
+        assert_eq!(
+            failures(&report).len(),
+            every_case_and_the_pair(),
+            "{why}: {}",
+            text(&report)
+        );
     }
     let report = run_with(dir.path(), "{real} \"$@\"\nrc=$?\necho oops >&2\nexit $rc");
     assert!(failures(&report)[0].contains("and error output \"oops\\n\""));
@@ -1635,6 +1722,24 @@ fn a_failure_decides_the_exit_code_over_a_checker_that_cannot_start() {
         "D4 fails: no refusal case for /task_id (B1 task ID) in exchange B at the light level"
     ));
     assert!(text(&report).contains("unmeasured: cannot run the checker "));
+}
+
+#[test]
+fn a_repository_without_its_directories_does_not_build_the_checker() {
+    // The workspace that would be built holds no manifest, so a build would say so as a second
+    // reason: only the directories that cannot be read are said.
+    let dir = scratch();
+    fs::remove_dir_all(dir.path().join("examples")).unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let report = run(dir.path(), &Cli::Build(empty.path().to_owned()));
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_eq!(report.lines.len(), 1, "{}", text(&report));
+    assert!(
+        report.lines[0].starts_with("unmeasured: cannot read ")
+            && report.lines[0].ends_with("/examples: no such directory"),
+        "{}",
+        text(&report)
+    );
 }
 
 #[test]

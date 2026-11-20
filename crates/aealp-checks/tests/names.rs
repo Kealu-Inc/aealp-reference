@@ -267,6 +267,21 @@ fn case_dirs(exchange: Exchange, kind: &str) -> Vec<PathBuf> {
     dirs
 }
 
+/// The number of cases, the `<name>.json` files that are no expect file, in the directories of
+/// `kind` of `exchanges`.
+fn cases_of(exchanges: &[Exchange], kind: &str) -> usize {
+    exchanges
+        .iter()
+        .flat_map(|exchange| case_dirs(*exchange, kind))
+        .flat_map(|dir| fs::read_dir(dir).unwrap())
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            let name = name.to_string_lossy();
+            name.ends_with(".json") && !name.ends_with(".expect.json")
+        })
+        .count()
+}
+
 #[test]
 fn the_expect_files_of_the_refused_examples_carry_the_names_that_the_validator_prints() {
     let mut checked = 0;
@@ -290,7 +305,8 @@ fn the_expect_files_of_the_refused_examples_carry_the_names_that_the_validator_p
             checked += 1;
         }
     }
-    assert!(checked >= 130, "{checked}");
+    // Every refused case has an expect file that names an item.
+    assert_eq!(checked, cases_of(&Exchange::ALL, "refused"));
 }
 
 /// Every name that the lists give to an item of `exchange`.
@@ -309,11 +325,53 @@ fn labels(exchange: Exchange) -> BTreeSet<String> {
         .collect()
 }
 
+/// The pointers that the lists of exchanges A and C of `file` both hold, and those of them that the
+/// two lists name differently.
+fn shared_by_a_and_c(file: &str) -> (usize, Vec<String>) {
+    let doc = read_json(&repo().join("checks").join(file));
+    let items = |letter: &str| -> BTreeMap<String, String> {
+        doc["exchanges"][letter]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| {
+                (
+                    entry["pointer"].as_str().unwrap().to_owned(),
+                    entry["item"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let (a, c) = (items("A"), items("C"));
+    let shared: Vec<&String> = a
+        .keys()
+        .filter(|pointer| c.contains_key(*pointer))
+        .collect();
+    let different = shared
+        .iter()
+        .filter(|pointer| a[**pointer] != c[**pointer])
+        .map(|pointer| (*pointer).clone())
+        .collect();
+    (shared.len(), different)
+}
+
+#[test]
+fn a_pointer_that_the_lists_of_a_and_of_c_both_hold_has_one_name_but_the_derivation() {
+    // A handoff is a task, so the fields of A are the fields of C and are named alike. The
+    // derivation is the one field that a handoff states otherwise: it is derived or delegated.
+    assert_eq!(shared_by_a_and_c("site-items.json"), (20, vec![]));
+    assert_eq!(
+        shared_by_a_and_c("chosen-items.json"),
+        (17, vec!["/derivation".to_owned()])
+    );
+}
+
 #[test]
 fn the_expect_files_of_the_changed_cases_name_an_item_of_the_lists() {
     // The item of a changed case is the item that the line names, which can be another field than
     // the one that was changed: the field that the change made missing, or an entry of a list.
     let mut checked = 0;
+    let mut accepted = 0;
     for exchange in Exchange::ALL {
         let known = labels(exchange);
         for entry in case_dirs(exchange, "changed")
@@ -326,7 +384,10 @@ fn the_expect_files_of_the_changed_cases_name_an_item_of_the_lists() {
             }
             let expect = read_json(&path);
             match expect["item"].as_str() {
-                None => assert_eq!(expect["verdict"], "accepted", "{}", path.display()),
+                None => {
+                    assert_eq!(expect["verdict"], "accepted", "{}", path.display());
+                    accepted += 1;
+                }
                 Some(item) => {
                     let whole_record = item == "(record)" && expect["pointer"] == "";
                     assert!(
@@ -339,7 +400,12 @@ fn the_expect_files_of_the_changed_cases_name_an_item_of_the_lists() {
             }
         }
     }
-    assert!(checked >= 120, "{checked}");
+    // Every changed case has an expect file, and a verdict of accepted names no item.
+    assert_eq!(
+        checked + accepted,
+        cases_of(&Exchange::ALL, "changed"),
+        "{checked} named, {accepted} accepted"
+    );
 }
 
 #[test]
@@ -348,12 +414,19 @@ fn the_expect_file_of_a_report_that_is_read_at_the_detailed_level_names_an_item_
     // what the command prints for it at the detailed level.
     let dir = repo().join("examples/exchange-b/light/accepted");
     let mut checked = 0;
+    let mut accepted = 0;
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if !path.to_string_lossy().ends_with(".expect.json") {
             continue;
         }
         let expect = read_json(&path);
+        // D4 takes `accepted` there too: the report is then accepted at the detailed level, and
+        // names no item.
+        if expect["verdict"] == "accepted" {
+            accepted += 1;
+            continue;
+        }
         assert_eq!(expect["verdict"], "missing", "{}", path.display());
         assert!(
             labels(Exchange::B).contains(expect["item"].as_str().unwrap()),
@@ -366,5 +439,6 @@ fn the_expect_file_of_a_report_that_is_read_at_the_detailed_level_names_an_item_
         );
         checked += 1;
     }
-    assert_eq!(checked, 1);
+    // The reports that are read at the detailed level are the ones that have an expect file.
+    assert_eq!((checked, accepted), (1, 0));
 }

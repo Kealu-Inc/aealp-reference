@@ -1,10 +1,12 @@
 //! Repository checks of a checker for records of the AEALP exchanges (version 0.1, Proposed). Each
-//! check is one binary under `src/bin/`, started by a shell launcher under `checks/`: [`d2`] runs
-//! the validator over the examples, [`d3`] runs its command line over the cases of exchanges A and
-//! C, and [`d4`] does the same for the reports of exchange B at both levels. [`d5`] runs a second
-//! program, written apart from the first, over the same cases and compares its verdicts with the
-//! checker's. [`pins`] measures which value-level constraints of the schemas those cases pin, and
-//! the program `pins` prints it.
+//! check is one binary under `src/bin/`. The checks D2 to D5 are started by a shell launcher under
+//! `checks/`: [`d2`] runs the validator over the examples, [`d3`] runs its command line over the
+//! cases of exchanges A and C, and [`d4`] does the same for the reports of exchange B at both
+//! levels. [`d5`] runs a second program, written apart from the first, over the same cases and
+//! compares its verdicts with the checker's. [`d6`] runs the installer of the skill through
+//! `install.sh` under an empty home, and its binary `d6-install` has no launcher under `checks/`.
+//! [`pins`] measures which value-level constraints of the schemas those cases pin, and the program
+//! `pins` prints it.
 
 pub mod d2;
 pub mod d3;
@@ -12,6 +14,7 @@ pub mod d4;
 pub mod d5;
 pub mod d6;
 pub mod pins;
+mod pointer;
 pub mod required;
 pub mod sha256;
 pub mod site;

@@ -81,7 +81,8 @@ impl Exchange {
     pub fn schema_file_at(self, level: Level) -> &'static str {
         match (self, level) {
             (Exchange::B, Level::Light) => "exchange-b-report-light.schema.json",
-            _ => self.schema_file(),
+            (Exchange::A | Exchange::B | Exchange::C, Level::Detailed)
+            | (Exchange::A | Exchange::C, Level::Light) => self.schema_file(),
         }
     }
 
@@ -323,7 +324,8 @@ impl Checker {
                     }]);
                 }
             },
-            _ => &self.validators[exchange.index()],
+            (Exchange::A | Exchange::B | Exchange::C, Level::Detailed)
+            | (Exchange::A | Exchange::C, Level::Light) => &self.validators[exchange.index()],
         };
         let mut violations: Vec<Violation> =
             validator.iter_errors(instance).map(violation).collect();

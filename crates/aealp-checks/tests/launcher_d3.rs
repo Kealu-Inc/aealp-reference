@@ -4,37 +4,20 @@
 //!
 //! Each failing mode runs in a scratch copy of the workspace, never in the repository itself.
 //! The scratch copies build into the target directory of this workspace, so that the registry
-//! crates are not built again. The cases that need no build put a `cargo` of their own first in
-//! the `PATH`: a script that prints what the case needs and exits with the status it needs.
+//! crates are not built again. `cargo build` replaces the file of a program under `target/` each time
+//! it runs, and the file is gone for a moment: the tests that start the launcher with the real
+//! `cargo` hold a lock (`launcher_support`), so that no launcher starts a program while another
+//! builds it, and the tests that read the launcher and not the build give it a copy of the checker
+//! that no build replaces. The cases that need no build put a `cargo` of their own first in the
+//! `PATH`: a script that prints what the case needs and exits with the status it needs.
 
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn target_dir() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target"))
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            // fs::copy keeps the permission bits, so the launcher stays executable.
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
+mod launcher_support;
+use launcher_support::{copy_tree, first_program, repo, run_building, target_dir};
 
 /// A scratch copy of everything the launcher needs, without `target/` and `.git/`.
 fn scratch_workspace() -> tempfile::TempDir {
@@ -51,7 +34,19 @@ fn scratch_workspace() -> tempfile::TempDir {
 fn run_launcher(root: &Path) -> Output {
     let mut command = Command::new(root.join("checks/d3"));
     command.env("CARGO_TARGET_DIR", target_dir());
-    command.output().unwrap()
+    run_building(&mut command)
+}
+
+/// The launcher of `root`, given the copy of the checker that no build replaces, so that the program
+/// of D3 neither builds the checker nor starts the file of it under `target/`. The tests that read
+/// the launcher and not the build use it.
+fn launcher_with_the_copy(root: &Path) -> Command {
+    let mut command = Command::new(root.join("checks/d3"));
+    command
+        .arg("--bin")
+        .arg(first_program("launcher-d3"))
+        .env("CARGO_TARGET_DIR", target_dir());
+    command
 }
 
 fn stdout(output: &Output) -> String {
@@ -210,22 +205,18 @@ fn a_compile_error_in_the_check_makes_the_launcher_exit_2() {
 fn a_compile_error_in_the_check_makes_the_launcher_exit_2_under_sh_e() {
     // With -e, a cargo that exits 101 must not end the launcher before it prints its line.
     let dir = scratch_with_a_check_that_does_not_compile();
-    let output = Command::new("sh")
-        .arg("-e")
-        .arg(dir.path().join("checks/d3"))
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(
+        Command::new("sh")
+            .arg("-e")
+            .arg(dir.path().join("checks/d3"))
+            .env("CARGO_TARGET_DIR", target_dir()),
+    );
     assert_a_compile_error_is_unmeasured(&output);
 }
 
 #[test]
 fn the_launcher_runs_from_any_current_directory() {
-    let output = Command::new(repo().join("checks/d3"))
-        .current_dir(std::env::temp_dir())
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(launcher_with_the_copy(&repo()).current_dir(std::env::temp_dir()));
     assert_eq!(code(&output), 0, "{}{}", stdout(&output), stderr(&output));
     assert!(
         stdout(&output).contains("D3 passes: "),
@@ -978,7 +969,7 @@ fn a_clone_whose_checker_does_not_compile_is_unmeasured_through_its_own_launcher
         !out.contains("cargo exited"),
         "the status of the program of D3 is its own, 2: {out}"
     );
-    let output = run_launcher(&repo());
+    let output = run_building(&mut launcher_with_the_copy(&repo()));
     assert_eq!(code(&output), 0, "{}{}", stdout(&output), stderr(&output));
 }
 
@@ -988,12 +979,12 @@ fn a_launcher_given_a_checker_that_prints_accepted_for_everything_exits_1() {
     let stub = dir.path().join("aealp-check");
     fs::write(&stub, "#!/bin/sh\necho accepted\n").unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
-    let output = Command::new(repo().join("checks/d3"))
-        .arg("--bin")
-        .arg(&stub)
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(
+        Command::new(repo().join("checks/d3"))
+            .arg("--bin")
+            .arg(&stub)
+            .env("CARGO_TARGET_DIR", target_dir()),
+    );
     let out = stdout(&output);
     assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
     assert!(
@@ -1012,11 +1003,11 @@ fn a_launcher_of_another_clone_measures_that_clone_and_not_the_one_that_starts_i
     let refused = dir.path().join("examples/exchange-c/refused");
     fs::remove_file(refused.join("missing-lineage.json")).unwrap();
     fs::remove_file(refused.join("missing-lineage.expect.json")).unwrap();
-    let output = Command::new(dir.path().join("checks/d3"))
-        .current_dir(repo())
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(
+        Command::new(dir.path().join("checks/d3"))
+            .current_dir(repo())
+            .env("CARGO_TARGET_DIR", target_dir()),
+    );
     let out = stdout(&output);
     assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
     assert!(
@@ -1024,10 +1015,39 @@ fn a_launcher_of_another_clone_measures_that_clone_and_not_the_one_that_starts_i
         "{out}"
     );
     // The launcher of this repository, started from inside the copy, measures this repository.
-    let output = Command::new(repo().join("checks/d3"))
-        .current_dir(dir.path())
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(launcher_with_the_copy(&repo()).current_dir(dir.path()));
     assert_eq!(code(&output), 0, "{}{}", stdout(&output), stderr(&output));
+}
+
+// The lock of `launcher_support`, which D3, D4 and D5 take for the launchers that build.
+
+#[test]
+fn launchers_that_build_do_not_run_at_the_same_time() {
+    // Each command logs `start`, waits and logs `end`. With the lock the log reads start, end,
+    // start, end, ...; a command that runs beside another logs its `start` before the other's `end`.
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let script = format!(
+        "echo start >>'{path}'; sleep 0.2; echo end >>'{path}'",
+        path = log.path().display()
+    );
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let script = script.clone();
+            std::thread::spawn(move || {
+                run_building(Command::new("sh").arg("-c").arg(script));
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let lines: Vec<String> = fs::read_to_string(log.path())
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        lines,
+        ["start", "end", "start", "end", "start", "end", "start", "end"]
+    );
 }

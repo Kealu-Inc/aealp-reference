@@ -60,6 +60,7 @@
 //! directories hold the cases of one exchange, and at which level the binary is started on them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -212,6 +213,14 @@ pub(crate) struct Measured {
     pub(crate) accepted: BTreeMap<String, Value>,
 }
 
+impl Measured {
+    /// The directory `dir` of accepted cases with its listing, or `None` when the corpus has no
+    /// such directory.
+    pub(crate) fn listing_of(&self, dir: &Path) -> Option<&(PathBuf, Listing)> {
+        self.listings.iter().find(|(listed, _)| listed == dir)
+    }
+}
+
 /// Runs D3 on the repository at `root`, with the binary `cli`.
 pub fn run(root: &Path, cli: &Cli) -> Report {
     let mut found = Findings::default();
@@ -261,20 +270,26 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
 /// itself: without `--manifest-path` cargo takes the nearest one in a parent directory, so a
 /// directory with no manifest that lies inside another clone would build that clone's command.
 pub fn build_cli(workspace: &Path) -> Result<PathBuf, String> {
+    let args = [
+        "-p",
+        "aealp-check",
+        "--bin",
+        "aealp-check",
+        "--manifest-path",
+        "Cargo.toml",
+    ]
+    .map(OsStr::new);
+    build_artifact(workspace, &args, "aealp-check")
+}
+
+/// Runs `cargo build -q --message-format=json` with `args` in `dir` and returns the path of the
+/// executable of the binary target `name`: the `compiler-artifact` message of cargo names it.
+pub(crate) fn build_artifact(dir: &Path, args: &[&OsStr], name: &str) -> Result<PathBuf, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(&cargo)
-        .args([
-            "build",
-            "-q",
-            "-p",
-            "aealp-check",
-            "--bin",
-            "aealp-check",
-            "--message-format=json",
-            "--manifest-path",
-            "Cargo.toml",
-        ])
-        .current_dir(workspace)
+        .args(["build", "-q", "--message-format=json"])
+        .args(args)
+        .current_dir(dir)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
@@ -295,16 +310,16 @@ pub fn build_cli(workspace: &Path) -> Result<PathBuf, String> {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let is_checker = message["reason"] == "compiler-artifact"
-            && message["target"]["name"] == "aealp-check"
+        let is_wanted = message["reason"] == "compiler-artifact"
+            && message["target"]["name"] == name
             && message["target"]["kind"]
                 .as_array()
                 .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"));
-        if let (true, Some(path)) = (is_checker, message["executable"].as_str()) {
+        if let (true, Some(path)) = (is_wanted, message["executable"].as_str()) {
             found = Some(PathBuf::from(path));
         }
     }
-    found.ok_or_else(|| "cargo build named no executable for aealp-check".to_owned())
+    found.ok_or_else(|| format!("cargo build named no executable for {name}"))
 }
 
 fn measure(
@@ -359,17 +374,70 @@ pub(crate) fn measure_corpus(
     tally: &mut Tally,
     cases: &mut Vec<Case>,
 ) -> Option<Measured> {
-    let exchange = corpus.exchange;
-    let name = &corpus.name;
+    let Listed {
+        accepted: listings,
+        refused: refused_list,
+        changed: changed_list,
+    } = list_corpus(root, corpus, found)?;
+    if listings
+        .iter()
+        .all(|(_, listing)| listing.examples.is_empty())
+    {
+        if let Some((dir, _)) = listings.first() {
+            found.failures.push(format!(
+                "{} has no accepted cases ({})",
+                corpus.name,
+                rel(root, dir)
+            ));
+        }
+    }
+    let mut reading = Reading {
+        root,
+        corpus,
+        found,
+        tally,
+        cases,
+        accepted: BTreeMap::new(),
+        unusable: BTreeSet::new(),
+        removed: BTreeSet::new(),
+        expect_unreadable: false,
+        refused_cases: 0,
+    };
+    reading.read_accepted(&listings);
+    // The refused cases that D2 reads, and the cases that only D3 and D4 read.
+    reading.read_directory(&refused_list, &corpus.refused, false);
+    reading.read_directory(&changed_list, &corpus.changed, true);
+    if reading.refused_cases == 0 {
+        reading.found.failures.push(format!(
+            "{} has no refused cases ({})",
+            corpus.name,
+            rel(root, &corpus.refused)
+        ));
+    }
+    reading.check_coverage();
+    Some(Measured {
+        listings,
+        accepted: reading.accepted,
+    })
+}
+
+/// The listings of the directories of a corpus.
+struct Listed {
+    /// Each directory of accepted cases with its listing.
+    accepted: Vec<(PathBuf, Listing)>,
+    refused: Listing,
+    changed: Listing,
+}
+
+/// Lists the directories of a corpus. `None` when one could not be listed.
+fn list_corpus(root: &Path, corpus: &Corpus, found: &mut Findings) -> Option<Listed> {
     let accepted_lists: Vec<Option<Listing>> = corpus
         .accepted
         .iter()
         .map(|(dir, kind)| list(dir, root, *kind, found))
         .collect();
-    let refused_dir = &corpus.refused;
-    let changed_dir = &corpus.changed;
-    let refused_listing = list(refused_dir, root, Kind::Refused, found);
-    let changed_listing = list(changed_dir, root, Kind::Refused, found);
+    let refused_listing = list(&corpus.refused, root, Kind::Refused, found);
+    let changed_listing = list(&corpus.changed, root, Kind::Refused, found);
     let (Some(refused_list), Some(changed_list)) = (refused_listing, changed_listing) else {
         return None;
     };
@@ -377,58 +445,81 @@ pub(crate) fn measure_corpus(
     for ((dir, _), listing) in corpus.accepted.iter().zip(accepted_lists) {
         listings.push((dir.clone(), listing?));
     }
-    if listings
-        .iter()
-        .all(|(_, listing)| listing.examples.is_empty())
-    {
-        found.failures.push(format!(
-            "{name} has no accepted cases ({})",
-            rel(root, &listings[0].0)
-        ));
-    }
+    Some(Listed {
+        accepted: listings,
+        refused: refused_list,
+        changed: changed_list,
+    })
+}
 
-    // The accepted cases: the binary prints `accepted`.
-    let mut accepted: BTreeMap<String, Value> = BTreeMap::new();
-    let mut origin: BTreeMap<String, PathBuf> = BTreeMap::new();
-    // The accepted cases that cannot be read or are not JSON: the failure or the unmeasured reason
-    // is recorded, and a changed case that is made from one is not said to lack its base.
-    let mut unusable: BTreeSet<String> = BTreeSet::new();
-    for (dir, listing) in &listings {
-        for file_name in &listing.examples {
-            if let Some(first) = origin.get(file_name) {
-                found.failures.push(format!(
-                    "accepted case {} is in {} and in {}: a base is named by its file name",
-                    escape_name(file_name),
-                    rel(root, first),
-                    rel(root, dir)
-                ));
-                continue;
+/// What the reading of one corpus shares: where it reads, what it records and what it has read.
+struct Reading<'a> {
+    root: &'a Path,
+    corpus: &'a Corpus,
+    found: &'a mut Findings,
+    tally: &'a mut Tally,
+    cases: &'a mut Vec<Case>,
+    /// The accepted cases that could be read, by file name.
+    accepted: BTreeMap<String, Value>,
+    /// The accepted cases that cannot be read or are not JSON: the failure or the unmeasured reason
+    /// is recorded, and a changed case that is made from one is not said to lack its base.
+    unusable: BTreeSet<String>,
+    /// The pointers that a refused case removes from its base.
+    removed: BTreeSet<String>,
+    /// Whether an expect file could not be read. It may be the one that removes an item.
+    expect_unreadable: bool,
+    /// The cases of the refused directory that can be run: the changed cases that are refused
+    /// are no refusal cases of the directory.
+    refused_cases: usize,
+}
+
+impl Reading<'_> {
+    /// The accepted cases: the binary prints `accepted`.
+    fn read_accepted(&mut self, listings: &[(PathBuf, Listing)]) {
+        let mut origin: BTreeMap<String, PathBuf> = BTreeMap::new();
+        for (dir, listing) in listings {
+            for file_name in &listing.examples {
+                if let Some(first) = origin.get(file_name) {
+                    self.found.failures.push(format!(
+                        "accepted case {} is in {} and in {}: a base is named by its file name",
+                        escape_name(file_name),
+                        rel(self.root, first),
+                        rel(self.root, dir)
+                    ));
+                    continue;
+                }
+                origin.insert(file_name.clone(), dir.clone());
+                let path = dir.join(file_name);
+                let Ok(doc) = load(&path, self.root, "accepted case", self.found) else {
+                    self.unusable.insert(file_name.clone());
+                    continue;
+                };
+                self.accepted.insert(file_name.clone(), doc);
+                self.push_case(&path, rel(self.root, &path), Expected::accepted());
             }
-            origin.insert(file_name.clone(), dir.clone());
-            let path = dir.join(file_name);
-            let Ok(doc) = load(&path, root, "accepted case", found) else {
-                unusable.insert(file_name.clone());
-                continue;
-            };
-            accepted.insert(file_name.clone(), doc);
-            tally.accepted += 1;
-            cases.push(Case {
-                exchange,
-                level: corpus.level,
-                file: path.clone(),
-                shown: corpus.shown(&rel(root, &path)),
-                expected: Expected::accepted(),
-            });
         }
     }
 
-    // The refused cases that D2 reads, and the cases that only D3 and D4 read.
-    let mut removed: BTreeSet<String> = BTreeSet::new();
-    let mut expect_unreadable = false;
-    for (listing, dir, is_changed) in [
-        (&refused_list, refused_dir, false),
-        (&changed_list, changed_dir, true),
-    ] {
+    /// Records a case that can be run, and counts it as accepted or refused by what is expected: the
+    /// file, what a line says of it, and what is expected.
+    fn push_case(&mut self, file: &Path, here: String, expected: Expected) {
+        if expected.code == 0 {
+            self.tally.accepted += 1;
+        } else {
+            self.tally.refused += 1;
+        }
+        self.cases.push(Case {
+            exchange: self.corpus.exchange,
+            level: self.corpus.level,
+            file: file.to_path_buf(),
+            shown: self.corpus.shown(&here),
+            expected,
+        });
+    }
+
+    /// The cases of `dir`, which `listing` lists, each with its expect file: the refused cases, or
+    /// the changed cases when `is_changed`. An expect file without a case is a failure.
+    fn read_directory(&mut self, listing: &Listing, dir: &Path, is_changed: bool) {
         let what = if is_changed {
             "changed case"
         } else {
@@ -437,161 +528,201 @@ pub(crate) fn measure_corpus(
         let mut seen = BTreeSet::new();
         for file_name in &listing.examples {
             let path = dir.join(file_name);
-            let here = rel(root, &path);
+            let here = rel(self.root, &path);
             let stem = file_name.strip_suffix(".json").unwrap_or(file_name);
             let expect_name = format!("{stem}.expect.json");
             let expect_path = dir.join(&expect_name);
             if !listing.expects.contains(&expect_name) {
-                found.failures.push(format!(
+                self.found.failures.push(format!(
                     "{what} {here} has no expect file {}",
-                    rel(root, &expect_path)
+                    rel(self.root, &expect_path)
                 ));
                 continue;
             }
             seen.insert(expect_name.clone());
-            let expect_doc = match load(&expect_path, root, "expect file", found) {
+            let expect_doc = match load(&expect_path, self.root, "expect file", self.found) {
                 Ok(doc) => doc,
                 Err(Skipped::Unreadable) => {
-                    expect_unreadable = true;
+                    self.expect_unreadable = true;
                     continue;
                 }
                 Err(Skipped::Invalid) => continue,
             };
-            let expected = if is_changed {
-                let Ok(record) = load(&path, root, what, found) else {
-                    continue;
-                };
-                let base = expect_doc.get("base").and_then(Value::as_str);
-                if base.is_some_and(|base| unusable.contains(base)) {
-                    continue;
-                }
-                match changed_case(&expect_doc, &record, &accepted) {
-                    Ok(expected) => expected,
-                    Err(why) => {
-                        found.failures.push(format!(
-                            "{what} {here} does not hold with {}: {why}",
-                            rel(root, &expect_path)
-                        ));
-                        continue;
-                    }
-                }
-            } else {
-                match parse_expect(&expect_doc) {
-                    Ok(expect) => {
-                        let Ok(record) = load(&path, root, what, found) else {
-                            // The expect file names the item, as in D2, whether or not the case
-                            // can be read: a case that cannot be read is unmeasured, and no pass
-                            // is printed.
-                            if expect.change == Change::Removed {
-                                removed.insert(expect.pointer.clone());
-                            }
-                            continue;
-                        };
-                        // The coverage of the required items is read from the case files and not
-                        // from what an expect file claims: an item counts as removed only by a
-                        // case that is its base with that item removed. A base that cannot be
-                        // read has been reported, and says nothing about the case.
-                        let why = match accepted.get(&expect.base) {
-                            Some(base) => not_its_base(&expect, &record, base),
-                            None if unusable.contains(&expect.base) => None,
-                            None => Some(format!(
-                                "base {} is not an accepted example of the exchange",
-                                escape_name(&expect.base)
-                            )),
-                        };
-                        match why {
-                            Some(why) => found.failures.push(format!(
-                                "{what} {here} does not hold with {}: {why}",
-                                rel(root, &expect_path)
-                            )),
-                            None if expect.change == Change::Removed => {
-                                removed.insert(expect.pointer.clone());
-                            }
-                            None => {}
-                        }
-                        let empty = expect.change == Change::Emptied
-                            && !record
-                                .pointer(&expect.pointer)
-                                .is_some_and(Value::is_object);
-                        let suffix = if empty { " (empty)" } else { "" };
-                        Expected::refused(format!("refused: missing {}{suffix}", expect.item))
-                    }
-                    Err(why) => {
-                        found.failures.push(format!(
-                            "expect file {} is not valid: {why}",
-                            rel(root, &expect_path)
-                        ));
-                        continue;
-                    }
-                }
+            let case = Located {
+                what,
+                path: &path,
+                here: &here,
+                expect_path: &expect_path,
             };
-            if expected.code == 0 {
-                tally.accepted += 1;
+            let expected = if is_changed {
+                self.changed_expected(&expect_doc, &case)
             } else {
-                tally.refused += 1;
+                self.refused_expected(&expect_doc, &case)
+            };
+            if let Some(expected) = expected {
+                self.refused_cases += usize::from(!is_changed);
+                self.push_case(&path, here, expected);
             }
-            cases.push(Case {
-                exchange,
-                level: corpus.level,
-                file: path.clone(),
-                shown: corpus.shown(&here),
-                expected,
-            });
         }
+        self.report_orphans(listing, dir, &seen, what);
+    }
+
+    /// An expect file of `listing` that no case of the directory reads, and that has no case, is a
+    /// failure. `seen` holds the expect files that a case read.
+    fn report_orphans(
+        &mut self,
+        listing: &Listing,
+        dir: &Path,
+        seen: &BTreeSet<String>,
+        what: &str,
+    ) {
         for expect_name in listing.expects.iter().filter(|name| !seen.contains(*name)) {
             let stem = expect_name
                 .strip_suffix(".expect.json")
                 .unwrap_or(expect_name);
             if !listing.examples.contains(&format!("{stem}.json")) {
-                found.failures.push(format!(
+                self.found.failures.push(format!(
                     "expect file {} has no {what}",
-                    rel(root, &dir.join(expect_name))
+                    rel(self.root, &dir.join(expect_name))
                 ));
             }
         }
     }
-    if tally.refused == 0 {
-        found.failures.push(format!(
-            "{name} has no refused cases ({})",
-            rel(root, refused_dir)
-        ));
+
+    /// What a changed case expects, or `None` when it cannot be run: it cannot be read, its base
+    /// cannot be read, or it does not hold with its expect file.
+    fn changed_expected(&mut self, expect_doc: &Value, case: &Located<'_>) -> Option<Expected> {
+        let record = load(case.path, self.root, case.what, self.found).ok()?;
+        let base = expect_doc.get("base").and_then(Value::as_str);
+        if base.is_some_and(|base| self.unusable.contains(base)) {
+            return None;
+        }
+        match changed_case(expect_doc, &record, &self.accepted) {
+            Ok(expected) => Some(expected),
+            Err(why) => {
+                self.found.failures.push(format!(
+                    "{} {} does not hold with {}: {why}",
+                    case.what,
+                    case.here,
+                    rel(self.root, case.expect_path)
+                ));
+                None
+            }
+        }
     }
 
-    // Every item that the schema requires has a refusal case in which it is removed. An expect
-    // file that cannot be read may be the one that removes an item, so coverage is then not
-    // measured.
-    let level = corpus.level.unwrap_or_default();
-    match required_pointers_at(&root.join("schemas"), exchange, level) {
-        Ok(required) => {
-            if expect_unreadable {
-                found.unmeasured.push(format!(
-                    "refusal-case coverage of the required items of {name}, because an expect file cannot be read"
+    /// What a refused case expects, or `None` when it cannot be run: its expect file is not valid,
+    /// or the case cannot be read.
+    fn refused_expected(&mut self, expect_doc: &Value, case: &Located<'_>) -> Option<Expected> {
+        let expect = match parse_expect(expect_doc) {
+            Ok(expect) => expect,
+            Err(why) => {
+                self.found.failures.push(format!(
+                    "expect file {} is not valid: {why}",
+                    rel(self.root, case.expect_path)
                 ));
-            } else {
+                return None;
+            }
+        };
+        let Ok(record) = load(case.path, self.root, case.what, self.found) else {
+            // The expect file names the item, as in D2, whether or not the case can be read: a case
+            // that cannot be read is unmeasured, and no pass is printed.
+            if expect.change == Change::Removed {
+                self.removed.insert(expect.pointer.clone());
+            }
+            return None;
+        };
+        // The coverage of the required items is read from the case files and not from what an
+        // expect file claims: an item counts as removed only by a case that is its base with that
+        // item removed. A base that cannot be read has been reported, and says nothing about the
+        // case.
+        let why = match self.accepted.get(&expect.base) {
+            Some(base) => not_its_base(&expect, &record, base),
+            None if self.unusable.contains(&expect.base) => None,
+            None => Some(format!(
+                "base {} is not an accepted example of the exchange",
+                escape_name(&expect.base)
+            )),
+        };
+        match why {
+            Some(why) => self.found.failures.push(format!(
+                "{} {} does not hold with {}: {why}",
+                case.what,
+                case.here,
+                rel(self.root, case.expect_path)
+            )),
+            None if expect.change == Change::Removed => {
+                self.removed.insert(expect.pointer.clone());
+            }
+            None => {}
+        }
+        let empty = expect.change == Change::Emptied
+            && !record
+                .pointer(&expect.pointer)
+                .is_some_and(Value::is_object);
+        let suffix = if empty { " (empty)" } else { "" };
+        Some(Expected::refused(format!(
+            "refused: missing {}{suffix}",
+            expect.item
+        )))
+    }
+
+    /// Every item that the schema requires has a refusal case in which it is removed. An expect
+    /// file that cannot be read may be the one that removes an item, so coverage is then not
+    /// measured.
+    fn check_coverage(&mut self) {
+        let exchange = self.corpus.exchange;
+        let name = &self.corpus.name;
+        let level = self.corpus.level.unwrap_or_default();
+        match required_pointers_at(&self.root.join("schemas"), exchange, level) {
+            Ok(required) => {
+                if self.expect_unreadable {
+                    self.found.unmeasured.push(format!(
+                        "refusal-case coverage of the required items of {name}, because an expect file cannot be read"
+                    ));
+                    return;
+                }
+                let names = match Names::embedded() {
+                    Ok(names) => Some(names),
+                    Err(why) => {
+                        self.found
+                            .unmeasured
+                            .push(format!("cannot read the names of the items: {why}"));
+                        None
+                    }
+                };
                 for pointer in required
                     .iter()
-                    .filter(|pointer| !removed.contains(*pointer))
+                    .filter(|pointer| !self.removed.contains(*pointer))
                 {
-                    let label = Names::embedded()
-                        .ok()
+                    let label = names
+                        .as_ref()
                         .and_then(|names| names.lookup(exchange, pointer))
                         .map_or_else(String::new, |label| format!(" ({label})"));
-                    found
+                    self.found
                         .failures
                         .push(format!("no refusal case for {pointer}{label} in {name}"));
                 }
             }
-        }
-        Err(RequiredError::Unfollowed(list)) => {
-            for keyword in list {
-                found.unmeasured_once(keyword.to_string());
+            Err(RequiredError::Unfollowed(list)) => {
+                for keyword in list {
+                    self.found.unmeasured_once(keyword.to_string());
+                }
             }
+            Err(RequiredError::Other(why)) => self.found.unmeasured.push(format!(
+                "cannot derive the required items of {name} from its schema: {why}"
+            )),
         }
-        Err(RequiredError::Other(why)) => found.unmeasured.push(format!(
-            "cannot derive the required items of {name} from its schema: {why}"
-        )),
     }
-    Some(Measured { listings, accepted })
+}
+
+/// Where a refused or a changed case is, as a line says it.
+struct Located<'a> {
+    /// `refused case` or `changed case`.
+    what: &'a str,
+    path: &'a Path,
+    here: &'a str,
+    expect_path: &'a Path,
 }
 
 /// Why a refused case is not its base with the item of its expect file removed or emptied, or
@@ -699,26 +830,28 @@ fn changed_case(
     let at_case = record
         .pointer(pointer)
         .ok_or_else(|| format!("the case has no {pointer}"))?;
-    let mut undone = record.clone();
-    if change == "replaced" {
+    // The case with the change undone: the item put back from the base, or the added item removed.
+    let undone = if change == "replaced" {
         let before = at_base.ok_or_else(|| format!("the base has no {pointer}"))?;
         if at_case == before {
             return Err(format!("{pointer} is the same as in the base"));
         }
-        undone = restore(record, base_doc, pointer)
-            .map_err(|why| format!("cannot restore {pointer} from the base: {why}"))?;
+        restore(record, base_doc, pointer)
+            .map_err(|why| format!("cannot restore {pointer} from the base: {why}"))?
     } else {
         if at_base.is_some() {
             return Err(format!("the base has {pointer}, so it is not added"));
         }
         let split = pointer.rfind('/').unwrap_or(0);
-        let key = pointer[split + 1..].replace("~1", "/").replace("~0", "~");
+        let key = crate::pointer::unescape(&pointer[split + 1..]);
+        let mut undone = record.clone();
         let parent = undone
             .pointer_mut(&pointer[..split])
             .and_then(Value::as_object_mut)
             .ok_or_else(|| format!("{pointer} is not a member of an object"))?;
         parent.remove(&key);
-    }
+        undone
+    };
     if undone != *base_doc {
         return Err(format!(
             "the case differs from its base in more than {pointer}"
@@ -896,34 +1029,99 @@ mod tests {
         let record = json!({"a": {"b": 5}, "c": [1]});
         let added = json!({"a": {"b": "x"}, "c": [1], "d": 1});
         let cases = [
-            (expect(json!({"base": "other.json"})), record.clone()),
-            (expect(json!({"change": "removed"})), record.clone()),
-            (expect(json!({"verdict": "refused"})), record.clone()),
-            (expect(json!({"reason": null})), record.clone()),
-            (expect(json!({"item": null})), record.clone()),
-            (expect(json!({"item": ""})), record.clone()),
-            (expect(json!({"pointer": "a/b"})), record.clone()),
-            (expect(json!({"pointer": "/a/none"})), record.clone()),
+            (
+                expect(json!({"base": "other.json"})),
+                record.clone(),
+                "base other.json is not an accepted example of the exchange",
+            ),
+            (
+                expect(json!({"change": "removed"})),
+                record.clone(),
+                "change must be replaced or added, not removed",
+            ),
+            (
+                expect(json!({"verdict": "refused"})),
+                record.clone(),
+                "verdict must be accepted, invalid, empty or missing, not refused",
+            ),
+            (
+                expect(json!({"reason": null})),
+                record.clone(),
+                "reason must be a non-empty string",
+            ),
+            (
+                expect(json!({"item": null})),
+                record.clone(),
+                "item must be a non-empty string",
+            ),
+            (
+                expect(json!({"item": ""})),
+                record.clone(),
+                "item must be a non-empty string",
+            ),
+            (
+                expect(json!({"pointer": "a/b"})),
+                record.clone(),
+                "pointer must be empty or a JSON pointer that starts with /",
+            ),
+            (
+                expect(json!({"pointer": "/a/none"})),
+                record.clone(),
+                "the case has no /a/none",
+            ),
             // The item is the same as in the base, or something else differs too.
-            (expect(json!({})), json!({"a": {"b": "x"}, "c": [1]})),
-            (expect(json!({})), json!({"a": {"b": 5}, "c": [2]})),
-            (expect(json!({})), json!({"a": {"b": 5}})),
+            (
+                expect(json!({})),
+                json!({"a": {"b": "x"}, "c": [1]}),
+                "the case is the same as its base",
+            ),
+            (
+                expect(json!({})),
+                json!({"a": {"b": 5}, "c": [2]}),
+                "the case differs from its base in more than /a/b",
+            ),
+            (
+                expect(json!({})),
+                json!({"a": {"b": 5}}),
+                "the case differs from its base in more than /a/b",
+            ),
             // Added where the base has the item, replaced where it has not, and added twice.
-            (expect(json!({"change": "added"})), record.clone()),
-            (expect(json!({"pointer": "/d"})), added.clone()),
+            (
+                expect(json!({"change": "added"})),
+                record.clone(),
+                "the base has /a/b, so it is not added",
+            ),
+            (
+                expect(json!({"pointer": "/d"})),
+                added.clone(),
+                "the base has no /d",
+            ),
             (
                 expect(json!({"pointer": "/d", "change": "added"})),
                 json!({"a": {"b": "x"}, "c": [1], "d": 1, "e": 2}),
+                "the case differs from its base in more than /d",
             ),
-            (expect(json!({"pointer": "", "change": "added"})), json!([])),
+            (
+                expect(json!({"pointer": "", "change": "added"})),
+                json!([]),
+                "the whole record cannot be added",
+            ),
+            // The parent of an added item is a list: an entry is no member of an object.
+            (
+                expect(json!({"pointer": "/c/1", "change": "added"})),
+                json!({"a": {"b": "x"}, "c": [1, 2]}),
+                "/c/1 is not a member of an object",
+            ),
             (
                 expect(json!({"pointer": ""})),
                 json!({"a": {"b": "x"}, "c": [1]}),
+                "the case is the same as its base",
             ),
         ];
-        for (expect, record) in cases {
-            assert!(
-                changed_case(&expect, &record, &accepted).is_err(),
+        for (expect, record, message) in cases {
+            assert_eq!(
+                changed_case(&expect, &record, &accepted).err().as_deref(),
+                Some(message),
                 "{expect} {record}"
             );
         }
