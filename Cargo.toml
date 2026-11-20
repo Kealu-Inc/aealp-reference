@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/aealp-check", "crates/aealp-checks", "crates/aealp-install", "crates/aealp-second-check"]
+members = ["crates/aealp-check", "crates/aealp-checks", "crates/aealp-install"]
+# The second program of D5 is a crate of its own with its own Cargo.lock, so that cargo loads the
+# workspace whatever state that directory is in and D5 reads and reports it.
+exclude = ["crates/aealp-second-check"]
 
 [workspace.package]
 version = "0.1.0"

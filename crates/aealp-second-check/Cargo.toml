@@ -1,15 +1,18 @@
 [package]
 name = "aealp-second-check"
 description = "A second, independently written checker for records of the AEALP exchanges (version 0.1, Proposed)"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-publish.workspace = true
+version = "0.1.0"
+edition = "2021"
+# The rust-version of the workspace, which the test rust_version.rs holds this manifest to.
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
 
 [dependencies]
 serde_json = "1"
 regex = "1"
+
+[workspace]
 
 [[bin]]
 name = "aealp-second-check"
