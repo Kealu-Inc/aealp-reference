@@ -6,7 +6,7 @@
 //! binary cannot be built or started, or a case or a schema cannot be read).
 //!
 //! The repository root is the current directory, or the directory given with `--root`. The binary
-//! is built from the workspace in the current directory with `cargo build`, or is the file given
+//! is built from the `Cargo.toml` in the current directory with `cargo build`, or is the file given
 //! with `--bin`. The launcher `checks/d3` starts this program from the repository root.
 
 use std::path::PathBuf;
