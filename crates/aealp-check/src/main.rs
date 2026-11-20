@@ -72,7 +72,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
                 );
             }
             other if other.starts_with('-') => {
-                return Err(format!("unknown option {other}. {USAGE}"));
+                return Err(format!("unknown option {}. {USAGE}", shown(other)));
             }
             _ => {
                 if file.replace(arg).is_some() {

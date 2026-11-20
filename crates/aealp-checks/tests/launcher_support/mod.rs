@@ -43,7 +43,9 @@ pub fn run_building(command: &mut Command) -> Output {
 }
 
 /// The checker, built once from this workspace and copied to a file of its own in the directory
-/// `name` of the scratch area of the tests. No `cargo build` replaces the copy.
+/// `name` of the scratch area of the tests. No `cargo build` replaces the copy. A test binary
+/// makes the copy once, in the directory that its first call names, and each later call gets that
+/// copy whatever `name` it passes.
 pub fn first_program(name: &str) -> PathBuf {
     static COPY: OnceLock<PathBuf> = OnceLock::new();
     COPY.get_or_init(|| {
@@ -59,7 +61,10 @@ pub fn first_program(name: &str) -> PathBuf {
 }
 
 /// The file `cargo build` writes is gone for a moment each time it runs. The copy stays where it
-/// is: with the built file moved aside, the copy still starts and prints its usage.
+/// is: with the built file moved aside, the copy still starts and prints its usage. A run of this
+/// test that is killed between the two renames leaves the built file as `aealp-check.aside` beside
+/// the place of the built file; the next `cargo build` writes the built file again, and the
+/// `.aside` file is then to be removed.
 #[test]
 fn the_copy_of_the_checker_starts_while_the_built_file_is_gone() {
     let copy = first_program("launcher-support");

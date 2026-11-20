@@ -353,6 +353,13 @@ mod tests {
     }
 
     #[test]
+    fn restore_replaces_an_entry_of_a_list() {
+        let base = json!({"a": ["x", "y"]});
+        let refused = json!({"a": ["x", ""]});
+        assert_eq!(restore(&refused, &base, "/a/1"), Ok(base));
+    }
+
+    #[test]
     fn restore_reads_the_escapes_of_a_pointer() {
         // The member `a/b` holds the member `c~d`: the pointer escapes `/` as `~1` and `~` as `~0`.
         let base = json!({"a/b": {"c~d": 1, "e": 2}});

@@ -400,6 +400,20 @@ fn a_file_name_with_a_newline_cannot_start_a_line_of_its_own() {
 }
 
 #[test]
+fn an_option_with_a_newline_cannot_start_a_line_of_its_own() {
+    let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
+        .arg("-x\nerror: forged")
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 2);
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        format!("error: unknown option \"-x\\nerror: forged\". {USAGE}\n")
+    );
+}
+
+#[test]
 fn an_argument_that_is_not_utf_8_exits_2_with_error_and_no_panic() {
     use std::os::unix::ffi::OsStrExt;
     let file = example("b", "accepted", "report-minimal.json");
