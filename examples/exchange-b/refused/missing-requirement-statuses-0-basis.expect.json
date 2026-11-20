@@ -1,0 +1,6 @@
+{
+  "base": "report-minimal.json",
+  "item": "B5 status for each requirement: basis",
+  "pointer": "/requirement_statuses/0/basis",
+  "change": "removed"
+}

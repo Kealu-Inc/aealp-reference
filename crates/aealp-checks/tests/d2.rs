@@ -57,6 +57,56 @@ fn write_json(path: &Path, value: &Value) {
     fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
 }
 
+/// D2 reads `accepted/` and `refused/` of each exchange at the detailed level, and nothing of the
+/// lighter level of a report: not `examples/exchange-b/light/`, not `changed/`, and not the schema
+/// of the lighter level. D4 reads those.
+#[test]
+fn the_lighter_level_and_the_changed_cases_of_a_report_are_not_read() {
+    let baseline = run(&repo());
+    assert_eq!(baseline.exit_code, 0, "{}", text(&baseline));
+    assert!(
+        baseline.lines[0].contains("B 2 accepted 30 refused"),
+        "{}",
+        baseline.lines[0]
+    );
+
+    // Gone: the directories of the lighter level and of the changed cases, and the lighter schema.
+    let dir = scratch();
+    fs::remove_dir_all(dir.path().join("examples/exchange-b/light")).unwrap();
+    fs::remove_dir_all(dir.path().join("examples/exchange-b/changed")).unwrap();
+    fs::remove_file(
+        dir.path()
+            .join("schemas/exchange-b-report-light.schema.json"),
+    )
+    .unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+    assert_eq!(report.lines, baseline.lines);
+
+    // Broken: what is in them is not listed or parsed, so no entry in them is unexpected.
+    let dir = scratch();
+    for kind in [
+        "light/accepted",
+        "light/refused",
+        "light/changed",
+        "changed",
+    ] {
+        let path = dir.path().join("examples/exchange-b").join(kind);
+        fs::write(path.join(".DS_Store"), "").unwrap();
+        fs::write(path.join("not-json.json"), "{").unwrap();
+        fs::create_dir(path.join("a-directory")).unwrap();
+    }
+    fs::write(
+        dir.path()
+            .join("schemas/exchange-b-report-light.schema.json"),
+        "{",
+    )
+    .unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+    assert_eq!(report.lines, baseline.lines);
+}
+
 #[test]
 fn the_repository_passes() {
     let report = run(&repo());

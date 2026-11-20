@@ -58,12 +58,17 @@ fn the_list_of_classes_is_true() {
     assert_eq!(disagreements(rows(), &declared), Vec::<String>::new());
 }
 
+/// Whether a class id is one of the schemas of exchange B, at either level.
+fn is_b(id: &str) -> bool {
+    id.starts_with("B:") || id.starts_with("B-light:")
+}
+
 #[test]
-fn every_class_of_a_or_c_that_a_case_can_pin_is_pinned() {
+fn every_class_that_a_case_can_pin_is_pinned() {
     let declared = read_declared(&repo()).unwrap();
     let unpinned: BTreeSet<&str> = declared
         .iter()
-        .filter(|(id, says)| !id.starts_with("B:") && says.unpinned.is_some())
+        .filter(|(_, says)| says.unpinned.is_some())
         .map(|(id, _)| id.as_str())
         .collect();
     // The schema of C holds three keywords that the schema of A, which it takes in, holds too.
@@ -75,10 +80,10 @@ fn every_class_of_a_or_c_that_a_case_can_pin_is_pinned() {
             "C:/type",
         ])
     );
-    // The classes of exchange B are not pinned: D3 does not read exchange B.
+    // The classes of exchange B are pinned, at each level, by cases that D4 reads.
     for (id, says) in &declared {
-        if id.starts_with("B:") {
-            assert!(says.unpinned.is_some(), "{id}");
+        if is_b(id) {
+            assert!(says.pinned_by.is_some(), "{id}");
         }
     }
 }
@@ -87,7 +92,7 @@ fn every_class_of_a_or_c_that_a_case_can_pin_is_pinned() {
 fn the_classes_that_d2_would_not_notice_are_pinned_by_cases_of_d3() {
     let survivors: Vec<&Row> = rows()
         .iter()
-        .filter(|row| row.survives_d2 && !row.class.id.starts_with("B:"))
+        .filter(|row| row.survives_d2 && !is_b(&row.class.id))
         .collect();
     assert!(survivors.len() >= 50, "{}", survivors.len());
     let unpinned: Vec<&str> = survivors
@@ -96,6 +101,96 @@ fn the_classes_that_d2_would_not_notice_are_pinned_by_cases_of_d3() {
         .map(|row| row.class.id.as_str())
         .collect();
     assert_eq!(unpinned.len(), 3, "{unpinned:?}");
+}
+
+#[test]
+fn the_classes_of_exchange_b_that_d2_would_not_notice_are_pinned_by_cases_of_d4_at_each_level() {
+    // The schema of B is D2's: 52 classes, and 45 of them survive D2, which is what D3 left
+    // unpinned. The schema of the lighter level is not read by D2, and all its classes survive.
+    let count = |prefix: &str, survivors: bool| {
+        rows()
+            .iter()
+            .filter(|row| row.class.id.starts_with(prefix) && (!survivors || row.survives_d2))
+            .count()
+    };
+    assert_eq!((count("B:", false), count("B:", true)), (52, 45));
+    assert_eq!(
+        (count("B-light:", false), count("B-light:", true)),
+        (53, 53)
+    );
+    for row in rows().iter().filter(|row| is_b(&row.class.id)) {
+        assert!(
+            !row.pinned_by_d4().is_empty(),
+            "{} is pinned by no case of exchange B",
+            row.class.id
+        );
+        // A class of one level is pinned by the cases that are read at that level: a class of the
+        // lighter schema by no case of the detailed level that is not also read at the lighter one.
+        let light = row.class.id.starts_with("B-light:");
+        for path in row.pinned_by_d4() {
+            let at_light = path.starts_with("examples/exchange-b/light/")
+                || path.starts_with("examples/exchange-b/accepted/");
+            if light {
+                assert!(at_light, "{}: {path}", row.class.id);
+            } else {
+                assert!(
+                    !path.starts_with("examples/exchange-b/light/refused/"),
+                    "{path}"
+                );
+                assert!(
+                    !path.starts_with("examples/exchange-b/light/changed/"),
+                    "{path}"
+                );
+            }
+        }
+    }
+    // No class of A or C is pinned by a case of exchange B: the schemas are not shared.
+    for row in rows().iter().filter(|row| !is_b(&row.class.id)) {
+        assert!(row.pinned_by_d4().is_empty(), "{}", row.class.id);
+    }
+}
+
+#[test]
+fn the_constraints_that_d3_left_unpinned_in_exchange_b_are_pinned_by_changed_cases() {
+    let pinned = |id: &str, case: &str| {
+        let row = row(rows(), id);
+        assert!(row.survives_d2, "{id}");
+        assert!(
+            row.pinned_by_d4().contains(&case),
+            "{id}: {:?}",
+            row.pinned_by_d4()
+        );
+    };
+    // A format of a timestamp, a pattern of an identifier, and the version of the protocol.
+    pinned(
+        "B:/$defs/timestamp/format",
+        "examples/exchange-b/changed/timestamps-started-at-not-a-date-time.json",
+    );
+    pinned(
+        "B:/$defs/timestamp/pattern",
+        "examples/exchange-b/changed/timestamps-completed-at-without-a-t.json",
+    );
+    pinned(
+        "B:/$defs/identifier/pattern",
+        "examples/exchange-b/changed/record-id-with-a-space.json",
+    );
+    pinned(
+        "B:/properties/protocol_version/const",
+        "examples/exchange-b/changed/protocol-version-wrong.json",
+    );
+    pinned(
+        "B-light:/$defs/timestamp/format",
+        "examples/exchange-b/light/changed/timestamps-started-at-not-a-date-time.json",
+    );
+    pinned(
+        "B-light:/properties/followed/const",
+        "examples/exchange-b/light/changed/followed-false.json",
+    );
+    // An enumeration value that no accepted example holds is held by a changed case.
+    pinned(
+        "B:/properties/requirement_statuses/items/properties/status/enum without \"not_met\"",
+        "examples/exchange-b/changed/requirement-statuses-status-not-met.json",
+    );
 }
 
 #[test]
@@ -207,6 +302,22 @@ fn a_class_that_nothing_pins_but_the_list_says_is_pinned_is_a_disagreement() {
     let differences = disagreements(rows, &declared);
     assert_eq!(differences.len(), 1, "{differences:?}");
     assert!(differences[0].starts_with("B:/$defs/identifier/pattern: the list says examples/exchange-a/changed/task-id-empty.json pins it"));
+    // A class of the lighter level that the list claims a case of the detailed level only pins: the
+    // detailed level does not read the lighter schema.
+    let mut declared = read_declared(&repo()).unwrap();
+    declared.insert(
+        "B-light:/$defs/identifier/pattern".to_owned(),
+        Declared {
+            survives_d2: true,
+            pinned_by: Some(vec![
+                "examples/exchange-b/changed/record-id-with-a-space.json".to_owned(),
+            ]),
+            unpinned: None,
+        },
+    );
+    let differences = disagreements(rows, &declared);
+    assert_eq!(differences.len(), 1, "{differences:?}");
+    assert!(differences[0].starts_with("B-light:/$defs/identifier/pattern: the list says examples/exchange-b/changed/record-id-with-a-space.json pins it"));
 }
 
 #[test]
@@ -297,10 +408,14 @@ fn cases_are_read_from_the_three_directories_of_each_exchange() {
     };
     assert_eq!(in_dir("a", "accepted"), 2);
     assert_eq!(in_dir("a", "refused"), 35);
-    assert_eq!(in_dir("b", "refused"), 28);
+    assert_eq!(in_dir("b", "refused"), 30);
     assert_eq!(in_dir("c", "refused"), 40);
     assert!(in_dir("a", "changed") > 30 && in_dir("c", "changed") > 5);
-    assert_eq!(in_dir("b", "changed"), 0);
+    assert_eq!(in_dir("b", "changed"), 40);
+    // The lighter level of a report has its own three directories.
+    assert_eq!(in_dir("b", "light/accepted"), 2 + 1);
+    assert_eq!(in_dir("b", "light/refused"), 26);
+    assert_eq!(in_dir("b", "light/changed"), 50);
     // A refused case carries the pointer of its expect file, and the others do not.
     let refused = cases
         .iter()
@@ -310,6 +425,61 @@ fn cases_are_read_from_the_three_directories_of_each_exchange() {
     assert!(cases
         .iter()
         .filter(|case| case.dir != "refused")
+        .all(|case| case.expect_pointer.is_none()));
+}
+
+#[test]
+fn a_report_is_read_at_the_level_that_d4_reads_it_at() {
+    use aealp_check::Level;
+    let cases = load_cases(&repo()).unwrap();
+    let levels = |path: &str| -> Vec<Level> {
+        cases
+            .iter()
+            .filter(|case| case.path == path)
+            .map(|case| case.level)
+            .collect()
+    };
+    // The examples of D2 are read at the detailed level, and the accepted ones at the lighter
+    // level too.
+    assert_eq!(
+        levels("examples/exchange-b/accepted/report-minimal.json"),
+        [Level::Detailed, Level::Light]
+    );
+    assert_eq!(
+        levels("examples/exchange-b/refused/missing-method.json"),
+        [Level::Detailed]
+    );
+    assert_eq!(
+        levels("examples/exchange-b/changed/method-not-a-string.json"),
+        [Level::Detailed]
+    );
+    // The directories of the lighter level are read at that level, and the bare-followed report
+    // at the detailed level too, which its expect file says.
+    assert_eq!(
+        levels("examples/exchange-b/light/refused/missing-method.json"),
+        [Level::Light]
+    );
+    assert_eq!(
+        levels("examples/exchange-b/light/changed/followed-false.json"),
+        [Level::Light]
+    );
+    assert_eq!(
+        levels("examples/exchange-b/light/accepted/report-followed.json"),
+        [Level::Light, Level::Detailed]
+    );
+    assert_eq!(
+        levels("examples/exchange-b/light/accepted/report-statuses.json"),
+        [Level::Light]
+    );
+    // Tasks and handoffs have the detailed level, which is their only one.
+    assert!(cases
+        .iter()
+        .filter(|case| case.exchange != aealp_check::Exchange::B)
+        .all(|case| case.level == Level::Detailed));
+    // D2 reads the detailed level only, so a case of the lighter level is no case for it.
+    assert!(cases
+        .iter()
+        .filter(|case| case.dir.starts_with("light/"))
         .all(|case| case.expect_pointer.is_none()));
 }
 
@@ -328,6 +498,14 @@ fn the_report_names_each_case_with_the_classes_it_pins_and_each_class_that_nothi
     assert!(lines
         .iter()
         .any(|line| line.starts_with("unpinned C:/type: Equivalent mutant")));
+    // A case of exchange B is named too, with the classes of each level that it pins.
+    assert!(
+        lines.iter().any(|line| line
+            .starts_with("case examples/exchange-b/changed/record-id-with-a-space.json pins ")
+            && line.contains("B:/$defs/identifier/pattern")
+            && !line.contains("B-light:")),
+        "no line for the case of exchange B"
+    );
     assert!(lines.iter().all(|line| !line.starts_with("class ")));
     assert!(lines.iter().all(|line| !line.starts_with("pins differ")));
     let (with_classes, _) = report(rows(), &declared, true);

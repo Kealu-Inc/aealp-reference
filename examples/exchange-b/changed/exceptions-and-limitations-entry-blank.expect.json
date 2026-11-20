@@ -1,0 +1,8 @@
+{
+  "base": "report-detailed.json",
+  "pointer": "/exceptions_and_limitations/0",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B8 exceptions and limitations: one statement",
+  "reason": "does not match the pattern \\S"
+}

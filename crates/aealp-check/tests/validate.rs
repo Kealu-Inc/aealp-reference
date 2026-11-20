@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aealp_check::{validate, Checker, Exchange, ViolationKind};
+use aealp_check::{validate, validate_at, Checker, Exchange, Level, ViolationKind};
 use serde_json::{json, Value};
 
 fn repo() -> PathBuf {
@@ -491,18 +491,50 @@ fn status_is_one_of_the_four_values() {
 }
 
 #[test]
-fn detailed_status_fields_are_optional() {
-    let detailed = example(Exchange::B, "accepted", "report-detailed.json");
-    assert!(detailed["requirement_statuses"][0]
-        .get("assigned_by")
-        .is_some());
-    assert_eq!(validate(Exchange::B, &detailed), Ok(()));
+fn at_the_detailed_level_each_status_names_who_assigned_it_and_on_what_basis() {
+    for name in ["report-detailed.json", "report-minimal.json"] {
+        let record = example(Exchange::B, "accepted", name);
+        for entry in record["requirement_statuses"].as_array().unwrap() {
+            assert!(entry.get("assigned_by").is_some(), "{name}");
+            assert!(entry.get("basis").is_some(), "{name}");
+        }
+        assert_eq!(validate(Exchange::B, &record), Ok(()), "{name}");
+    }
+    for field in ["assigned_by", "basis"] {
+        let record = example(Exchange::B, "accepted", "report-minimal.json");
+        let pointer = format!("/requirement_statuses/1/{field}");
+        assert_eq!(
+            pointers(Exchange::B, &without(record, &pointer)),
+            vec![(pointer, ViolationKind::Missing)],
+            "{field}"
+        );
+    }
+}
 
-    let minimal = example(Exchange::B, "accepted", "report-minimal.json");
-    assert!(minimal["requirement_statuses"][0]
-        .get("assigned_by")
-        .is_none());
-    assert_eq!(validate(Exchange::B, &minimal), Ok(()));
+#[test]
+fn a_status_without_an_assigner_or_a_basis_is_one_line_for_each_status_and_each_field() {
+    let record = example(Exchange::B, "light/accepted", "report-statuses.json");
+    assert_eq!(
+        pointers(Exchange::B, &record),
+        vec![
+            (
+                "/requirement_statuses/0/assigned_by".to_owned(),
+                ViolationKind::Missing
+            ),
+            (
+                "/requirement_statuses/0/basis".to_owned(),
+                ViolationKind::Missing
+            ),
+            (
+                "/requirement_statuses/1/assigned_by".to_owned(),
+                ViolationKind::Missing
+            ),
+            (
+                "/requirement_statuses/1/basis".to_owned(),
+                ViolationKind::Missing
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -578,4 +610,275 @@ fn schemas_on_disk_compile_and_match_the_embedded_ones() {
         on_disk.validate(Exchange::C, &record),
         embedded.validate(Exchange::C, &record)
     );
+    // The schema of the lighter level too, read with the others or embedded.
+    let with_light =
+        Checker::from_dir_with_light(&repo().join("schemas")).expect("the four schemas compile");
+    for name in ["report-followed.json", "report-statuses.json"] {
+        let record = example(Exchange::B, "light/accepted", name);
+        for level in Level::ALL {
+            assert_eq!(
+                with_light.validate_at(Exchange::B, level, &record),
+                embedded.validate_at(Exchange::B, level, &record),
+                "{name} at {level:?}"
+            );
+        }
+    }
+}
+
+// The two levels of a report.
+
+fn light(record: &Value) -> Vec<(String, ViolationKind)> {
+    match validate_at(Exchange::B, Level::Light, record) {
+        Ok(()) => Vec::new(),
+        Err(violations) => violations
+            .into_iter()
+            .map(|v| (v.pointer, v.kind))
+            .collect(),
+    }
+}
+
+fn bare_followed() -> Value {
+    example(Exchange::B, "light/accepted", "report-followed.json")
+}
+
+#[test]
+fn the_detailed_level_is_the_default_and_the_level_is_ignored_for_a_task_and_a_handoff() {
+    assert_eq!(Level::default(), Level::Detailed);
+    assert_eq!(Level::parse("light"), Some(Level::Light));
+    assert_eq!(Level::parse("detailed"), Some(Level::Detailed));
+    for text in ["", "Light", "DETAILED", "lighter", "a"] {
+        assert_eq!(Level::parse(text), None, "{text:?}");
+    }
+    assert_eq!(Level::Light.name(), "light");
+    assert_eq!(Level::Detailed.name(), "detailed");
+    let report = bare_followed();
+    assert_eq!(
+        validate(Exchange::B, &report),
+        validate_at(Exchange::B, Level::Detailed, &report)
+    );
+    assert!(validate(Exchange::B, &report).is_err());
+    for (exchange, kind, name) in [
+        (Exchange::A, "accepted", "task-original.json"),
+        (Exchange::A, "refused", "missing-task-id.json"),
+        (Exchange::C, "accepted", "handoff-delegated.json"),
+        (Exchange::C, "refused", "missing-lineage.json"),
+    ] {
+        let record = example(exchange, kind, name);
+        assert_eq!(
+            validate_at(exchange, Level::Light, &record),
+            validate(exchange, &record),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_followed_stands_for_the_statuses_at_the_lighter_level_only() {
+    let record = bare_followed();
+    assert_eq!(record["followed"], json!(true));
+    assert!(record.get("requirement_statuses").is_none());
+    assert_eq!(light(&record), vec![]);
+    assert_eq!(
+        pointers(Exchange::B, &record),
+        vec![("/requirement_statuses".to_owned(), ViolationKind::Missing)]
+    );
+}
+
+#[test]
+fn both_levels_require_the_nine_items_of_the_evidence_record() {
+    let record = example(Exchange::B, "light/accepted", "report-statuses.json");
+    for pointer in [
+        "/record_id",
+        "/task_id",
+        "/run_id",
+        "/attempt_id",
+        "/policy_addressed",
+        "/issuer",
+        "/input_artifacts",
+        "/output_artifacts",
+        "/method",
+        "/supporting_record_refs",
+        "/timestamps",
+        "/exceptions_and_limitations",
+        "/parent_evidence_refs",
+        "/input_evidence_refs",
+    ] {
+        assert_eq!(
+            light(&without(record.clone(), pointer)),
+            vec![(pointer.to_owned(), ViolationKind::Missing)],
+            "{pointer}"
+        );
+        let mut followed = bare_followed();
+        followed.as_object_mut().unwrap().remove(&pointer[1..]);
+        assert_eq!(
+            light(&followed),
+            vec![(pointer.to_owned(), ViolationKind::Missing)],
+            "{pointer} of a bare followed"
+        );
+    }
+}
+
+#[test]
+fn a_report_with_neither_statuses_nor_followed_is_refused_for_the_statuses() {
+    let mut record = bare_followed();
+    record.as_object_mut().unwrap().remove("followed");
+    assert_eq!(
+        light(&record),
+        vec![("/requirement_statuses".to_owned(), ViolationKind::Missing)]
+    );
+    assert_eq!(
+        pointers(Exchange::B, &record),
+        vec![("/requirement_statuses".to_owned(), ViolationKind::Missing)]
+    );
+}
+
+#[test]
+fn followed_has_one_value_and_it_is_true() {
+    for value in [
+        json!(false),
+        json!("true"),
+        json!(1),
+        json!(null),
+        json!([true]),
+    ] {
+        let mut record = bare_followed();
+        record["followed"] = value.clone();
+        assert_eq!(
+            light(&record),
+            vec![("/followed".to_owned(), ViolationKind::Invalid)],
+            "{value}"
+        );
+        let violations = validate_at(Exchange::B, Level::Light, &record).unwrap_err();
+        assert_eq!(violations[0].reason, "expected the value true", "{value}");
+        // Beside statuses it is wrong too: a field that is present is held to its value.
+        let mut with_statuses = example(Exchange::B, "light/accepted", "report-statuses.json");
+        with_statuses["followed"] = value.clone();
+        assert_eq!(
+            light(&with_statuses),
+            vec![("/followed".to_owned(), ViolationKind::Invalid)],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn statuses_at_the_lighter_level_are_a_list_of_entries_with_an_id_and_a_status() {
+    let statuses = example(Exchange::B, "light/accepted", "report-statuses.json");
+    assert_eq!(light(&statuses), vec![]);
+    // A bare followed beside statuses: both are there, and the statuses are held to their form.
+    let mut both = statuses.clone();
+    both["followed"] = json!(true);
+    assert_eq!(light(&both), vec![]);
+    both["requirement_statuses"][0]["status"] = json!("followed");
+    assert_eq!(
+        light(&both),
+        vec![(
+            "/requirement_statuses/0/status".to_owned(),
+            ViolationKind::Invalid
+        )]
+    );
+    // An empty list is empty even when followed is there.
+    let mut empty = bare_followed();
+    empty["requirement_statuses"] = json!([]);
+    assert_eq!(
+        light(&empty),
+        vec![("/requirement_statuses".to_owned(), ViolationKind::Empty)]
+    );
+    // An entry needs its identifier and its status, and may have an assigner and a basis.
+    for field in ["requirement_id", "status"] {
+        let pointer = format!("/requirement_statuses/0/{field}");
+        assert_eq!(
+            light(&without(statuses.clone(), &pointer)),
+            vec![(pointer, ViolationKind::Missing)],
+            "{field}"
+        );
+    }
+    let mut attributed = statuses;
+    attributed["requirement_statuses"][0]["assigned_by"] = json!("agent-checker-1");
+    attributed["requirement_statuses"][0]["basis"] = json!("A basis.");
+    assert_eq!(light(&attributed), vec![]);
+    attributed["requirement_statuses"][0]["basis"] = json!("   ");
+    assert_eq!(
+        light(&attributed),
+        vec![(
+            "/requirement_statuses/0/basis".to_owned(),
+            ViolationKind::Invalid
+        )]
+    );
+}
+
+#[test]
+fn every_accepted_report_of_the_detailed_level_is_accepted_at_the_lighter_level() {
+    for name in ["report-detailed.json", "report-minimal.json"] {
+        let record = example(Exchange::B, "accepted", name);
+        assert_eq!(validate(Exchange::B, &record), Ok(()), "{name}");
+        assert_eq!(light(&record), vec![], "{name}");
+    }
+}
+
+#[test]
+fn the_same_item_has_the_same_name_at_both_levels() {
+    let names = aealp_check::Names::embedded().unwrap();
+    let mut record = example(Exchange::B, "accepted", "report-detailed.json");
+    record["timestamps"]["issued_at"] = json!("yesterday");
+    for level in Level::ALL {
+        let lines: Vec<String> = validate_at(Exchange::B, level, &record)
+            .unwrap_err()
+            .iter()
+            .map(|v| v.item_line(Exchange::B, names))
+            .collect();
+        assert_eq!(lines.len(), 1, "{level:?}");
+        assert!(
+            lines[0].starts_with("refused: invalid B7 timestamps: issued: "),
+            "{level:?}: {lines:?}"
+        );
+    }
+    let mut record = bare_followed();
+    record["followed"] = json!(false);
+    let lines: Vec<String> = validate_at(Exchange::B, Level::Light, &record)
+        .unwrap_err()
+        .iter()
+        .map(|v| v.item_line(Exchange::B, names))
+        .collect();
+    assert_eq!(
+        lines,
+        ["refused: invalid B5 status for each requirement: bare confirmation of the lighter level: expected the value true"]
+    );
+}
+
+#[test]
+fn a_checker_without_the_schema_of_the_lighter_level_cannot_judge_at_that_level() {
+    let read = |name: &str| std::fs::read_to_string(repo().join("schemas").join(name)).unwrap();
+    let checker = Checker::from_sources(
+        &read(Exchange::A.schema_file()),
+        &read(Exchange::B.schema_file()),
+        &read(Exchange::C.schema_file()),
+    )
+    .unwrap();
+    let violations = checker
+        .validate_at(Exchange::B, Level::Light, &bare_followed())
+        .unwrap_err();
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].kind, ViolationKind::Schema);
+    assert!(violations[0].reason.contains("lighter level"));
+    // The other levels and exchanges are judged as ever.
+    assert!(checker.validate(Exchange::B, &bare_followed()).is_err());
+    assert_eq!(
+        checker.validate_at(
+            Exchange::B,
+            Level::Detailed,
+            &example(Exchange::B, "accepted", "report-minimal.json")
+        ),
+        Ok(())
+    );
+    // A schema of the lighter level that is not valid is an error of its own.
+    let broken = Checker::from_sources_with_light(
+        &read(Exchange::A.schema_file()),
+        &read(Exchange::B.schema_file()),
+        &read(Exchange::C.schema_file()),
+        "not json",
+    );
+    assert!(broken.err().is_some_and(
+        |why| why.contains("exchange B schema at the lighter level is not valid JSON")
+    ));
 }

@@ -1,0 +1,6 @@
+{
+  "base": "report-statuses.json",
+  "item": "B8 exceptions and limitations",
+  "pointer": "/exceptions_and_limitations",
+  "change": "removed"
+}

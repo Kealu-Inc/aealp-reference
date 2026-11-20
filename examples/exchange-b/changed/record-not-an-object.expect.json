@@ -1,0 +1,8 @@
+{
+  "base": "report-detailed.json",
+  "pointer": "",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "(record)",
+  "reason": "expected object"
+}

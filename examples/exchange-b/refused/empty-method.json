@@ -26,11 +26,15 @@
   "requirement_statuses": [
     {
       "requirement_id": "req-1",
-      "status": "met"
+      "status": "met",
+      "assigned_by": "agent-writer-1",
+      "basis": "Each merged pull request has one entry in the changelog."
     },
     {
       "requirement_id": "req-2",
-      "status": "not_evaluated"
+      "status": "not_evaluated",
+      "assigned_by": "agent-writer-1",
+      "basis": "Pull requests merged after 09:00Z were not considered."
     }
   ],
   "method": "",

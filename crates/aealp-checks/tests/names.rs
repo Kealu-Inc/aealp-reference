@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aealp_check::{Exchange, Names};
+use aealp_check::{Exchange, Level, Names};
 use aealp_checks::required::required_pointers;
 use serde_json::Value;
 
@@ -19,11 +19,22 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// The schema files that describe the records of `exchange`: one, and for exchange B the schema of
+/// the lighter level as well.
+fn schema_files(exchange: Exchange) -> Vec<&'static str> {
+    let mut files = vec![exchange.schema_file()];
+    if exchange.schema_file_at(Level::Light) != exchange.schema_file() {
+        files.push(exchange.schema_file_at(Level::Light));
+    }
+    files
+}
+
 fn schemas() -> BTreeMap<String, Value> {
     Exchange::ALL
         .iter()
-        .map(|exchange| {
-            let doc = read_json(&repo().join("schemas").join(exchange.schema_file()));
+        .flat_map(|exchange| schema_files(*exchange))
+        .map(|file| {
+            let doc = read_json(&repo().join("schemas").join(file));
             (doc["$id"].as_str().unwrap().to_owned(), doc)
         })
         .collect()
@@ -73,17 +84,26 @@ fn walk(
     }
 }
 
+/// The fields of the records of `exchange`: those of each of its schemas, so that a field that
+/// only the lighter level of a report describes is one of exchange B.
 fn fields(exchange: Exchange) -> BTreeSet<String> {
     let docs = schemas();
-    let id = docs
-        .iter()
-        .find(|(_, doc)| {
-            doc["title"]
-                .as_str()
-                .is_some_and(|title| title.starts_with(&format!("Exchange {}", exchange.letter())))
-        })
-        .map(|(id, _)| id.clone())
-        .unwrap();
+    let mut out = BTreeSet::new();
+    for file in schema_files(exchange) {
+        let doc = read_json(&repo().join("schemas").join(file));
+        let id = doc["$id"].as_str().unwrap().to_owned();
+        walk(&docs, &id, &docs[&id], "", 0, &mut out);
+    }
+    out
+}
+
+/// The fields that the schema in `file` describes, for one schema alone.
+fn fields_of(file: &str) -> BTreeSet<String> {
+    let docs = schemas();
+    let id = read_json(&repo().join("schemas").join(file))["$id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let mut out = BTreeSet::new();
     walk(&docs, &id, &docs[&id], "", 0, &mut out);
     out
@@ -108,6 +128,40 @@ fn every_field_of_every_schema_has_a_name() {
             exchange.letter()
         );
     }
+}
+
+#[test]
+fn every_field_of_the_lighter_schema_has_the_name_of_the_detailed_one_and_followed_is_named() {
+    let light = fields_of(Exchange::B.schema_file_at(Level::Light));
+    let detailed = fields_of(Exchange::B.schema_file());
+    // The one field that the lighter level adds.
+    assert_eq!(
+        light.difference(&detailed).collect::<Vec<_>>(),
+        ["/followed"]
+    );
+    assert_eq!(detailed.difference(&light).count(), 0);
+    for pointer in &light {
+        assert!(names().lookup(Exchange::B, pointer).is_some(), "{pointer}");
+    }
+    // `followed` belongs to site item 5, and the site does not state it.
+    let name = names().lookup(Exchange::B, "/followed").unwrap();
+    assert_eq!(
+        name,
+        "B5 status for each requirement: bare confirmation of the lighter level"
+    );
+    let status = names()
+        .lookup(Exchange::B, "/requirement_statuses")
+        .unwrap();
+    assert!(name.starts_with(&format!("{status}: ")));
+    let site = read_json(&repo().join("checks/site-items.json"));
+    assert!(site["exchanges"]["B"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|entry| entry["pointer"] != "/followed"));
+    // And it is a name of exchange B only.
+    assert_eq!(names().lookup(Exchange::A, "/followed"), None);
+    assert_eq!(names().lookup(Exchange::C, "/followed"), None);
 }
 
 #[test]
@@ -201,15 +255,26 @@ fn a_field_that_the_site_does_not_state_has_a_name_of_the_chosen_list() {
     }
 }
 
+/// The directories of refused cases, changed cases and accepted cases of exchange `exchange`, with
+/// the exchange that the names are those of: the lighter level of exchange B is a directory of
+/// its own.
+fn case_dirs(exchange: Exchange, kind: &str) -> Vec<PathBuf> {
+    let dir = repo().join("examples").join(exchange.example_dir());
+    let mut dirs = vec![dir.join(kind)];
+    if exchange == Exchange::B {
+        dirs.push(dir.join("light").join(kind));
+    }
+    dirs
+}
+
 #[test]
 fn the_expect_files_of_the_refused_examples_carry_the_names_that_the_validator_prints() {
     let mut checked = 0;
-    for exchange in [Exchange::A, Exchange::C] {
-        let dir = repo()
-            .join("examples")
-            .join(exchange.example_dir())
-            .join("refused");
-        for entry in fs::read_dir(dir).unwrap() {
+    for exchange in Exchange::ALL {
+        for entry in case_dirs(exchange, "refused")
+            .into_iter()
+            .flat_map(|dir| fs::read_dir(dir).unwrap())
+        {
             let path = entry.unwrap().path();
             if !path.to_string_lossy().ends_with(".expect.json") {
                 continue;
@@ -225,7 +290,7 @@ fn the_expect_files_of_the_refused_examples_carry_the_names_that_the_validator_p
             checked += 1;
         }
     }
-    assert!(checked >= 70, "{checked}");
+    assert!(checked >= 130, "{checked}");
 }
 
 /// Every name that the lists give to an item of `exchange`.
@@ -249,13 +314,12 @@ fn the_expect_files_of_the_changed_cases_name_an_item_of_the_lists() {
     // The item of a changed case is the item that the line names, which can be another field than
     // the one that was changed: the field that the change made missing, or an entry of a list.
     let mut checked = 0;
-    for exchange in [Exchange::A, Exchange::C] {
+    for exchange in Exchange::ALL {
         let known = labels(exchange);
-        let dir = repo()
-            .join("examples")
-            .join(exchange.example_dir())
-            .join("changed");
-        for entry in fs::read_dir(dir).unwrap() {
+        for entry in case_dirs(exchange, "changed")
+            .into_iter()
+            .flat_map(|dir| fs::read_dir(dir).unwrap())
+        {
             let path = entry.unwrap().path();
             if !path.to_string_lossy().ends_with(".expect.json") {
                 continue;
@@ -275,5 +339,32 @@ fn the_expect_files_of_the_changed_cases_name_an_item_of_the_lists() {
             }
         }
     }
-    assert!(checked >= 40, "{checked}");
+    assert!(checked >= 120, "{checked}");
+}
+
+#[test]
+fn the_expect_file_of_a_report_that_is_read_at_the_detailed_level_names_an_item_of_the_lists() {
+    // The bare-followed report is accepted at the lighter level, and the expect file beside it says
+    // what the command prints for it at the detailed level.
+    let dir = repo().join("examples/exchange-b/light/accepted");
+    let mut checked = 0;
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.to_string_lossy().ends_with(".expect.json") {
+            continue;
+        }
+        let expect = read_json(&path);
+        assert_eq!(expect["verdict"], "missing", "{}", path.display());
+        assert!(
+            labels(Exchange::B).contains(expect["item"].as_str().unwrap()),
+            "{}",
+            path.display()
+        );
+        assert_eq!(
+            expect["item"].as_str(),
+            names().lookup(Exchange::B, "/requirement_statuses")
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 1);
 }

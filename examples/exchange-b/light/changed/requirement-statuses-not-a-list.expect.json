@@ -1,0 +1,8 @@
+{
+  "base": "report-statuses.json",
+  "pointer": "/requirement_statuses",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B5 status for each requirement",
+  "reason": "expected array"
+}

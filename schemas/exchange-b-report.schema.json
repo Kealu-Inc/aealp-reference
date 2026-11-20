@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:aealp-reference:schema:exchange-b-report",
   "title": "Exchange B: artifact references plus Evidence Record",
-  "description": "This repository's reading of the minimum information of Exchange B in AEALP 0.1 (https://aealp.org/specification, section 06). It is not a statement of conformance to AEALP. The site gives no schema; the field names are this repository's. Section 06 says every status names who assigned it and on what basis; the schema carries both as optional fields (assigned_by, basis) and does not require them. Section 06 says that where relevant a runtime observation or an external issuer is identified separately from the agent returning the record; the schema does not model that.",
+  "description": "This repository's reading of the minimum information of Exchange B in AEALP 0.1 (https://aealp.org/specification, section 06). It is not a statement of conformance to AEALP. The site gives no schema; the field names are this repository's. Section 06 says every status names who assigned it and on what basis; at this level, the detailed level, each entry of requirement_statuses carries both (assigned_by, basis) and the schema requires them. A bare followed does not stand for the statuses here. The lighter level, which asks for less, is a schema of its own, exchange-b-report-light.schema.json. Section 06 says that where relevant a runtime observation or an external issuer is identified separately from the agent returning the record; the schema does not model that.",
   "type": "object",
   "required": [
     "record_id",
@@ -77,12 +77,12 @@
       "items": { "$ref": "#/$defs/artifact" }
     },
     "requirement_statuses": {
-      "description": "Item 5, the status of each requirement.",
+      "description": "Item 5, the status of each requirement, each with who assigned it and on what basis.",
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["requirement_id", "status"],
+        "required": ["requirement_id", "status", "assigned_by", "basis"],
         "properties": {
           "requirement_id": { "$ref": "#/$defs/identifier" },
           "status": {
@@ -90,11 +90,11 @@
             "enum": ["met", "not_met", "not_evaluated", "unsupported"]
           },
           "assigned_by": {
-            "description": "Optional. The party that assigned the status.",
+            "description": "The party that assigned the status.",
             "$ref": "#/$defs/identifier"
           },
           "basis": {
-            "description": "Optional. The basis on which the status was assigned.",
+            "description": "The basis on which the status was assigned.",
             "$ref": "#/$defs/text"
           }
         }

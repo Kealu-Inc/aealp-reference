@@ -1,0 +1,6 @@
+{
+  "base": "report-detailed.json",
+  "pointer": "/followed",
+  "change": "added",
+  "verdict": "accepted"
+}

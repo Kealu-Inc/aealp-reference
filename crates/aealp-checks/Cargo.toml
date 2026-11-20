@@ -23,6 +23,10 @@ name = "d3"
 path = "src/bin/d3.rs"
 
 [[bin]]
+name = "d4"
+path = "src/bin/d4.rs"
+
+[[bin]]
 name = "pins"
 path = "src/bin/pins.rs"
 

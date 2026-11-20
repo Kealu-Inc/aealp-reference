@@ -1,0 +1,8 @@
+{
+  "base": "report-detailed.json",
+  "pointer": "/policy_addressed/policy_id",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B2 policy version addressed: policy ID",
+  "reason": "does not match the pattern ^\\S+$"
+}

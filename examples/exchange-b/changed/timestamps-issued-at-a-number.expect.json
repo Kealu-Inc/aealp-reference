@@ -1,0 +1,8 @@
+{
+  "base": "report-detailed.json",
+  "pointer": "/timestamps/issued_at",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B7 timestamps: issued",
+  "reason": "expected string"
+}

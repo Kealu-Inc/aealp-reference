@@ -9,10 +9,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use aealp_check::Exchange;
-use aealp_checks::required::required_pointers;
+use aealp_check::{Exchange, Level};
+use aealp_checks::required::{required_pointers, required_pointers_at};
 use aealp_checks::site;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -85,7 +85,41 @@ const C_ADDS: [&str; 5] = [
     "/requirements/0/origin/policy_id",
 ];
 
-const B_REQUIRED: [&str; 26] = [
+const B_REQUIRED: [&str; 28] = [
+    "/attempt_id",
+    "/exceptions_and_limitations",
+    "/input_artifacts",
+    "/input_artifacts/0/artifact_id",
+    "/input_evidence_refs",
+    "/issuer",
+    "/issuer/party_id",
+    "/issuer/relationship",
+    "/method",
+    "/output_artifacts",
+    "/output_artifacts/0/artifact_id",
+    "/parent_evidence_refs",
+    "/policy_addressed",
+    "/policy_addressed/immutable_ref",
+    "/policy_addressed/policy_id",
+    "/record_id",
+    "/requirement_statuses",
+    "/requirement_statuses/0/assigned_by",
+    "/requirement_statuses/0/basis",
+    "/requirement_statuses/0/requirement_id",
+    "/requirement_statuses/0/status",
+    "/run_id",
+    "/supporting_record_refs",
+    "/task_id",
+    "/timestamps",
+    "/timestamps/completed_at",
+    "/timestamps/issued_at",
+    "/timestamps/started_at",
+];
+
+/// What the lighter level of exchange B requires: the items of the detailed level, but for
+/// `assigned_by` and `basis` of a status. The status of each requirement is required unless
+/// `followed` stands for it (the `then` of the schema), and it is derived as required.
+const B_LIGHT_REQUIRED: [&str; 26] = [
     "/attempt_id",
     "/exceptions_and_limitations",
     "/input_artifacts",
@@ -113,6 +147,39 @@ const B_REQUIRED: [&str; 26] = [
     "/timestamps/issued_at",
     "/timestamps/started_at",
 ];
+
+fn required_of_light() -> BTreeSet<String> {
+    required_pointers_at(&repo().join("schemas"), Exchange::B, Level::Light)
+        .expect("the schemas can be walked")
+}
+
+#[test]
+fn the_required_items_of_the_lighter_level_are_derived_from_its_schema() {
+    assert_eq!(required_of_light(), set(&B_LIGHT_REQUIRED));
+    // The detailed level is the default, and the level is ignored for the other exchanges.
+    assert_eq!(
+        required_pointers_at(&repo().join("schemas"), Exchange::B, Level::Detailed).unwrap(),
+        required_of(Exchange::B)
+    );
+    for exchange in [Exchange::A, Exchange::C] {
+        assert_eq!(
+            required_pointers_at(&repo().join("schemas"), exchange, Level::Light).unwrap(),
+            required_of(exchange)
+        );
+    }
+    // What the detailed level requires beyond the lighter one: who assigned a status and on what
+    // basis.
+    let detailed = required_of(Exchange::B);
+    let light = required_of_light();
+    assert!(light.is_subset(&detailed));
+    assert_eq!(
+        detailed.difference(&light).cloned().collect::<Vec<_>>(),
+        [
+            "/requirement_statuses/0/assigned_by",
+            "/requirement_statuses/0/basis"
+        ]
+    );
+}
 
 #[test]
 fn the_required_items_are_derived_from_the_schemas() {
@@ -150,6 +217,108 @@ fn every_required_item_has_a_refused_example_in_which_it_is_removed() {
             exchange.letter()
         );
     }
+}
+
+/// The pointers that the expect files of the refused examples of the lighter level of exchange B
+/// name, with the change that each names.
+fn named_by_light_refused_examples(change: &str) -> BTreeSet<String> {
+    let dir = repo().join("examples/exchange-b/light/refused");
+    fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().ends_with(".expect.json"))
+        .map(|path| read_json(&path))
+        .filter(|expect| expect["change"] == change)
+        .map(|expect| expect["pointer"].as_str().expect("pointer").to_owned())
+        .collect()
+}
+
+#[test]
+fn every_required_item_of_the_lighter_level_has_a_refused_example_in_which_it_is_removed() {
+    let required = required_of_light();
+    let removed = named_by_light_refused_examples("removed");
+    let without: Vec<_> = required.difference(&removed).collect();
+    assert!(without.is_empty(), "no removed example for {without:?}");
+    // What the lighter level does not require has none: an example that removes it is accepted.
+    let outside: Vec<_> = removed.difference(&required).collect();
+    assert!(
+        outside.is_empty(),
+        "{outside:?} is not required at the lighter level"
+    );
+}
+
+#[test]
+fn every_required_item_of_the_detailed_level_names_who_assigned_a_status_and_on_what_basis() {
+    let removed = named_by_refused_examples(Exchange::B, Some("removed"));
+    for pointer in [
+        "/requirement_statuses/0/assigned_by",
+        "/requirement_statuses/0/basis",
+    ] {
+        assert!(removed.contains(pointer), "{pointer}");
+        assert!(!named_by_light_refused_examples("removed").contains(pointer));
+    }
+}
+
+#[test]
+fn the_lighter_schema_is_the_detailed_one_but_for_the_status_item() {
+    let schemas = repo().join("schemas");
+    let detailed = read_json(&schemas.join(Exchange::B.schema_file()));
+    let light = read_json(&schemas.join(Exchange::B.schema_file_at(Level::Light)));
+    let object = |doc: &Value, key: &str| doc[key].as_object().unwrap().clone();
+    // Two schemas, two names; the rest of the root is the same but for the three keywords below.
+    assert_ne!(detailed["$id"], light["$id"]);
+    assert_ne!(detailed["title"], light["title"]);
+    assert_eq!(detailed["type"], light["type"]);
+    assert_eq!(detailed["$schema"], light["$schema"]);
+    assert_eq!(detailed["$defs"], light["$defs"]);
+    // Every property but the status item and `followed` is the same.
+    let mut detailed_properties = object(&detailed, "properties");
+    let mut light_properties = object(&light, "properties");
+    let followed = light_properties.remove("followed").expect("followed");
+    assert_eq!(followed["const"], true);
+    assert!(followed.get("type").is_none());
+    assert!(detailed_properties.get("followed").is_none());
+    let detailed_statuses = detailed_properties.remove("requirement_statuses").unwrap();
+    let light_statuses = light_properties.remove("requirement_statuses").unwrap();
+    assert_eq!(detailed_properties, light_properties);
+    // The status list is the same list, and its entries differ in what they require.
+    for key in ["type", "minItems"] {
+        assert_eq!(detailed_statuses[key], light_statuses[key], "{key}");
+    }
+    for field in ["requirement_id", "status", "assigned_by", "basis"] {
+        let at = |doc: &Value| doc["items"]["properties"][field].clone();
+        let (detailed_field, light_field) = (at(&detailed_statuses), at(&light_statuses));
+        for key in ["$ref", "enum"] {
+            assert_eq!(detailed_field[key], light_field[key], "{field} {key}");
+        }
+    }
+    assert_eq!(
+        detailed_statuses["items"]["required"],
+        json!(["requirement_id", "status", "assigned_by", "basis"])
+    );
+    assert_eq!(
+        light_statuses["items"]["required"],
+        json!(["requirement_id", "status"])
+    );
+    // The required list is the same without the statuses, and the statuses are required when
+    // `followed` is not there.
+    let without_statuses: Vec<&Value> = detailed["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|name| *name != "requirement_statuses")
+        .collect();
+    let light_required: Vec<&Value> = light["required"].as_array().unwrap().iter().collect();
+    assert_eq!(without_statuses, light_required);
+    assert_eq!(light["if"], json!({"not": {"required": ["followed"]}}));
+    assert_eq!(light["then"], json!({"required": ["requirement_statuses"]}));
+    // Nothing else is in either schema.
+    let keys =
+        |doc: &Value| -> BTreeSet<String> { doc.as_object().unwrap().keys().cloned().collect() };
+    let mut expected = keys(&detailed);
+    expected.insert("if".to_owned());
+    expected.insert("then".to_owned());
+    assert_eq!(keys(&light), expected);
 }
 
 fn site_items() -> site::SiteItems {
@@ -318,6 +487,14 @@ fn the_site_items_are_items_that_the_schemas_require() {
         // site items holds for the same set.
         assert!(site.is_subset(&required_of(exchange)));
     }
+    // The lighter level requires the nine items of the Evidence Record too.
+    let site = site_pointers(&items, Exchange::B);
+    let light = required_of_light();
+    let outside: Vec<_> = site.difference(&light).collect();
+    assert!(
+        outside.is_empty(),
+        "site items that the lighter level does not require: {outside:?}"
+    );
 }
 
 #[test]
@@ -364,6 +541,9 @@ fn the_site_items_do_not_hold_what_this_repository_chose() {
         "/timestamps/started_at",
         "/timestamps/completed_at",
         "/timestamps/issued_at",
+        "/requirement_statuses/0/assigned_by",
+        "/requirement_statuses/0/basis",
+        "/followed",
     ];
     let items = site_items();
     for exchange in Exchange::ALL {

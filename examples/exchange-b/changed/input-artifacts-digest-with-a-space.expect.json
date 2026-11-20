@@ -1,0 +1,8 @@
+{
+  "base": "report-detailed.json",
+  "pointer": "/input_artifacts/0/digest",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B4 exact input artifact identifiers or digests: digest",
+  "reason": "does not match the pattern ^\\S+$"
+}

@@ -1,0 +1,7 @@
+{
+  "base": "report-statuses.json",
+  "pointer": "/method",
+  "change": "replaced",
+  "verdict": "empty",
+  "item": "B6 method"
+}

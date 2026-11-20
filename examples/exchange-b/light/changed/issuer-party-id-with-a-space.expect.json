@@ -1,0 +1,8 @@
+{
+  "base": "report-statuses.json",
+  "pointer": "/issuer/party_id",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "B3 issuer: party",
+  "reason": "does not match the pattern ^\\S+$"
+}
