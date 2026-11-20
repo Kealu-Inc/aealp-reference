@@ -17,7 +17,8 @@
 //!    without it. Each trial has a fresh folder below the temporary directory, which is its current
 //!    directory and is removed when the trial is done. A trial with the skill and a trial without it
 //!    have the same `PATH`: a directory first that holds the checker as the file `aealp-check`, then
-//!    the `PATH` of this program. The two differ in the skill folder and in nothing else.
+//!    `/usr/bin` and `/bin`, whatever the `PATH` of this program is. The two differ in the skill
+//!    folder and in nothing else. `claude` is started as the file that the `PATH` of this program names.
 //! 5. The count of `sk-ant-` in what every `claude` process of the run printed, and in every regular
 //!    file below the folder of each trial once its agent has ended.
 //! 6. The verdict: any trial with the skill that was not accepted fails; a run without the skill that
@@ -221,12 +222,44 @@ fn count_tokens_in_tree(dir: &Path) -> io::Result<usize> {
     Ok(count)
 }
 
-/// The `PATH` of a trial: `dir` first, then the `PATH` of this program.
+/// The directories that follow the directory of the checker in the `PATH` of every trial.
+const TRIAL_PATH_REST: [&str; 2] = ["/usr/bin", "/bin"];
+
+/// The `PATH` of a trial, with the skill or without it: `dir` first, then `/usr/bin` and `/bin`. The
+/// `PATH` of this program is not used, so that a trial does not depend on who runs the check.
 fn trial_path(dir: &Path) -> Result<OsString, String> {
-    let old = std::env::var_os("PATH").unwrap_or_default();
-    let rest = std::env::split_paths(&old).filter(|entry| !entry.as_os_str().is_empty());
-    std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(rest))
+    let rest = TRIAL_PATH_REST.iter().map(Path::new);
+    std::env::join_paths(std::iter::once(dir).chain(rest))
         .map_err(|e| format!("cannot put {} on the PATH: {e}", show_path(dir)))
+}
+
+/// The file that `program` names, looked for in `path` when it has no slash. The `PATH` of a trial does
+/// not hold the directory of `claude`, and a command whose `PATH` is set is looked for on that `PATH`.
+/// A path, and a name that is not found, are returned as they are.
+fn program_file_in(program: &OsStr, path: &OsStr) -> OsString {
+    if program.as_bytes().contains(&b'/') {
+        return program.to_owned();
+    }
+    for dir in std::env::split_paths(path) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(program);
+        let is_program = fs::metadata(&candidate)
+            .map(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
+            .unwrap_or(false);
+        if is_program {
+            return std::path::absolute(&candidate)
+                .unwrap_or(candidate)
+                .into_os_string();
+        }
+    }
+    program.to_owned()
+}
+
+/// The file that `program` names on the `PATH` of this program.
+fn program_file(program: &OsStr) -> OsString {
+    program_file_in(program, &std::env::var_os("PATH").unwrap_or_default())
 }
 
 /// A directory below the temporary directory of the system, created new with mode 700 and removed,
@@ -756,7 +789,7 @@ impl Run<'_> {
         tools: &Tools,
         wrote: &[SkillFile],
     ) -> Result<Verdict, Stop> {
-        let mut command = claude_command(&self.options.claude);
+        let mut command = claude_command(&program_file(&self.options.claude));
         command
             .arg("-p")
             .arg(prompt)
@@ -1140,16 +1173,55 @@ mod tests {
     }
 
     #[test]
-    fn the_path_of_a_trial_has_the_directory_first() {
+    fn the_path_of_a_trial_is_the_directory_then_usr_bin_and_bin() {
         let path = trial_path(Path::new("/tools/bin")).unwrap();
         let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        assert_eq!(dirs[0], PathBuf::from("/tools/bin"));
-        let old = std::env::var_os("PATH").unwrap_or_default();
-        let rest: Vec<PathBuf> = std::env::split_paths(&old)
-            .filter(|entry| !entry.as_os_str().is_empty())
-            .collect();
-        assert_eq!(dirs[1..], rest[..]);
+        assert_eq!(
+            dirs,
+            [
+                PathBuf::from("/tools/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin")
+            ]
+        );
         assert!(trial_path(Path::new("/a:b")).is_err());
+    }
+
+    #[test]
+    fn a_program_without_a_slash_is_the_first_executable_file_of_that_name_on_the_path() {
+        let scratch = Scratch::new().unwrap();
+        let (one, two) = (scratch.path().join("one"), scratch.path().join("two"));
+        file(&one.join("tool"), "not executable");
+        file(&one.join("dir/x"), "x");
+        let found = script(&two, "tool", "echo two");
+        let path = std::env::join_paths([
+            PathBuf::new(),
+            scratch.path().join("missing"),
+            one.clone(),
+            two.clone(),
+        ])
+        .unwrap();
+        assert_eq!(
+            program_file_in(OsStr::new("tool"), &path),
+            found.into_os_string()
+        );
+        // Not found: the name as it is. A name with a slash is a path, and is not looked for.
+        assert_eq!(
+            program_file_in(OsStr::new("other"), &path),
+            OsString::from("other")
+        );
+        assert_eq!(
+            program_file_in(OsStr::new("dir"), &path),
+            OsString::from("dir")
+        );
+        assert_eq!(
+            program_file_in(OsStr::new("a/tool"), &path),
+            OsString::from("a/tool")
+        );
+        assert_eq!(
+            program_file_in(OsStr::new("tool"), OsStr::new("")),
+            OsString::from("tool")
+        );
     }
 
     #[test]

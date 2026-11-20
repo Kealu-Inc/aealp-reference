@@ -153,6 +153,7 @@ echo "$n" >"$state/$arm"
     echo "HOME=$HOME"
     echo "aealp-check: $(command -v aealp-check || echo none)"
     echo "path-first: ${PATH%%:*}"
+    echo "path: $PATH"
     echo "listing:"
     find . | sort | sed 's/^/  /'
     names | sed 's/^/env: /'
@@ -296,6 +297,8 @@ impl StandIn {
                 call.aealp_check = found.to_owned();
             } else if let Some(first) = line.strip_prefix("path-first: ") {
                 call.path_first = first.to_owned();
+            } else if let Some(path) = line.strip_prefix("path: ") {
+                call.path = path.to_owned();
             } else if let Some(entry) = line.strip_prefix("  ") {
                 call.listing.push(entry.to_owned());
             } else if let Some(said) = line.strip_prefix("check: ") {
@@ -316,6 +319,7 @@ struct Call {
     cwd: String,
     aealp_check: String,
     path_first: String,
+    path: String,
     listing: Vec<String>,
     check: String,
 }
@@ -994,6 +998,13 @@ fn a_trial_with_the_skill_and_a_trial_without_it_have_the_checker_first_on_the_s
             call.title,
             call.aealp_check
         );
+        // The directory of the checker, then the system directories and nothing else.
+        assert_eq!(
+            call.path,
+            format!("{}:/usr/bin:/bin", call.path_first),
+            "{}",
+            call.title
+        );
     }
     // The program on the path is the checker: it accepts what an agent with the skill wrote and
     // refuses what one without it wrote.
@@ -1011,6 +1022,68 @@ fn a_trial_with_the_skill_and_a_trial_without_it_have_the_checker_first_on_the_s
     // Both start from the first directory and have the rest of the path of the program.
     assert_eq!(calls[1].aealp_check, calls[6].aealp_check);
     assert_eq!(calls[1].path_first, calls[6].path_first);
+}
+
+#[test]
+fn the_path_of_the_program_does_not_reach_a_trial() {
+    // A directory first on the path of the program holds an `aealp-check` and a `claude` of its own.
+    let stray = tempfile::tempdir().unwrap();
+    write(
+        &stray.path().join("aealp-check"),
+        "#!/bin/sh\necho stray\n",
+        0o755,
+    );
+    write(
+        &stray.path().join("claude"),
+        "#!/bin/sh\necho stray\n",
+        0o755,
+    );
+    let case = Case::new().env(
+        "PATH",
+        &format!("{}:/usr/bin:/bin", stray.path().to_str().unwrap()),
+    );
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let calls = case.stand_in.calls();
+    assert_eq!(calls.len(), 7, "{}", run.report());
+    let stray = stray.path().to_str().unwrap();
+    for call in &calls[1..] {
+        assert!(!call.path.contains(stray), "{}: {}", call.title, call.path);
+        assert!(
+            call.aealp_check
+                .starts_with(case.tmp.path().to_str().unwrap()),
+            "{}: {}",
+            call.title,
+            call.aealp_check
+        );
+        assert_eq!(call.path, format!("{}:/usr/bin:/bin", call.path_first));
+    }
+    // The paths of the six trials are one and the same.
+    assert!(calls[2..].iter().all(|call| call.path == calls[1].path));
+}
+
+#[test]
+fn claude_given_as_a_name_is_started_from_the_path_of_the_program_and_not_from_that_of_a_trial() {
+    let case = Case::new();
+    let dir = case
+        .stand_in
+        .path()
+        .parent()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let case = case
+        .arg("--claude")
+        .arg("claude")
+        .env("PATH", &format!("{dir}:/usr/bin:/bin"));
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let calls = case.stand_in.calls();
+    assert_eq!(calls.len(), 7, "{}", run.report());
+    for call in &calls[1..] {
+        assert!(!call.path.contains(&dir), "{}: {}", call.title, call.path);
+    }
 }
 
 #[test]
