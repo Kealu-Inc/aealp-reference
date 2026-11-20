@@ -1039,6 +1039,33 @@ fn the_same_keyword_in_the_schemas_of_two_exchanges_is_a_line_for_each() {
 }
 
 #[test]
+fn a_keyword_in_the_identifier_of_a_is_named_for_a_at_each_pointer_of_c_that_refers_to_it() {
+    let dir = scratch();
+    let path = dir.path().join("schemas/exchange-a-task.schema.json");
+    let mut schema = read_json(&path);
+    schema["$defs"]["identifier"]["oneOf"] = json!([{"required": ["x"]}]);
+    write_json(&path, &schema);
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    let line = |pointer: &str| {
+        format!(
+            "unmeasured: schema keyword oneOf at {pointer} carries required and is not followed in the schema of exchange A"
+        )
+    };
+    // The four `origin` fields of C are `$ref`s to the identifier of A: the walk of C reaches the
+    // keyword at each of them, and the letter is the schema the keyword sits in.
+    for field in ["policy_id", "immutable_ref", "task_id", "requirement_id"] {
+        let pointer = format!("/requirements/0/origin/{field}");
+        assert!(report.lines.contains(&line(&pointer)), "{}", text(&report));
+    }
+    assert!(
+        report.lines.iter().all(|line| line.ends_with("exchange A")),
+        "{}",
+        text(&report)
+    );
+}
+
+#[test]
 fn the_same_item_made_required_through_allof_fails_for_want_of_an_example() {
     let dir = scratch();
     set_delegated_scope_keyword(dir.path(), "allOf", json!([{"required": ["description"]}]));

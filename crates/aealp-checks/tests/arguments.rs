@@ -1,0 +1,82 @@
+//! Each program that takes arguments (`d2`, `d3`, `d4`, `d5`, `pins`, `d6-install`) prints
+//! `unmeasured:` and exits 2 when an argument is not valid UTF-8, and does not panic. `d5` and
+//! `d6-install` take the value of `--root` as a path, which on unix need not be UTF-8, so for them
+//! a path of that kind is a root that cannot be read; the other four read every argument as text.
+//! The launchers pass their arguments on, so what a program takes is what its launcher takes.
+
+#![cfg(unix)]
+
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::process::{Command, Output};
+
+mod common;
+use common::repo;
+
+/// The program, its path, and whether it reads the value of `--root` as text.
+const PROGRAMS: [(&str, &str, bool); 6] = [
+    ("d2", env!("CARGO_BIN_EXE_d2"), true),
+    ("d3", env!("CARGO_BIN_EXE_d3"), true),
+    ("d4", env!("CARGO_BIN_EXE_d4"), true),
+    ("pins", env!("CARGO_BIN_EXE_pins"), true),
+    ("d5", env!("CARGO_BIN_EXE_d5"), false),
+    ("d6-install", env!("CARGO_BIN_EXE_d6-install"), false),
+];
+
+fn run(program: &str, args: &[&OsStr]) -> Output {
+    Command::new(program)
+        .args(args)
+        .current_dir(repo())
+        .output()
+        .unwrap()
+}
+
+/// The standard output as lines after the date line, with the exit code checked to be 2 and
+/// nothing on standard error.
+fn unmeasured_lines(name: &str, args: &[&OsStr], output: &Output) -> Vec<String> {
+    let out = String::from_utf8_lossy(&output.stdout).into_owned();
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{name} {args:?}: {out}{err}");
+    assert_eq!(err, "", "{name} {args:?}");
+    let mut lines: Vec<String> = out.lines().map(str::to_owned).collect();
+    assert!(lines.len() >= 2, "{name} {args:?}: {out}");
+    lines.remove(0);
+    for line in &lines {
+        assert!(line.starts_with("unmeasured: "), "{name} {args:?}: {out}");
+    }
+    lines
+}
+
+#[test]
+fn an_option_that_is_not_utf_8_is_unmeasured_for_each_program() {
+    let bad = OsStr::from_bytes(b"\xff");
+    for (name, program, _) in PROGRAMS {
+        let args = [bad];
+        let lines = unmeasured_lines(name, &args, &run(program, &args));
+        assert_eq!(lines.len(), 1, "{name}: {lines:?}");
+        assert!(
+            lines[0].starts_with("unmeasured: an argument is not valid UTF-8"),
+            "{name}: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn a_value_that_is_not_utf_8_is_unmeasured_for_each_program() {
+    let bad = OsStr::from_bytes(b"\xff");
+    for (name, program, text) in PROGRAMS {
+        for args in [
+            vec![OsStr::new("--root"), bad],
+            vec![OsStr::new("--root"), OsStr::new("x"), bad],
+        ] {
+            let lines = unmeasured_lines(name, &args, &run(program, &args));
+            if text {
+                assert_eq!(
+                    lines,
+                    ["unmeasured: an argument is not valid UTF-8: \"\\xFF\""],
+                    "{name} {args:?}"
+                );
+            }
+        }
+    }
+}

@@ -146,10 +146,14 @@ struct Found {
 }
 
 impl Found {
-    /// The exchange of the schema whose `$id` is `id`. Every `$id` that a walk reaches is a key of
-    /// the schemas that the walk was given, and `exchanges` has a letter for each key.
-    fn exchange_of(&self, id: &str) -> char {
-        self.exchanges.get(id).copied().unwrap_or('?')
+    /// The exchange of the schema whose `$id` is `id`. `required_pointers_at` fills `exchanges`
+    /// with a letter for each schema it reads, so a schema without one is an error of the caller
+    /// and is reported, not given a letter.
+    fn exchange_of(&self, id: &str) -> Result<char, String> {
+        self.exchanges
+            .get(id)
+            .copied()
+            .ok_or_else(|| format!("no exchange is known for the schema {id}"))
     }
 }
 
@@ -277,7 +281,7 @@ fn walk(
         let read = how == Reading::Unfollowed;
         let mut search = Search::new(docs, prefix, read);
         search.keyword(id, keyword, value)?;
-        let exchange = found.exchange_of(id);
+        let exchange = found.exchange_of(id)?;
         if read && search.required {
             found.unfollowed.insert(Unfollowed {
                 exchange,
@@ -658,6 +662,15 @@ mod tests {
         assert_eq!(
             required_in(&looping, "urn:other"),
             Err(Error::Other("no schema has the $id urn:other".to_owned()))
+        );
+        let unknown = docs(vec![
+            json!({"$id": "urn:a", "oneOf": [{"required": ["x"]}]}),
+        ]);
+        assert_eq!(
+            super::required_in(&unknown, BTreeMap::new(), "urn:a"),
+            Err(Error::Other(
+                "no exchange is known for the schema urn:a".to_owned()
+            ))
         );
     }
 

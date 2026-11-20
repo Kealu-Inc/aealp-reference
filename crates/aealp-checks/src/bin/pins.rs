@@ -10,11 +10,11 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aealp_checks::{pins, utc_now_rfc3339};
+use aealp_checks::{arguments, pins, utc_now_rfc3339};
 
 fn main() -> ExitCode {
     println!("{}", utc_now_rfc3339());
-    let (root, classes) = match from_args(std::env::args().skip(1).collect()) {
+    let (root, classes) = match arguments().and_then(from_args) {
         Ok(arguments) => arguments,
         Err(reason) => {
             println!("unmeasured: {reason}");
