@@ -19,6 +19,7 @@ pub mod required;
 pub mod sha256;
 pub mod site;
 
+use std::ffi::OsString;
 use std::fmt::Write;
 use std::path::Path;
 
@@ -32,6 +33,22 @@ pub fn utc_now_rfc3339() -> String {
     let now = now.replace_nanosecond(0).unwrap_or(now);
     now.format(&Rfc3339)
         .unwrap_or_else(|e| format!("unknown-time ({e})"))
+}
+
+/// The arguments of the running program after its name, each as text, for a check that takes
+/// `--root` and its other options. An argument that is not valid UTF-8 is an error that names it,
+/// and the check prints it as `unmeasured:` and exits 2 instead of panicking.
+pub fn arguments() -> Result<Vec<String>, String> {
+    utf8_arguments(std::env::args_os().skip(1))
+}
+
+fn utf8_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, String> {
+    args.into_iter()
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|arg| format!("an argument is not valid UTF-8: {arg:?}"))
+        })
+        .collect()
 }
 
 /// `text` with every control character written out, and a backslash doubled, so that what a check
@@ -74,8 +91,30 @@ fn escape(text: &str, backslash: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{escape_controls, escape_name, show_path};
+    use super::{escape_controls, escape_name, show_path, utf8_arguments};
+    use std::ffi::OsString;
     use std::path::Path;
+
+    #[test]
+    fn arguments_that_are_text_are_returned_in_order() {
+        let args = ["--root", "a b", ""].map(OsString::from);
+        assert_eq!(
+            utf8_arguments(args),
+            Ok(vec!["--root".to_owned(), "a b".to_owned(), String::new()])
+        );
+        assert_eq!(utf8_arguments(Vec::new()), Ok(Vec::new()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_argument_that_is_not_utf_8_is_an_error_that_names_it() {
+        use std::os::unix::ffi::OsStringExt;
+        let bad = OsString::from_vec(b"a\xffb".to_vec());
+        assert_eq!(
+            utf8_arguments(vec![OsString::from("--root"), bad]),
+            Err("an argument is not valid UTF-8: \"a\\xFFb\"".to_owned())
+        );
+    }
 
     #[test]
     fn control_characters_and_backslashes_are_written_out() {

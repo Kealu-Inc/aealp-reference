@@ -31,6 +31,17 @@ fn main() -> ExitCode {
     }
 }
 
+/// A file name as an `error:` line shows it: as it is, or, when it holds a control character, in
+/// quotes with the control characters and the backslashes written out, so that the name cannot
+/// start a line of its own.
+fn shown(name: &str) -> String {
+    if name.chars().any(char::is_control) {
+        format!("{name:?}")
+    } else {
+        name.to_owned()
+    }
+}
+
 fn run(args: Vec<String>) -> Result<ExitCode, String> {
     let mut exchange = None;
     let mut level = None;
@@ -78,9 +89,10 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         ));
     }
     let file = file.ok_or(format!("a file is required. {USAGE}"))?;
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let shown = shown(&file);
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("cannot read {shown}: {e}"))?;
     let record: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("{file} is not valid JSON: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("{shown} is not valid JSON: {e}"))?;
     match validate_at(exchange, level.unwrap_or_default(), &record) {
         Ok(()) => {
             println!("accepted");

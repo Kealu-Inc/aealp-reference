@@ -1,8 +1,8 @@
 //! The Rust version that the workspace declares. `rust-version` stands in `[workspace.package]` of
 //! `Cargo.toml` and each crate inherits it, so that a toolchain that is too old stops at the
-//! version message of cargo and not at a compiler error. The version is the lowest that builds
-//! the workspace with `Cargo.lock`: no package of the lock requires more, and the code needs
-//! `Option::is_none_or`, which is 1.82.
+//! version message of cargo and not at a compiler error. The version is the highest `rust-version`
+//! that a package of `Cargo.lock` declares, read from the declarations: this test does not build
+//! with an older toolchain. The code needs `Option::is_none_or`, which is 1.82.
 
 use std::process::Command;
 
@@ -69,7 +69,10 @@ fn every_crate_declares_the_rust_version_and_the_lock_needs_no_more() {
     // The code uses `Option::is_none_or`, which is 1.82.
     assert!(declared >= (1, 82, 0), "{declared:?}");
 
-    // No package that cargo builds for the workspace requires more than the workspace declares.
+    // No package that cargo builds for the workspace requires more than the workspace declares,
+    // and the workspace declares no more than the highest of them: a version above the lock's own
+    // maximum would stop a toolchain that builds the workspace.
+    let mut highest = (0, 0, 0);
     for package in packages {
         if let Some(needed) = package["rust_version"].as_str() {
             assert!(
@@ -78,6 +81,14 @@ fn every_crate_declares_the_rust_version_and_the_lock_needs_no_more() {
                 package["name"],
                 package["version"]
             );
+            // The members declare the workspace's own version, so the maximum is over the others.
+            if !package["source"].is_null() {
+                highest = highest.max(version(needed));
+            }
         }
     }
+    assert_eq!(
+        declared, highest,
+        "the workspace declares a version other than the highest rust-version of the packages of the lock"
+    );
 }

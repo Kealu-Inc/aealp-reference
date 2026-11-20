@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aealp_checks::{d2, utc_now_rfc3339};
+use aealp_checks::{arguments, d2, utc_now_rfc3339};
 
 fn main() -> ExitCode {
     println!("{}", utc_now_rfc3339());
@@ -26,16 +26,6 @@ fn main() -> ExitCode {
         println!("{line}");
     }
     ExitCode::from(report.exit_code)
-}
-
-fn arguments() -> Result<Vec<String>, String> {
-    std::env::args_os()
-        .skip(1)
-        .map(|arg| {
-            arg.into_string()
-                .map_err(|arg| format!("an argument is not valid UTF-8: {arg:?}"))
-        })
-        .collect()
 }
 
 fn root_from_args(args: Vec<String>) -> Result<PathBuf, String> {

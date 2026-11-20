@@ -13,11 +13,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use aealp_checks::d4::{self, Cli};
-use aealp_checks::utc_now_rfc3339;
+use aealp_checks::{arguments, utc_now_rfc3339};
 
 fn main() -> ExitCode {
     println!("{}", utc_now_rfc3339());
-    let (root, cli) = match from_args(std::env::args().skip(1).collect()) {
+    let (root, cli) = match arguments().and_then(from_args) {
         Ok(arguments) => arguments,
         Err(reason) => {
             println!("unmeasured: {reason}");

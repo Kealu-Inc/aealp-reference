@@ -381,6 +381,28 @@ fn an_unreadable_file_and_a_file_that_is_not_json_exit_2_with_error_on_standard_
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_name_with_a_newline_cannot_start_a_line_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let broken = dir.path().join("a\nerror: accepted.json");
+    std::fs::write(&broken, "{not json").unwrap();
+    let output = check("a", &broken);
+    assert_eq!(code(&output), 2);
+    assert_eq!(stdout(&output), "");
+    let message = stderr(&output);
+    assert_eq!(message.lines().count(), 1, "{message}");
+    assert!(
+        message.contains("a\\nerror: accepted.json\" is not valid JSON: "),
+        "{message}"
+    );
+
+    let missing = dir.path().join("b\nerror: none.json");
+    let message = stderr(&check("a", &missing));
+    assert_eq!(message.lines().count(), 1, "{message}");
+    assert!(message.contains("b\\nerror: none.json\": "), "{message}");
+}
+
 #[test]
 fn a_usage_error_exits_2_with_error_on_standard_error() {
     let file = example("a", "accepted", "task-original.json");

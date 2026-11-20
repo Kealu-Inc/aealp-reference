@@ -223,7 +223,7 @@ fn the_detailed_level_is_the_default() {
 #[test]
 fn the_options_and_the_file_may_come_in_any_order() {
     let file = accepted_task();
-    let output = run(&[&file, "--exchange", "a"]);
+    let output = run(&[file.as_str(), "--exchange", "a"]);
     assert_eq!(stdout_of(&output), "accepted\n");
     assert_eq!(output.status.code(), Some(0));
     assert!(stderr_of(&output).is_empty());
