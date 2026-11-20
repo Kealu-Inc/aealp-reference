@@ -1,0 +1,13 @@
+[package]
+name = "aealp-install"
+description = "Installer of the AEALP agent skill: copies skill/aealp/ into the directories Claude Code and Cursor read"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[[bin]]
+name = "aealp-install"
+path = "src/main.rs"
