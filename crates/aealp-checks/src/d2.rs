@@ -52,67 +52,23 @@
 //! failure and could not measure something. Exit 0 is for neither.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::ErrorKind;
 use std::path::Path;
 
 use aealp_check::{Checker, Exchange, Violation};
 use serde_json::Value;
 
+pub use crate::corpus::Report;
+use crate::corpus::{list, load, parse_expect, rel, restore, Change, Findings, Kind, Skipped};
+use crate::pointer::within;
 use crate::required::{required_pointers, Error as RequiredError};
 use crate::site::{self, SiteItems};
 use crate::{escape_controls, escape_name, show_path};
-
-/// What the check prints after the date line, and how it exits.
-#[derive(Debug)]
-pub struct Report {
-    pub lines: Vec<String>,
-    /// 0 passes, 1 fails, 2 unmeasured.
-    pub exit_code: u8,
-}
-
-/// What a check has observed: failures, and what it could not measure. D3 reads the corpus with the
-/// same functions as D2 and records its findings the same way.
-#[derive(Default)]
-pub(crate) struct Findings {
-    pub(crate) failures: Vec<String>,
-    pub(crate) unmeasured: Vec<String>,
-}
-
-impl Findings {
-    /// Records an unmeasured reason that two exchanges can share, such as a keyword of the schema
-    /// of A that the schema of C takes in. It is printed once.
-    pub(crate) fn unmeasured_once(&mut self, reason: String) {
-        if !self.unmeasured.contains(&reason) {
-            self.unmeasured.push(reason);
-        }
-    }
-}
 
 #[derive(Default)]
 struct Counts {
     per_exchange: Vec<(char, usize, usize)>,
     control_total: usize,
     control_ok: usize,
-}
-
-#[derive(Default)]
-pub(crate) struct Listing {
-    pub(crate) examples: Vec<String>,
-    pub(crate) expects: Vec<String>,
-}
-
-#[derive(PartialEq)]
-pub(crate) enum Change {
-    Removed,
-    Emptied,
-}
-
-pub(crate) struct Expect {
-    pub(crate) base: String,
-    pub(crate) item: String,
-    pub(crate) pointer: String,
-    pub(crate) change: Change,
 }
 
 /// Runs D2 on the repository at `root`.
@@ -458,163 +414,6 @@ fn measure_exchange(
     ));
 }
 
-/// Which directory of an exchange is listed. D3 lists `changed/` as it lists `refused/`.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Kind {
-    Accepted,
-    Refused,
-}
-
-/// What a name in `accepted/` or `refused/` is.
-#[derive(PartialEq)]
-enum Entry {
-    Example,
-    Expect,
-    Unexpected,
-}
-
-/// A file named `<name>.json` is an example, and in `refused/` a file named `<name>.expect.json`
-/// is an expect file. An empty `<name>`, another extension or case, and `<name>.expect.json` in
-/// `accepted/` are unexpected. Whether the entry is a regular file is decided by the caller.
-fn classify(name: &str, kind: Kind) -> Entry {
-    if let Some(stem) = name.strip_suffix(".expect.json") {
-        return if kind == Kind::Refused && !stem.is_empty() {
-            Entry::Expect
-        } else {
-            Entry::Unexpected
-        };
-    }
-    match name.strip_suffix(".json") {
-        Some(stem) if !stem.is_empty() => Entry::Example,
-        _ => Entry::Unexpected,
-    }
-}
-
-/// Lists the examples and expect files of `dir`. A directory that does not exist lists as empty;
-/// one that cannot be read is unmeasured. Every entry that is not a regular file of an allowed name
-/// is a failure, `unexpected entry`: the check would otherwise skip it without a word. A symlink is
-/// not a regular file, whether it dangles or not, and `entry.file_type()` does not follow it.
-pub(crate) fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) -> Option<Listing> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Some(Listing::default()),
-        Err(e) => {
-            found
-                .unmeasured
-                .push(format!("cannot read {}: {e}", rel(root, dir)));
-            return None;
-        }
-    };
-    let mut listing = Listing::default();
-    let mut unexpected = Vec::new();
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                found
-                    .unmeasured
-                    .push(format!("cannot read {}: {e}", rel(root, dir)));
-                return None;
-            }
-        };
-        let regular = match entry.file_type() {
-            Ok(file_type) => file_type.is_file(),
-            Err(e) => {
-                found
-                    .unmeasured
-                    .push(format!("cannot read {}: {e}", rel(root, &entry.path())));
-                return None;
-            }
-        };
-        let file_name = entry.file_name();
-        let kind_of = match file_name.to_str() {
-            Some(name) if regular => classify(name, kind),
-            _ => Entry::Unexpected,
-        };
-        let name = file_name.to_string_lossy().into_owned();
-        match kind_of {
-            Entry::Example => listing.examples.push(name),
-            Entry::Expect => listing.expects.push(name),
-            Entry::Unexpected => unexpected.push(rel(root, &entry.path())),
-        }
-    }
-    unexpected.sort();
-    found.failures.extend(
-        unexpected
-            .into_iter()
-            .map(|path| format!("unexpected entry {path}")),
-    );
-    listing.examples.sort();
-    listing.expects.sort();
-    Some(listing)
-}
-
-/// Why a file gave no document.
-pub(crate) enum Skipped {
-    /// It cannot be read. That is unmeasured.
-    Unreadable,
-    /// It is not JSON. That is a failure, already recorded.
-    Invalid,
-}
-
-/// Reads and parses a JSON file. A file that cannot be read is unmeasured; one that is not JSON
-/// is a failure.
-pub(crate) fn load(
-    path: &Path,
-    root: &Path,
-    what: &str,
-    found: &mut Findings,
-) -> Result<Value, Skipped> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) => {
-            found
-                .unmeasured
-                .push(format!("cannot read {}: {e}", rel(root, path)));
-            return Err(Skipped::Unreadable);
-        }
-    };
-    match serde_json::from_str(&text) {
-        Ok(doc) => Ok(doc),
-        Err(e) => {
-            found
-                .failures
-                .push(format!("{what} {} is not valid JSON: {e}", rel(root, path)));
-            Err(Skipped::Invalid)
-        }
-    }
-}
-
-pub(crate) fn parse_expect(doc: &Value) -> Result<Expect, String> {
-    let text = |key: &str| {
-        doc.get(key)
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned)
-            .ok_or(format!("{key} must be a non-empty string"))
-    };
-    let base = text("base")?;
-    if base.contains('/') {
-        return Err("base must be a file name in accepted/".to_owned());
-    }
-    let item = text("item")?;
-    let pointer = text("pointer")?;
-    if !pointer.starts_with('/') {
-        return Err("pointer must be a JSON pointer that starts with /".to_owned());
-    }
-    let change = match text("change")?.as_str() {
-        "removed" => Change::Removed,
-        "emptied" => Change::Emptied,
-        other => return Err(format!("change must be removed or emptied, not {other}")),
-    };
-    Ok(Expect {
-        base,
-        item,
-        pointer,
-        change,
-    })
-}
-
 /// True for the values that an `emptied` item holds: an empty string, an empty list or an empty
 /// object. A string of whitespace is not empty.
 fn is_empty(value: &Value) -> bool {
@@ -624,53 +423,6 @@ fn is_empty(value: &Value) -> bool {
         Value::Object(map) => map.is_empty(),
         _ => false,
     }
-}
-
-/// True when `candidate` is `ancestor` or lies under it.
-fn within(candidate: &str, ancestor: &str) -> bool {
-    candidate == ancestor
-        || candidate
-            .strip_prefix(ancestor)
-            .is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// Puts the item at `pointer` back into a copy of `refused`, taking it from `base`.
-pub(crate) fn restore(refused: &Value, base: &Value, pointer: &str) -> Result<Value, String> {
-    let item = base
-        .pointer(pointer)
-        .ok_or_else(|| format!("the base has no {pointer}"))?
-        .clone();
-    let split = pointer
-        .rfind('/')
-        .ok_or_else(|| "the pointer does not start with /".to_owned())?;
-    let (parent_pointer, last) = (&pointer[..split], unescape(&pointer[split + 1..]));
-    let mut doc = refused.clone();
-    let parent = doc
-        .pointer_mut(parent_pointer)
-        .ok_or_else(|| format!("the refused example has no {parent_pointer}"))?;
-    match parent {
-        Value::Object(map) => {
-            map.insert(last, item);
-        }
-        Value::Array(list) => {
-            let index: usize = last
-                .parse()
-                .map_err(|_| format!("{last} is not a list index"))?;
-            if index < list.len() {
-                list[index] = item;
-            } else if index == list.len() {
-                list.push(item);
-            } else {
-                return Err(format!("index {index} is past the end of {parent_pointer}"));
-            }
-        }
-        _ => return Err(format!("{parent_pointer} is neither an object nor a list")),
-    }
-    Ok(doc)
-}
-
-fn unescape(token: &str) -> String {
-    token.replace("~1", "/").replace("~0", "~")
 }
 
 fn summary(violations: &[Violation]) -> String {
@@ -686,73 +438,10 @@ fn summary(violations: &[Violation]) -> String {
         .join("; ")
 }
 
-/// The path of `path` under `root`, as a line prints it: with control characters escaped.
-pub(crate) fn rel(root: &Path, path: &Path) -> String {
-    show_path(path.strip_prefix(root).unwrap_or(path))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{is_empty, parse_expect, restore, unescape, within};
-    use serde_json::{json, Value};
-
-    #[test]
-    fn within_is_the_pointer_or_a_descendant() {
-        assert!(within("/a", "/a"));
-        assert!(within("/a/b", "/a"));
-        assert!(!within("/ab", "/a"));
-        assert!(!within("", "/a"));
-    }
-
-    #[test]
-    fn restore_puts_back_a_removed_member() {
-        let base = json!({"a": {"b": 1, "c": 2}});
-        let refused = json!({"a": {"c": 2}});
-        assert_eq!(restore(&refused, &base, "/a/b"), Ok(base));
-    }
-
-    #[test]
-    fn restore_replaces_an_emptied_member() {
-        let base = json!({"a": ["x"]});
-        let refused = json!({"a": []});
-        assert_eq!(restore(&refused, &base, "/a"), Ok(base));
-    }
-
-    #[test]
-    fn restore_reaches_into_a_list() {
-        let base = json!({"a": [{"id": 1}, {"id": 2}]});
-        let refused = json!({"a": [{"id": 1}, {}]});
-        assert_eq!(restore(&refused, &base, "/a/1/id"), Ok(base));
-    }
-
-    #[test]
-    fn restore_refuses_what_it_cannot_do() {
-        let base = json!({"a": {"b": 1}});
-        assert_eq!(
-            restore(&json!({}), &base, "/a/b"),
-            Err("the refused example has no /a".to_owned())
-        );
-        assert_eq!(
-            restore(&json!({"a": {}}), &base, "/a/missing"),
-            Err("the base has no /a/missing".to_owned())
-        );
-        assert_eq!(
-            restore(&json!({"a": 3}), &base, "/a/b"),
-            Err("/a is neither an object nor a list".to_owned())
-        );
-        let base = json!({"a": [1, 2]});
-        assert_eq!(
-            restore(&json!({"a": []}), &base, "/a/1"),
-            Err("index 1 is past the end of /a".to_owned())
-        );
-    }
-
-    #[test]
-    fn pointer_tokens_are_unescaped() {
-        assert_eq!(unescape("a~1b~0c"), "a/b~c");
-        // `~01` is the escape of the two characters `~1`. Read `~0` first and the result is `/`.
-        assert_eq!(unescape("~01"), "~1");
-    }
+    use super::is_empty;
+    use serde_json::json;
 
     #[test]
     fn an_emptied_value_is_an_empty_string_list_or_object() {
@@ -763,6 +452,7 @@ mod tests {
             json!(" "),
             json!("a"),
             json!([null]),
+            json!(["x"]),
             json!({"a": 1}),
             json!(null),
             json!(0),
@@ -770,26 +460,6 @@ mod tests {
             json!(false),
         ] {
             assert!(!is_empty(&value), "{value}");
-        }
-    }
-
-    #[test]
-    fn a_label_of_whitespace_is_not_a_label() {
-        let expect = |item: Value| {
-            parse_expect(&json!({
-                "base": "task-original.json",
-                "item": item,
-                "pointer": "/task_id",
-                "change": "removed"
-            }))
-        };
-        assert!(expect(json!("A2 task ID")).is_ok());
-        for blank in ["", " ", "\t\n"] {
-            assert_eq!(
-                expect(json!(blank)).err(),
-                Some("item must be a non-empty string".to_owned()),
-                "{blank:?}"
-            );
         }
     }
 }

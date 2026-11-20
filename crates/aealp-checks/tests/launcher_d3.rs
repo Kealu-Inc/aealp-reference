@@ -16,8 +16,10 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod common;
 mod launcher_support;
-use launcher_support::{copy_tree, first_program, repo, run_building, target_dir};
+use common::{copy_tree, repo};
+use launcher_support::{first_program, run_building, target_dir};
 
 /// A scratch copy of everything the launcher needs, without `target/` and `.git/`.
 fn scratch_workspace() -> tempfile::TempDir {

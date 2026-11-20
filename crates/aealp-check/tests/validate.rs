@@ -1,13 +1,10 @@
 //! Unit tests for `validate`, on the examples under `examples/` and on records changed in memory.
 
-use std::path::{Path, PathBuf};
-
 use aealp_check::{validate, validate_at, Checker, Exchange, Level, ViolationKind};
 use serde_json::{json, Value};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+mod common;
+use common::{read_json, repo};
 
 fn example(exchange: Exchange, kind: &str, name: &str) -> Value {
     let path = repo()
@@ -15,8 +12,7 @@ fn example(exchange: Exchange, kind: &str, name: &str) -> Value {
         .join(exchange.example_dir())
         .join(kind)
         .join(name);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    read_json(&path)
 }
 
 fn pointers(exchange: Exchange, record: &Value) -> Vec<(String, ViolationKind)> {
@@ -821,7 +817,12 @@ const LISTS_THAT_MAY_BE_EMPTY: [&str; 6] = [
 
 #[test]
 fn an_empty_list_states_that_there_are_none_and_an_absent_list_is_missing_at_both_levels() {
-    let report = example(Exchange::B, "accepted", "report-minimal.json");
+    // The detailed report holds all six lists with an entry, so that setting one to `[]` changes it.
+    let report = example(Exchange::B, "accepted", "report-detailed.json");
+    for pointer in LISTS_THAT_MAY_BE_EMPTY {
+        let list = report.pointer(pointer).and_then(Value::as_array);
+        assert!(list.is_some_and(|list| !list.is_empty()), "{pointer}");
+    }
     for level in Level::ALL {
         assert_eq!(
             validate_at(Exchange::B, level, &report),

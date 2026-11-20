@@ -20,10 +20,10 @@
 //! the walk does not list. That is unmeasured, not a pass: when the value of such a keyword
 //! carries a `required` at any depth, or is `dependentRequired`, the result is an
 //! [`Error::Unfollowed`] that names the keyword, the pointer of the schema it sits in and the
-//! letter of the exchange whose schema file the walk was reading. A
-//! `anyOf` with a single branch is not an alternative and counts as such a keyword. Entries of
-//! `const`, `enum`, `default` and `examples` are data and are not searched, and a property that is
-//! named `required` is not the keyword.
+//! letter of the exchange whose schema file the walk was reading. An `anyOf` with a single branch
+//! is not an alternative and counts as such a keyword. Entries of `const`, `enum`, `default` and
+//! `examples` are data and are not searched, and a property that is named `required` is not the
+//! keyword.
 //!
 //! The search below a keyword that is not followed resolves every `$ref` it meets, by the same
 //! rules as the walk, and the subtree counts as carrying a `required` when the target of a `$ref`
@@ -60,6 +60,7 @@ use std::path::Path;
 use aealp_check::{Exchange, Level};
 use serde_json::Value;
 
+use crate::pointer::escape;
 use crate::show_path;
 
 /// How deep the walk goes before it gives up. A schema that refers to itself in a loop is
@@ -512,10 +513,6 @@ impl<'a> Search<'a> {
         self.open.pop();
         result
     }
-}
-
-fn escape(token: &str) -> String {
-    token.replace('~', "~0").replace('/', "~1")
 }
 
 #[cfg(test)]
@@ -1063,8 +1060,10 @@ mod tests {
         }
     }
 
-    fn message_without_required(keyword: &str, at: &str) -> String {
-        format!("schema keyword {keyword} at {at} is not followed in the schema of exchange A")
+    fn message_without_required(keyword: &str, at: &str, exchange: char) -> String {
+        format!(
+            "schema keyword {keyword} at {at} is not followed in the schema of exchange {exchange}"
+        )
     }
 
     #[test]
@@ -1135,9 +1134,11 @@ mod tests {
                 } else {
                     'A'
                 };
-                let expected = message_without_required(keyword, at)
-                    .replace("exchange A", &format!("exchange {held_by}"));
-                assert_eq!(found, [expected], "{case}");
+                assert_eq!(
+                    found,
+                    [message_without_required(keyword, at, held_by)],
+                    "{case}"
+                );
             }
         }
     }
@@ -1152,8 +1153,8 @@ mod tests {
         assert_eq!(
             unfollowed(&docs),
             [
-                message_without_required("$dynamicRef", "(root)"),
-                message_without_required("$dynamicRef", "/p")
+                message_without_required("$dynamicRef", "(root)", 'A'),
+                message_without_required("$dynamicRef", "/p", 'A')
             ]
         );
     }
@@ -1163,7 +1164,7 @@ mod tests {
         let docs = docs(vec![json!({"$id": "urn:a", "$dynamicRef": "#anchor"})]);
         assert_eq!(
             unfollowed(&docs),
-            [message_without_required("$dynamicRef", "(root)")]
+            [message_without_required("$dynamicRef", "(root)", 'A')]
         );
     }
 
@@ -1176,7 +1177,7 @@ mod tests {
         assert_eq!(
             unfollowed(&docs),
             [
-                message_without_required("$dynamicRef", "/p"),
+                message_without_required("$dynamicRef", "/p", 'A'),
                 message("oneOf", "/p")
             ]
         );
@@ -1188,7 +1189,7 @@ mod tests {
         );
         assert_eq!(
             unfollowed(&docs),
-            [message_without_required("$dynamicRef", "/p")]
+            [message_without_required("$dynamicRef", "/p", 'A')]
         );
     }
 

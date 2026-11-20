@@ -53,8 +53,8 @@ use std::path::{Path, PathBuf};
 use aealp_check::{Exchange, Level, Names};
 use serde_json::Value;
 
-pub use crate::d2::Report;
-use crate::d2::{load, rel, Findings, Kind, Skipped};
+pub use crate::corpus::Report;
+use crate::corpus::{load, rel, Findings, Kind, Skipped};
 pub use crate::d3::Cli;
 use crate::d3::{
     compare_cases, directories_exist, measure_corpus, mismatch, observe, resolve_binary,
@@ -97,7 +97,7 @@ fn corpus(root: &Path, level: Level) -> Corpus {
             // says how the report is read at the detailed level. Every report of `accepted/` is
             // read at the lighter level too.
             let accepted = vec![
-                (light_accepted(root), Kind::Refused),
+                (light_accepted(root), Kind::AcceptedWithExpect),
                 (dir.join("accepted"), Kind::Accepted),
             ];
             (own, accepted)

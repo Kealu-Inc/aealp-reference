@@ -1,6 +1,6 @@
-//! What the launcher tests of D3, D4 and D5 share: the repository, a copy of a directory tree, the
-//! lock that serialises the launchers, and a copy of the checker that no build replaces. A test file
-//! takes them with `mod launcher_support;`, and uses all of them.
+//! What the launcher tests of D3, D4 and D5 share: the lock that serialises the launchers, the
+//! target directory and a copy of the checker that no build replaces. A test file takes them with
+//! `mod launcher_support;` beside `mod common;`, whose `repo` this module reads, and uses all of them.
 //!
 //! The tests of a file run at the same time over one `target/`. `cargo build` replaces the file of a
 //! program under `target/` each time it runs, even when nothing is to be built, and the file is gone
@@ -17,10 +17,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use aealp_checks::d3::build_cli;
 
-/// The root of the repository.
-pub fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+use crate::common::repo;
 
 /// The target directory that the scratch copies build into: the one of this workspace, so that the
 /// registry crates are not built again.
@@ -28,21 +25,6 @@ pub fn target_dir() -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo().join("target"))
-}
-
-/// Copies the directory `from` and everything below it to `to`, which is created. `fs::copy` keeps
-/// the permission bits, so the launcher stays executable.
-pub fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 /// Held while a launcher runs with the real `cargo`, which builds programs under `target/`.

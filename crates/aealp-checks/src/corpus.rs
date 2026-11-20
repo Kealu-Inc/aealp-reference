@@ -1,0 +1,404 @@
+//! The vocabulary of the corpus that D2 to D5 read: what a check prints and how it exits
+//! ([`Report`]), what it has observed ([`Findings`]), the directories of cases and how they are
+//! listed ([`Kind`], [`list`], [`Listing`]), the files of a case that are read ([`load`],
+//! [`parse_expect`], [`Expect`]) and the item that a control puts back ([`restore`]). The checks
+//! read `accepted/`, `refused/` and `changed/` of an exchange with these functions, so that an
+//! entry that is not a file of an allowed name is an `unexpected entry` in each of them, and a
+//! name in a line is written the same way.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+
+use serde_json::Value;
+
+use crate::pointer::unescape;
+use crate::show_path;
+
+/// What the check prints after the date line, and how it exits.
+#[derive(Debug)]
+pub struct Report {
+    pub lines: Vec<String>,
+    /// 0 passes, 1 fails, 2 unmeasured.
+    pub exit_code: u8,
+}
+
+/// What a check has observed: failures, and what it could not measure. Every check that reads the
+/// corpus records its findings in this form.
+#[derive(Default)]
+pub(crate) struct Findings {
+    pub(crate) failures: Vec<String>,
+    pub(crate) unmeasured: Vec<String>,
+}
+
+impl Findings {
+    /// Records an unmeasured reason that two exchanges can share, such as a keyword of the schema
+    /// of A that the schema of C takes in. It is printed once.
+    pub(crate) fn unmeasured_once(&mut self, reason: String) {
+        if !self.unmeasured.contains(&reason) {
+            self.unmeasured.push(reason);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Listing {
+    pub(crate) examples: Vec<String>,
+    pub(crate) expects: Vec<String>,
+}
+
+#[derive(PartialEq)]
+pub(crate) enum Change {
+    Removed,
+    Emptied,
+}
+
+pub(crate) struct Expect {
+    pub(crate) base: String,
+    pub(crate) item: String,
+    pub(crate) pointer: String,
+    pub(crate) change: Change,
+}
+
+/// Which directory of an exchange is listed. The kind decides whether an expect file may stand in
+/// it: `accepted/` holds examples only, and each of the others holds an example and its expect file
+/// for each case.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Kind {
+    /// `accepted/`: examples, and no expect file.
+    Accepted,
+    /// `refused/`: the expect file names the item that was removed or emptied from its base.
+    Refused,
+    /// `changed/`: the expect file names what the case changed in its base and what the command
+    /// prints for it.
+    Changed,
+    /// `light/accepted/` of exchange B: a report that is accepted at the lighter level, with an
+    /// expect file that says how it is read at the detailed level.
+    AcceptedWithExpect,
+}
+
+impl Kind {
+    /// Whether `<name>.expect.json` is an entry of this directory.
+    fn allows_expect(self) -> bool {
+        match self {
+            Kind::Accepted => false,
+            Kind::Refused | Kind::Changed | Kind::AcceptedWithExpect => true,
+        }
+    }
+}
+
+/// What a name in a listed directory is.
+#[derive(Debug, PartialEq)]
+enum Entry {
+    Example,
+    Expect,
+    Unexpected,
+}
+
+/// A file named `<name>.json` is an example, and in a directory that allows one a file named
+/// `<name>.expect.json` is an expect file ([`Kind::allows_expect`]). An empty `<name>`, another
+/// extension or case, and `<name>.expect.json` in `accepted/` are unexpected. Whether the entry is
+/// a regular file is decided by the caller.
+fn classify(name: &str, kind: Kind) -> Entry {
+    if let Some(stem) = name.strip_suffix(".expect.json") {
+        return if kind.allows_expect() && !stem.is_empty() {
+            Entry::Expect
+        } else {
+            Entry::Unexpected
+        };
+    }
+    match name.strip_suffix(".json") {
+        Some(stem) if !stem.is_empty() => Entry::Example,
+        _ => Entry::Unexpected,
+    }
+}
+
+/// Lists the examples and expect files of `dir`. A directory that does not exist lists as empty;
+/// one that cannot be read is unmeasured. Every entry that is not a regular file of an allowed name
+/// is a failure, `unexpected entry`: the check would otherwise skip it without a word. A symlink is
+/// not a regular file, whether it dangles or not, and `entry.file_type()` does not follow it.
+pub(crate) fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) -> Option<Listing> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Some(Listing::default()),
+        Err(e) => {
+            found
+                .unmeasured
+                .push(format!("cannot read {}: {e}", rel(root, dir)));
+            return None;
+        }
+    };
+    let mut listing = Listing::default();
+    let mut unexpected = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot read {}: {e}", rel(root, dir)));
+                return None;
+            }
+        };
+        let regular = match entry.file_type() {
+            Ok(file_type) => file_type.is_file(),
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot read {}: {e}", rel(root, &entry.path())));
+                return None;
+            }
+        };
+        let file_name = entry.file_name();
+        let kind_of = match file_name.to_str() {
+            Some(name) if regular => classify(name, kind),
+            _ => Entry::Unexpected,
+        };
+        let name = file_name.to_string_lossy().into_owned();
+        match kind_of {
+            Entry::Example => listing.examples.push(name),
+            Entry::Expect => listing.expects.push(name),
+            Entry::Unexpected => unexpected.push(rel(root, &entry.path())),
+        }
+    }
+    unexpected.sort();
+    found.failures.extend(
+        unexpected
+            .into_iter()
+            .map(|path| format!("unexpected entry {path}")),
+    );
+    listing.examples.sort();
+    listing.expects.sort();
+    Some(listing)
+}
+
+/// Why a file gave no document.
+pub(crate) enum Skipped {
+    /// It cannot be read. That is unmeasured.
+    Unreadable,
+    /// It is not JSON. That is a failure, already recorded.
+    Invalid,
+}
+
+/// Reads and parses a JSON file. A file that cannot be read is unmeasured; one that is not JSON
+/// is a failure.
+pub(crate) fn load(
+    path: &Path,
+    root: &Path,
+    what: &str,
+    found: &mut Findings,
+) -> Result<Value, Skipped> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => {
+            found
+                .unmeasured
+                .push(format!("cannot read {}: {e}", rel(root, path)));
+            return Err(Skipped::Unreadable);
+        }
+    };
+    match serde_json::from_str(&text) {
+        Ok(doc) => Ok(doc),
+        Err(e) => {
+            found
+                .failures
+                .push(format!("{what} {} is not valid JSON: {e}", rel(root, path)));
+            Err(Skipped::Invalid)
+        }
+    }
+}
+
+pub(crate) fn parse_expect(doc: &Value) -> Result<Expect, String> {
+    let text = |key: &str| {
+        doc.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or(format!("{key} must be a non-empty string"))
+    };
+    let base = text("base")?;
+    if base.contains('/') {
+        return Err("base must be a file name in accepted/".to_owned());
+    }
+    let item = text("item")?;
+    let pointer = text("pointer")?;
+    if !pointer.starts_with('/') {
+        return Err("pointer must be a JSON pointer that starts with /".to_owned());
+    }
+    let change = match text("change")?.as_str() {
+        "removed" => Change::Removed,
+        "emptied" => Change::Emptied,
+        other => return Err(format!("change must be removed or emptied, not {other}")),
+    };
+    Ok(Expect {
+        base,
+        item,
+        pointer,
+        change,
+    })
+}
+
+/// Puts the item at `pointer` back into a copy of `refused`, taking it from `base`.
+pub(crate) fn restore(refused: &Value, base: &Value, pointer: &str) -> Result<Value, String> {
+    let item = base
+        .pointer(pointer)
+        .ok_or_else(|| format!("the base has no {pointer}"))?
+        .clone();
+    let split = pointer
+        .rfind('/')
+        .ok_or_else(|| "the pointer does not start with /".to_owned())?;
+    let (parent_pointer, last) = (&pointer[..split], unescape(&pointer[split + 1..]));
+    let mut doc = refused.clone();
+    let parent = doc
+        .pointer_mut(parent_pointer)
+        .ok_or_else(|| format!("the refused example has no {parent_pointer}"))?;
+    match parent {
+        Value::Object(map) => {
+            map.insert(last, item);
+        }
+        Value::Array(list) => {
+            let index: usize = last
+                .parse()
+                .map_err(|_| format!("{last} is not a list index"))?;
+            if index < list.len() {
+                list[index] = item;
+            } else if index == list.len() {
+                list.push(item);
+            } else {
+                return Err(format!("index {index} is past the end of {parent_pointer}"));
+            }
+        }
+        _ => return Err(format!("{parent_pointer} is neither an object nor a list")),
+    }
+    Ok(doc)
+}
+
+/// The path of `path` under `root`, as a line prints it: with control characters escaped.
+pub(crate) fn rel(root: &Path, path: &Path) -> String {
+    show_path(path.strip_prefix(root).unwrap_or(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify, list, parse_expect, restore, Entry, Findings, Kind};
+    use serde_json::{json, Value};
+
+    const KINDS: [Kind; 4] = [
+        Kind::Accepted,
+        Kind::Refused,
+        Kind::Changed,
+        Kind::AcceptedWithExpect,
+    ];
+
+    #[test]
+    fn an_expect_file_is_an_entry_of_the_directories_that_allow_one() {
+        for kind in KINDS {
+            let expected = if kind == Kind::Accepted {
+                Entry::Unexpected
+            } else {
+                Entry::Expect
+            };
+            assert_eq!(classify("a.expect.json", kind), expected, "{kind:?}");
+            assert_eq!(classify("a.json", kind), Entry::Example, "{kind:?}");
+            // An empty name, another extension and another case are never an entry.
+            for name in [".expect.json", ".json", "a.txt", "a.JSON", "a.expect.JSON"] {
+                assert_eq!(classify(name, kind), Entry::Unexpected, "{kind:?} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_directory_is_listed_as_its_kind_says() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.json", "a.expect.json"] {
+            std::fs::write(dir.path().join(name), "{}").unwrap();
+        }
+        for kind in KINDS {
+            let mut found = Findings::default();
+            let listing = list(dir.path(), dir.path(), kind, &mut found).unwrap();
+            assert_eq!(listing.examples, ["a.json"], "{kind:?}");
+            if kind == Kind::Accepted {
+                assert!(listing.expects.is_empty(), "{kind:?}");
+                assert_eq!(
+                    found.failures,
+                    ["unexpected entry a.expect.json"],
+                    "{kind:?}"
+                );
+            } else {
+                assert_eq!(listing.expects, ["a.expect.json"], "{kind:?}");
+                assert!(found.failures.is_empty(), "{kind:?}: {:?}", found.failures);
+            }
+        }
+    }
+
+    #[test]
+    fn restore_puts_back_a_removed_member() {
+        let base = json!({"a": {"b": 1, "c": 2}});
+        let refused = json!({"a": {"c": 2}});
+        assert_eq!(restore(&refused, &base, "/a/b"), Ok(base));
+    }
+
+    #[test]
+    fn restore_replaces_an_emptied_member() {
+        let base = json!({"a": ["x"]});
+        let refused = json!({"a": []});
+        assert_eq!(restore(&refused, &base, "/a"), Ok(base));
+    }
+
+    #[test]
+    fn restore_reaches_into_a_list() {
+        let base = json!({"a": [{"id": 1}, {"id": 2}]});
+        let refused = json!({"a": [{"id": 1}, {}]});
+        assert_eq!(restore(&refused, &base, "/a/1/id"), Ok(base));
+    }
+
+    #[test]
+    fn restore_reads_the_escapes_of_a_pointer() {
+        // The member `a/b` holds the member `c~d`: the pointer escapes `/` as `~1` and `~` as `~0`.
+        let base = json!({"a/b": {"c~d": 1, "e": 2}});
+        let refused = json!({"a/b": {"e": 2}});
+        assert_eq!(restore(&refused, &base, "/a~1b/c~0d"), Ok(base));
+    }
+
+    #[test]
+    fn restore_refuses_what_it_cannot_do() {
+        let base = json!({"a": {"b": 1}});
+        assert_eq!(
+            restore(&json!({}), &base, "/a/b"),
+            Err("the refused example has no /a".to_owned())
+        );
+        assert_eq!(
+            restore(&json!({"a": {}}), &base, "/a/missing"),
+            Err("the base has no /a/missing".to_owned())
+        );
+        assert_eq!(
+            restore(&json!({"a": 3}), &base, "/a/b"),
+            Err("/a is neither an object nor a list".to_owned())
+        );
+        let base = json!({"a": [1, 2]});
+        assert_eq!(
+            restore(&json!({"a": []}), &base, "/a/1"),
+            Err("index 1 is past the end of /a".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_label_of_whitespace_is_not_a_label() {
+        let expect = |item: Value| {
+            parse_expect(&json!({
+                "base": "task-original.json",
+                "item": item,
+                "pointer": "/task_id",
+                "change": "removed"
+            }))
+        };
+        assert!(expect(json!("A2 task ID")).is_ok());
+        for blank in ["", " ", "\t\n"] {
+            assert_eq!(
+                expect(json!(blank)).err(),
+                Some("item must be a non-empty string".to_owned()),
+                "{blank:?}"
+            );
+        }
+    }
+}

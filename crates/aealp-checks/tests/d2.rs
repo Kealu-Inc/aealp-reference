@@ -8,27 +8,13 @@ use aealp_checks::d2::{run, Report};
 use serde_json::{json, Value};
 
 mod common;
-use common::{copy_tree, read_json, repo, write_json};
+use common::{fill_scratch, read_json, repo, write_json};
 
 /// A scratch copy of `schemas/`, `examples/` and the site list of `checks/`.
 fn scratch() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fill_scratch(dir.path());
     dir
-}
-
-/// Copies `schemas/`, `examples/` and the site list of `checks/` into the directory `root`, which
-/// exists.
-fn fill_scratch(root: &Path) {
-    for part in ["schemas", "examples"] {
-        copy_tree(&repo().join(part), &root.join(part));
-    }
-    fs::create_dir(root.join("checks")).unwrap();
-    fs::copy(
-        repo().join("checks/site-items.json"),
-        root.join("checks/site-items.json"),
-    )
-    .unwrap();
 }
 
 fn text(report: &Report) -> String {
@@ -326,11 +312,11 @@ fn an_emptied_item_that_is_not_empty_fails_and_says_so() {
     // `empty-method.json` has `method` set to the number 5: the example is still refused at
     // `/method`, as a string is due, and the control restores the base, so only the emptiness of
     // the value says that the expect file is untrue.
+    // The other values that are not empty (a space, `null`, a list with an entry) are held to the
+    // same rule by the unit test of `is_empty` in `src/d2.rs`, and each run here costs a scratch
+    // copy of the corpus.
     let cases = [
         ("exchange-b/refused/empty-method", "/method", json!(5)),
-        ("exchange-b/refused/empty-method", "/method", json!(" ")),
-        ("exchange-b/refused/empty-method", "/method", json!(null)),
-        ("exchange-b/refused/empty-method", "/method", json!(["x"])),
         (
             "exchange-a/refused/empty-requirements",
             "/requirements",
@@ -377,7 +363,12 @@ fn the_emptied_examples_of_the_repository_hold_an_empty_string_list_and_object()
             }
             let example = path.to_string_lossy().replace(".expect.json", ".json");
             let record = read_json(Path::new(&example));
-            let value = record.pointer(expect["pointer"].as_str().unwrap()).unwrap();
+            let pointer = expect["pointer"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{}: the pointer is not a string", path.display()));
+            let value = record
+                .pointer(pointer)
+                .unwrap_or_else(|| panic!("{example}: no {pointer}"));
             kinds.insert(match value {
                 Value::String(text) if text.is_empty() => "string",
                 Value::Array(list) if list.is_empty() => "list",

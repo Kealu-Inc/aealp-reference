@@ -179,25 +179,61 @@ mod tests {
         assert_eq!(names.lookup(Exchange::C, "/nowhere"), None);
     }
 
+    /// The message of the error for the chosen list `chosen` beside the site list `SITE`.
+    fn error_of(chosen: &str) -> String {
+        Names::from_sources(SITE, chosen).unwrap_err()
+    }
+
     #[test]
-    fn a_list_that_is_not_valid_is_an_error() {
+    fn a_list_that_is_not_valid_is_an_error_that_says_which_and_why() {
+        let file = "checks/chosen-items.json";
         let bad = [
-            "not json",
-            "{}",
-            r#"{"exchanges": {"D": []}}"#,
-            r#"{"exchanges": {"A": {}}}"#,
-            r#"{"exchanges": {"A": [{"item": " ", "pointer": "/x"}]}}"#,
-            r#"{"exchanges": {"A": [{"item": "x", "pointer": "x"}]}}"#,
-            r#"{"exchanges": {"A": [{"item": "x"}]}}"#,
-            r#"{"exchanges": {"a": []}}"#,
+            ("{}", "exchanges must be an object"),
+            (
+                r#"{"exchanges": {"D": []}}"#,
+                r#"exchanges names "D", not A, B or C"#,
+            ),
+            (
+                r#"{"exchanges": {"a": []}}"#,
+                r#"exchanges names "a", not A, B or C"#,
+            ),
+            (r#"{"exchanges": {"A": {}}}"#, "exchange A must be a list"),
+            (
+                r#"{"exchanges": {"A": [{"item": " ", "pointer": "/x"}]}}"#,
+                "entry 0 of exchange A: item must be a non-empty string",
+            ),
+            (
+                r#"{"exchanges": {"A": [{"item": "x"}]}}"#,
+                "entry 0 of exchange A: pointer must be a non-empty string",
+            ),
+            (
+                r#"{"exchanges": {"A": [{"item": "x", "pointer": "x"}]}}"#,
+                "entry 0 of exchange A: pointer must start with /",
+            ),
             // A pointer twice in one list, and a pointer in both lists.
-            r#"{"exchanges": {"A": [{"item": "x", "pointer": "/x"}, {"item": "y", "pointer": "/x"}]}}"#,
-            r#"{"exchanges": {"A": [{"item": "x", "pointer": "/task_id"}]}}"#,
+            (
+                r#"{"exchanges": {"A": [{"item": "x", "pointer": "/x"}, {"item": "y", "pointer": "/x"}]}}"#,
+                "exchange A names /x more than once, in this list or in the other",
+            ),
+            (
+                r#"{"exchanges": {"A": [{"item": "x", "pointer": "/task_id"}]}}"#,
+                "exchange A names /task_id more than once, in this list or in the other",
+            ),
         ];
-        for chosen in bad {
-            assert!(Names::from_sources(SITE, chosen).is_err(), "{chosen}");
+        for (chosen, why) in bad {
+            assert_eq!(error_of(chosen), format!("{file}: {why}"), "{chosen}");
         }
-        assert!(Names::from_sources("{}", CHOSEN).is_err());
+        // Text that is not JSON: the reason is the parser's, after the name of the file.
+        let message = error_of("not json");
+        assert!(
+            message.starts_with("checks/chosen-items.json is not valid JSON: "),
+            "{message}"
+        );
+        // The site list is read first, and its errors name it.
+        assert_eq!(
+            Names::from_sources("{}", CHOSEN).unwrap_err(),
+            "checks/site-items.json: exchanges must be an object"
+        );
     }
 
     #[test]

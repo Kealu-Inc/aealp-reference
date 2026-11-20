@@ -13,9 +13,8 @@ use aealp_checks::d3::{build_cli, run, Cli, Report};
 use aealp_checks::required::required_pointers;
 use serde_json::{json, Value};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+mod common;
+use common::{copy_tree, read_json, repo, write_json};
 
 /// The binary of the checker, built once from this workspace.
 fn real_cli() -> PathBuf {
@@ -42,19 +41,6 @@ fn checker_being_built() -> RwLockWriteGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
 /// A scratch copy of `schemas/` and `examples/`: what D3 reads.
 fn scratch() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -70,14 +56,6 @@ fn fill_scratch(root: &Path) {
 
 fn text(report: &Report) -> String {
     report.lines.join("\n")
-}
-
-fn read_json(path: &Path) -> Value {
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
-}
-
-fn write_json(path: &Path, value: &Value) {
-    fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
 }
 
 fn run_real(root: &Path) -> Report {

@@ -1,5 +1,6 @@
-//! What the test files of D2 and of the corpus share: the repository, a copy of a directory tree
-//! and JSON files. A test file takes them with `mod common;`, and uses some of them.
+//! What the test files of `aealp-checks` share: the repository, a copy of a directory tree, the
+//! scratch copy that D2 reads, and JSON files. A test file takes them with `mod common;`, and uses
+//! some of them. The tests of the launchers of D3, D4 and D5 add `launcher_support`.
 #![allow(dead_code)]
 
 use std::fs;
@@ -27,6 +28,20 @@ pub fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+/// Copies `schemas/`, `examples/` and the site list of `checks/` into the directory `root`, which
+/// exists: what D2 reads.
+pub fn fill_scratch(root: &Path) {
+    for part in ["schemas", "examples"] {
+        copy_tree(&repo().join(part), &root.join(part));
+    }
+    fs::create_dir(root.join("checks")).unwrap();
+    fs::copy(
+        repo().join("checks/site-items.json"),
+        root.join("checks/site-items.json"),
+    )
+    .unwrap();
+}
+
 /// The JSON document in `path`. A file that cannot be read or is not JSON panics with its path.
 pub fn read_json(path: &Path) -> Value {
     let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -35,5 +50,6 @@ pub fn read_json(path: &Path) -> Value {
 
 /// Writes `value` to `path` as indented JSON.
 pub fn write_json(path: &Path, value: &Value) {
-    fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
+    let text = serde_json::to_string_pretty(value).unwrap();
+    fs::write(path, text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }

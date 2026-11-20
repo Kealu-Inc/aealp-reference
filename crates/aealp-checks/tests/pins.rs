@@ -4,31 +4,18 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use aealp_check::{Exchange, Level};
+use aealp_checks::d2;
 use aealp_checks::pins::{
     disagreements, load_cases, read_declared, report, sweep, Declared, Dir, Mutation, Row, FILE,
 };
 use serde_json::{json, Value};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
+mod common;
+use common::{copy_tree, fill_scratch, read_json, repo, write_json};
 
 /// A scratch copy of `schemas/`, `examples/` and the list of classes.
 fn scratch() -> tempfile::TempDir {
@@ -229,6 +216,51 @@ fn a_constraint_that_d2_tests_is_one_that_d2_notices() {
     assert!(min_items
         .pinned_by_d3()
         .contains(&"examples/exchange-a/refused/empty-requirements.json"));
+}
+
+/// D2 run on a scratch copy of the repository whose schema of exchange A lacks the keyword at
+/// `pointer`: the class `A:<pointer>`, applied to the files that D2 reads.
+fn d2_without_the_keyword_of_a(pointer: &str) -> d2::Report {
+    let dir = tempfile::tempdir().unwrap();
+    fill_scratch(dir.path());
+    let file = dir
+        .path()
+        .join("schemas")
+        .join(Exchange::A.schema_file_at(Level::Detailed));
+    let mut schema = read_json(&file);
+    let (parent, key) = pointer.rsplit_once('/').unwrap();
+    schema
+        .pointer_mut(parent)
+        .and_then(Value::as_object_mut)
+        .and_then(|object| object.remove(key))
+        .unwrap_or_else(|| panic!("the schema of A has no {pointer}"));
+    write_json(&file, &schema);
+    d2::run(dir.path())
+}
+
+#[test]
+fn survives_d2_is_what_a_run_of_d2_on_the_changed_schema_says() {
+    // `survives_d2` applies the rule of D2 to the changed schema in memory. For classes of each
+    // kind, D2 itself reads the changed schema from a scratch copy and its exit code agrees.
+    for (pointer, survives) in [
+        ("/$defs/identifier/pattern", true),
+        ("/properties/protocol_version/const", true),
+        (
+            "/properties/requirements/items/properties/mandatory/type",
+            true,
+        ),
+        ("/properties/requirements/minItems", false),
+    ] {
+        let id = format!("A:{pointer}");
+        assert_eq!(row(rows(), &id).survives_d2, survives, "{id}");
+        let report = d2_without_the_keyword_of_a(pointer);
+        assert_eq!(
+            report.exit_code,
+            if survives { 0 } else { 1 },
+            "{id}: {:?}",
+            report.lines
+        );
+    }
 }
 
 #[test]
