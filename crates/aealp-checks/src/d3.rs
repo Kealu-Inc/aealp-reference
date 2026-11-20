@@ -86,10 +86,31 @@ pub enum Cli {
 }
 
 /// What the binary did with one case.
+#[derive(PartialEq, Eq)]
 pub(crate) struct Observed {
     code: Option<i32>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+}
+
+impl Observed {
+    /// The exit code and the output as a line says them: `exit 1 and output "<text>"`, with
+    /// ` and error output "<text>"` when the binary wrote to standard error. The texts are escaped.
+    pub(crate) fn describe(&self) -> String {
+        let code = self
+            .code
+            .map_or_else(|| "no exit code".to_owned(), |code| format!("exit {code}"));
+        let mut message = format!("{code} and output {}", quote(&self.stdout));
+        if !self.stderr.is_empty() {
+            message.push_str(&format!(" and error output {}", quote(&self.stderr)));
+        }
+        message
+    }
+}
+
+/// `bytes` as a line says them: in quotes, with the control characters escaped.
+fn quote(bytes: &[u8]) -> String {
+    format!("\"{}\"", escape_name(&String::from_utf8_lossy(bytes)))
 }
 
 /// What a case expects of the binary: the lines it prints and its exit code.
@@ -117,6 +138,15 @@ impl Expected {
     /// What the binary prints: each line, ended by a newline.
     fn stdout(&self) -> String {
         self.lines.iter().map(|line| format!("{line}\n")).collect()
+    }
+
+    /// The exit code and the output as a line says them, in the form of [`Observed::describe`].
+    pub(crate) fn describe(&self) -> String {
+        format!(
+            "exit {} and output {}",
+            self.code,
+            quote(self.stdout().as_bytes())
+        )
     }
 }
 
@@ -283,9 +313,19 @@ fn measure(
     tallies: &mut BTreeMap<char, Tally>,
     cases: &mut Vec<Case>,
 ) {
-    if !directories_exist(root, found) {
-        return;
+    if directories_exist(root, found) {
+        measure_exchanges(root, found, tallies, cases);
     }
+}
+
+/// Reads the cases of exchanges A and C, which `root` holds `schemas/` and `examples/` for, into
+/// `cases` and counts them in `tallies` by the letter of the exchange. D5 reads the same cases.
+pub(crate) fn measure_exchanges(
+    root: &Path,
+    found: &mut Findings,
+    tallies: &mut BTreeMap<char, Tally>,
+    cases: &mut Vec<Case>,
+) {
     for (exchange, _) in EXCHANGES {
         let corpus = Corpus::of_exchange(root, exchange);
         let tally = tallies.entry(exchange.letter()).or_default();
@@ -739,28 +779,17 @@ pub(crate) fn compare_cases(binary: &Path, cases: &[Case], found: &mut Findings)
 /// How what the binary did differs from what is expected, or `None` when it is what is expected:
 /// the exit code, the lines on standard output, and nothing on standard error.
 pub(crate) fn mismatch(expected: &Expected, observed: &Observed) -> Option<String> {
-    let expected_out = expected.stdout();
     if observed.code == Some(expected.code)
-        && observed.stdout == expected_out.as_bytes()
+        && observed.stdout == expected.stdout().as_bytes()
         && observed.stderr.is_empty()
     {
         return None;
     }
-    let code = |code: Option<i32>| {
-        code.map_or_else(|| "no exit code".to_owned(), |code| format!("exit {code}"))
-    };
-    let quote = |bytes: &[u8]| format!("\"{}\"", escape_name(&String::from_utf8_lossy(bytes)));
-    let mut message = format!(
-        "expected exit {} and output {}, got {} and output {}",
-        expected.code,
-        quote(expected_out.as_bytes()),
-        code(observed.code),
-        quote(&observed.stdout),
-    );
-    if !observed.stderr.is_empty() {
-        message.push_str(&format!(" and error output {}", quote(&observed.stderr)));
-    }
-    Some(message)
+    Some(format!(
+        "expected {}, got {}",
+        expected.describe(),
+        observed.describe()
+    ))
 }
 
 /// Starts the binary on `file` as a record of `exchange`, with `--level` when there is a level.
