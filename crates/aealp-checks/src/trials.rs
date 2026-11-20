@@ -21,8 +21,9 @@
 //!    folder and in nothing else. `claude` is started as the file that the `PATH` of this program names.
 //! 5. The count of `sk-ant-` in what every `claude` process of the run printed, and in every regular
 //!    file below the folder of each trial once its agent has ended.
-//! 6. The verdict: any trial with the skill that was not accepted fails; a run without the skill that
-//!    was accepted 3 of 3 does not measure the skill and is unmeasured; otherwise D6 passes.
+//! 6. The verdict: any trial with the skill that was not accepted fails; a run without the skill in
+//!    which the checker refused no task (all three accepted, or a task missing where it did not
+//!    accept) does not measure the skill and is unmeasured; otherwise D6 passes.
 //!
 //! The agent runs on the stored login, under the default configuration directory. A `claude` process
 //! of the run does not inherit `CLAUDE_CONFIG_DIR`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
@@ -36,9 +37,9 @@
 //! is passed.
 //!
 //! Exit 0: passes. Exit 1: fails. Exit 2: unmeasured: not logged in, `claude` cannot be run, a trial
-//! did not complete, the checker gave no judgement on a task, the run without the skill was accepted
-//! 3 of 3, or something else could not be read, started or made. A token prefix is a failure that is reported even when something else could
-//! not be measured.
+//! did not complete, the checker gave no judgement on a task, the checker refused no task of the run
+//! without the skill, or something else could not be read, started or made. A token prefix is a
+//! failure that is reported even when something else could not be measured.
 //!
 //! Every line is written with its control characters escaped ([`crate::escape_controls`]), and no
 //! line holds what a `claude` process printed.
@@ -591,11 +592,21 @@ impl Arm {
     }
 }
 
-/// What a trial that completed left.
+/// What a trial that completed left. A trial that left no task, or a task that is not a regular file,
+/// has no verdict of the checker: it is neither accepted nor refused.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
     Accepted,
     Refused(String),
+    NoTask(String),
+}
+
+/// How many trials the checker judged: those accepted with the skill, and those accepted and those
+/// refused without it. A trial that left no task is in none of the three.
+struct Counts {
+    with: usize,
+    without: usize,
+    refused_without: usize,
 }
 
 /// Why a trial did not complete: it could not be started, it exited with a status other than 0 or
@@ -846,7 +857,7 @@ impl Run<'_> {
 
     /// The task of trial `n` of `arm`, which completed: accepted when the checker prints `accepted` and
     /// exits 0, refused when it exits 1 and prints a refusal. A trial that left no task, or a task that
-    /// is not a file, is refused without asking the checker. Any other result of the checker is
+    /// is not a file, has no task, and the checker is not asked. Any other result of the checker is
     /// unmeasured.
     fn judge(
         &mut self,
@@ -858,11 +869,11 @@ impl Run<'_> {
         let task = folder.join("task.json");
         match fs::symlink_metadata(&task) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return Ok(Verdict::Refused("no task.json was written".to_owned()))
+                return Ok(Verdict::NoTask("no task.json was written".to_owned()))
             }
             Err(e) => return unmeasured(format!("cannot read task.json of a trial: {e}")),
             Ok(meta) if !meta.is_file() => {
-                return Ok(Verdict::Refused(
+                return Ok(Verdict::NoTask(
                     "task.json is not a regular file".to_owned(),
                 ))
             }
@@ -892,6 +903,7 @@ impl Run<'_> {
         let what = match verdict {
             Verdict::Accepted => "accepted".to_owned(),
             Verdict::Refused(reason) => format!("refused: {reason}"),
+            Verdict::NoTask(reason) => reason.clone(),
         };
         self.say(format!(
             "trial {} the skill {n} of {TRIALS}: {what}",
@@ -899,8 +911,9 @@ impl Run<'_> {
         ));
     }
 
-    /// The trials. Returns the number accepted with the skill and without it.
-    fn trials(&mut self, root: &Path) -> Result<(usize, usize), Stop> {
+    /// The trials. Returns the numbers that the checker accepted with the skill, and accepted and
+    /// refused without it.
+    fn trials(&mut self, root: &Path) -> Result<Counts, Stop> {
         let prompts = self.prompts(root)?;
         let wrote = self.skill(root)?;
         let tools = self.tools(root)?;
@@ -922,15 +935,21 @@ impl Run<'_> {
         }
         self.say(format!("with the skill: {with} of {TRIALS} accepted"));
         let mut without = 0;
+        let mut refused_without = 0;
         for (i, prompt) in prompts.iter().enumerate() {
             let n = i + 1;
             let folder = Scratch::new()?;
             let verdict = self.trial(Arm::Without, n, prompt, folder.path(), &tools, &wrote)?;
             without += usize::from(verdict == Verdict::Accepted);
+            refused_without += usize::from(matches!(verdict, Verdict::Refused(_)));
             self.report_trial(Arm::Without, n, &verdict);
         }
         self.say(format!("without the skill: {without} of {TRIALS} accepted"));
-        Ok((with, without))
+        Ok(Counts {
+            with,
+            without,
+            refused_without,
+        })
     }
 
     fn token_failure(&mut self) -> u8 {
@@ -964,7 +983,11 @@ impl Run<'_> {
                     code
                 }
             }
-            Ok((with, without)) => {
+            Ok(Counts {
+                with,
+                without,
+                refused_without,
+            }) => {
                 if self.tokens > 0 {
                     return self.token_failure();
                 }
@@ -978,6 +1001,11 @@ impl Run<'_> {
                     self.say(format!(
                         "unmeasured: the run without the skill was accepted {TRIALS} of {TRIALS}, so it does not measure the skill"
                     ));
+                    2
+                } else if refused_without == 0 {
+                    self.say(
+                        "unmeasured: the run without the skill had no task that the checker refused, so it does not measure the skill",
+                    );
                     2
                 } else {
                     self.say(format!(
@@ -1634,11 +1662,11 @@ mod tests {
     }
 
     #[test]
-    fn a_trial_that_left_no_task_or_no_file_is_a_refused_task_and_the_checker_is_not_asked() {
+    fn a_trial_that_left_no_task_or_no_file_has_no_task_and_the_checker_is_not_asked() {
         let (verdict, _scratch) = judged(None, "echo accepted");
         assert_eq!(
             verdict.unwrap(),
-            Verdict::Refused("no task.json was written".to_owned())
+            Verdict::NoTask("no task.json was written".to_owned())
         );
         // A link is not followed: it could lead to a file that the agent may not write.
         let scratch = Scratch::new().unwrap();
@@ -1656,7 +1684,7 @@ mod tests {
         };
         assert_eq!(
             run.judge(Arm::With, 1, &folder, &checker).unwrap(),
-            Verdict::Refused("task.json is not a regular file".to_owned())
+            Verdict::NoTask("task.json is not a regular file".to_owned())
         );
         assert_eq!(run.tokens, 0);
     }

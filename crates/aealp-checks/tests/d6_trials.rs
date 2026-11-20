@@ -8,7 +8,8 @@
 //! "done"}`. Each call appends its arguments, its home, its current directory, what its folder held
 //! and the names of its environment variables to a log that the test reads. A variable of the
 //! environment of the program makes the stand-in fail in one way, as `STAND_IN_FAULT_WITH` and
-//! `STAND_IN_FAULT_WITHOUT` say for the trials with the skill and without it.
+//! `STAND_IN_FAULT_WITHOUT` say for the trials with the skill and without it. `STAND_IN_NOTASK_WITHOUT`
+//! lists the numbers of the trials without the skill that write no `task.json`.
 //!
 //! Most tests run the program on a scratch repository whose `install.sh` is a stand-in that installs
 //! the skill the way the installer does, with a checker that is a copy of the one built from this
@@ -159,6 +160,9 @@ echo "$n" >"$state/$arm"
     names | sed 's/^/env: /'
 } >>"$log"
 if [ "$arm" = with ]; then fault=${STAND_IN_FAULT_WITH:-}; else fault=${STAND_IN_FAULT_WITHOUT:-}; fi
+if [ "$arm" = without ]; then
+    case " ${STAND_IN_NOTASK_WITHOUT:-} " in *" $n "*) fault=notask ;; esac
+fi
 if [ "$arm" = with ]; then
     if [ "${STAND_IN_REFUSE_WITH:-}" = "$n" ]; then src=$refused; else src=$accepted; fi
 else
@@ -650,17 +654,88 @@ fn a_trial_with_the_skill_that_is_refused_exits_1_and_says_how_many_were_accepte
 }
 
 #[test]
-fn a_trial_that_leaves_no_task_is_a_refused_task() {
+fn a_trial_with_the_skill_that_leaves_no_task_exits_1_and_the_line_is_not_a_refusal() {
     let case = Case::new().env("STAND_IN_FAULT_WITH", "notask");
     let run = case.run();
     assert_eq!(run.code, 1, "{}", run.report());
     assert!(
         run.verdicts()
-            .contains(&"trial with the skill 1 of 3: refused: no task.json was written".to_owned()),
+            .contains(&"trial with the skill 1 of 3: no task.json was written".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text.contains("refused: no task.json"),
         "{}",
         run.report()
     );
     assert_eq!(run.last(), "D6 fails: with the skill 0 of 3 accepted");
+}
+
+const NO_REFUSAL: &str =
+    "unmeasured: the run without the skill had no task that the checker refused, so it does not measure the skill";
+
+#[test]
+fn a_run_without_the_skill_that_leaves_no_task_has_no_refusal_and_exits_2() {
+    let case = Case::new().env("STAND_IN_FAULT_WITHOUT", "notask");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    for n in 1..=3 {
+        let line = format!("trial without the skill {n} of 3: no task.json was written");
+        assert!(run.verdicts().contains(&line), "{}", run.report());
+    }
+    assert!(
+        run.verdicts()
+            .contains(&"without the skill: 0 of 3 accepted".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert_eq!(run.last(), NO_REFUSAL);
+    assert!(!run.text.contains("D6 passes"), "{}", run.report());
+}
+
+#[test]
+fn a_run_without_the_skill_that_is_accepted_twice_and_leaves_one_task_has_no_refusal_and_exits_2() {
+    let case = Case::new()
+        .env("STAND_IN_WITHOUT_ACCEPTED", "2")
+        .env("STAND_IN_NOTASK_WITHOUT", "3");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert!(
+        run.verdicts()
+            .contains(&"without the skill: 2 of 3 accepted".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert_eq!(run.last(), NO_REFUSAL);
+    assert!(!run.text.contains("D6 passes"), "{}", run.report());
+}
+
+#[test]
+fn a_run_without_the_skill_with_one_refusal_and_two_missing_tasks_passes() {
+    let case = Case::new().env("STAND_IN_NOTASK_WITHOUT", "1 3");
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    assert!(
+        run.verdicts()
+            .contains(&"trial without the skill 2 of 3: refused: missing A2 task ID".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert_eq!(
+        run.last(),
+        "D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, with the skill 3 of 3 accepted, without the skill 0 of 3 accepted, token prefix count 0"
+    );
+}
+
+#[test]
+fn a_trial_with_the_skill_that_is_refused_outranks_a_run_without_it_that_has_no_refusal() {
+    let case = Case::new()
+        .env("STAND_IN_REFUSE_WITH", "1")
+        .env("STAND_IN_FAULT_WITHOUT", "notask");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    assert_eq!(run.last(), "D6 fails: with the skill 2 of 3 accepted");
 }
 
 #[test]
