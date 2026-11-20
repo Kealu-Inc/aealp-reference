@@ -31,12 +31,13 @@
 //!   `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, whatever the case of its
 //!   letters, in code, a comment or a string; none holds `include!`, `include_str!`, `include_bytes!`
 //!   or a `path` attribute with a string that lies, resolved against the directory of the file (or
-//!   of the manifest, for the macros), inside the directory of either package; for a macro the
+//!   of the second directory, for the macros), inside the directory of either package; for a macro the
 //!   strings joined in order, with the argument of `env!(` left out, are read too, as `concat!`
 //!   puts them together; and no symbolic link under the second directory leads into either. The
 //!   `path` of `[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` and `[[example]]` and the `build` of the
 //!   package, in every `Cargo.toml` under the second directory, lie inside neither package, and a
-//!   `.rs` file among them outside the second directory is read as the files of the tree are. A path
+//!   `.rs` file among them outside the second directory is read as that one file, and its `mod`
+//!   children are not read. A path
 //!   into `schemas/`, `examples/` or the data files of `checks/` is allowed.
 //!
 //! Each reading states its first no in one `D5 fails:` line that names the file and, where the file
