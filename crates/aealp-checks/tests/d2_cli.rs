@@ -209,6 +209,29 @@ fn an_argument_that_is_not_root_is_unmeasured_and_names_the_argument() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_utf_8_is_unmeasured() {
+    use std::os::unix::ffi::OsStrExt;
+    let bad = std::ffi::OsStr::from_bytes(b"\xff");
+    for args in [
+        vec![bad],
+        vec![std::ffi::OsStr::new("--root"), bad],
+        vec![
+            std::ffi::OsStr::new("--root"),
+            std::ffi::OsStr::new("x"),
+            bad,
+        ],
+    ] {
+        let output = d2(&args, &repo());
+        assert_eq!(
+            lines_of(&output, 2),
+            ["unmeasured: an argument is not valid UTF-8: \"\\xFF\""],
+            "{args:?}"
+        );
+    }
+}
+
 #[test]
 fn a_root_that_is_not_a_repository_is_unmeasured_for_each_directory_it_lacks() {
     let dir = tempfile::tempdir().unwrap();
