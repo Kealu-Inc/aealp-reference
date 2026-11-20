@@ -15,7 +15,8 @@
 //!
 //! `base` is the accepted example the refused one is made from, `pointer` is the JSON pointer of
 //! the one item that was removed (`"removed"`) or emptied (`"emptied"`), and `item` is a label for
-//! reports.
+//! reports. A removed item is absent from the refused example. An emptied item is present in it
+//! and is an empty string, an empty list or an empty object.
 //!
 //! The check fails when an accepted example is refused, when a refused example is accepted or is
 //! refused for another item than the one it names, when an exchange has no example of either kind,
@@ -349,6 +350,21 @@ fn measure_exchange(
             }
         }
 
+        // The example is refused for the item that its expect file names. An item that the expect
+        // file calls emptied is also empty there.
+        if expect.change == Change::Emptied
+            && refused
+                .pointer(&expect.pointer)
+                .is_some_and(|value| !is_empty(value))
+        {
+            found.failures.push(format!(
+                "expect file {} says {} is emptied, but refused example {here} has a value there that is not an empty string, an empty list or an empty object",
+                rel(root, &expect_path),
+                expect.pointer
+            ));
+            continue;
+        }
+
         let Some(base) = base else {
             continue;
         };
@@ -573,7 +589,7 @@ pub(crate) fn parse_expect(doc: &Value) -> Result<Expect, String> {
     let text = |key: &str| {
         doc.get(key)
             .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.trim().is_empty())
             .map(str::to_owned)
             .ok_or(format!("{key} must be a non-empty string"))
     };
@@ -597,6 +613,17 @@ pub(crate) fn parse_expect(doc: &Value) -> Result<Expect, String> {
         pointer,
         change,
     })
+}
+
+/// True for the values that an `emptied` item holds: an empty string, an empty list or an empty
+/// object. A string of whitespace is not empty.
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.is_empty(),
+        Value::Array(list) => list.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
 }
 
 /// True when `candidate` is `ancestor` or lies under it.
@@ -666,8 +693,8 @@ pub(crate) fn rel(root: &Path, path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{restore, unescape, within};
-    use serde_json::json;
+    use super::{is_empty, parse_expect, restore, unescape, within};
+    use serde_json::{json, Value};
 
     #[test]
     fn within_is_the_pointer_or_a_descendant() {
@@ -701,13 +728,68 @@ mod tests {
     #[test]
     fn restore_refuses_what_it_cannot_do() {
         let base = json!({"a": {"b": 1}});
-        assert!(restore(&json!({}), &base, "/a/b").is_err());
-        assert!(restore(&json!({"a": {}}), &base, "/a/missing").is_err());
-        assert!(restore(&json!({"a": 3}), &base, "/a/b").is_err());
+        assert_eq!(
+            restore(&json!({}), &base, "/a/b"),
+            Err("the refused example has no /a".to_owned())
+        );
+        assert_eq!(
+            restore(&json!({"a": {}}), &base, "/a/missing"),
+            Err("the base has no /a/missing".to_owned())
+        );
+        assert_eq!(
+            restore(&json!({"a": 3}), &base, "/a/b"),
+            Err("/a is neither an object nor a list".to_owned())
+        );
+        let base = json!({"a": [1, 2]});
+        assert_eq!(
+            restore(&json!({"a": []}), &base, "/a/1"),
+            Err("index 1 is past the end of /a".to_owned())
+        );
     }
 
     #[test]
     fn pointer_tokens_are_unescaped() {
         assert_eq!(unescape("a~1b~0c"), "a/b~c");
+        // `~01` is the escape of the two characters `~1`. Read `~0` first and the result is `/`.
+        assert_eq!(unescape("~01"), "~1");
+    }
+
+    #[test]
+    fn an_emptied_value_is_an_empty_string_list_or_object() {
+        for value in [json!(""), json!([]), json!({})] {
+            assert!(is_empty(&value), "{value}");
+        }
+        for value in [
+            json!(" "),
+            json!("a"),
+            json!([null]),
+            json!({"a": 1}),
+            json!(null),
+            json!(0),
+            json!(5),
+            json!(false),
+        ] {
+            assert!(!is_empty(&value), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_label_of_whitespace_is_not_a_label() {
+        let expect = |item: Value| {
+            parse_expect(&json!({
+                "base": "task-original.json",
+                "item": item,
+                "pointer": "/task_id",
+                "change": "removed"
+            }))
+        };
+        assert!(expect(json!("A2 task ID")).is_ok());
+        for blank in ["", " ", "\t\n"] {
+            assert_eq!(
+                expect(json!(blank)).err(),
+                Some("item must be a non-empty string".to_owned()),
+                "{blank:?}"
+            );
+        }
     }
 }

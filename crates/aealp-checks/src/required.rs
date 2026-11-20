@@ -19,7 +19,8 @@
 //! Every other keyword is not followed, and a `required` below it would make an item required that
 //! the walk does not list. That is unmeasured, not a pass: when the value of such a keyword
 //! carries a `required` at any depth, or is `dependentRequired`, the result is an
-//! [`Error::Unfollowed`] that names the keyword and the pointer of the schema it sits in. A
+//! [`Error::Unfollowed`] that names the keyword, the pointer of the schema it sits in and the
+//! letter of the exchange whose schema file the walk was reading. A
 //! `anyOf` with a single branch is not an alternative and counts as such a keyword. Entries of
 //! `const`, `enum`, `default` and `examples` are data and are not searched, and a property that is
 //! named `required` is not the keyword.
@@ -32,8 +33,8 @@
 //!
 //! `$dynamicRef` and `$recursiveRef` are not resolved at all, as the target of a dynamic reference
 //! depends on how the schema is reached. One that stands anywhere that the walk or a search reads,
-//! the positions passed over above included, is an [`Error::Unfollowed`] that names the keyword
-//! and the pointer of the schema it sits in, whatever its target holds.
+//! the positions passed over above included, is an [`Error::Unfollowed`] that names the keyword,
+//! the pointer of the schema it sits in and the exchange, whatever its target holds.
 //!
 //! The walk resolves a `$ref` to the node that the validator reaches, or it is an
 //! [`Error::Other`]. Two things make that uncertain, and each is unmeasured:
@@ -73,6 +74,10 @@ const REFERENCES_NOT_FOLLOWED: [&str; 2] = ["$dynamicRef", "$recursiveRef"];
 /// that it does not resolve.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Unfollowed {
+    /// The letter of the exchange whose schema file the walk was reading where it found the
+    /// keyword. The schema of C takes in the schema of A with a `$ref`, so a keyword that a walk
+    /// of C meets in A is A's, and D2 prints it once.
+    pub exchange: char,
     pub keyword: String,
     /// The pointer of the schema the keyword sits in; `""` is the record itself.
     pub pointer: String,
@@ -86,12 +91,16 @@ impl fmt::Display for Unfollowed {
             &self.pointer
         };
         if REFERENCES_NOT_FOLLOWED.contains(&self.keyword.as_str()) {
-            write!(f, "schema keyword {} at {at} is not followed", self.keyword)
+            write!(
+                f,
+                "schema keyword {} at {at} is not followed in the schema of exchange {}",
+                self.keyword, self.exchange
+            )
         } else {
             write!(
                 f,
-                "schema keyword {} at {at} carries required and is not followed",
-                self.keyword
+                "schema keyword {} at {at} carries required and is not followed in the schema of exchange {}",
+                self.keyword, self.exchange
             )
         }
     }
@@ -129,10 +138,19 @@ impl From<String> for Error {
 }
 
 /// What a walk has found so far.
-#[derive(Default)]
 struct Found {
     required: BTreeSet<String>,
     unfollowed: BTreeSet<Unfollowed>,
+    /// The letter of the exchange of each schema, by the `$id` of the schema.
+    exchanges: BTreeMap<String, char>,
+}
+
+impl Found {
+    /// The exchange of the schema whose `$id` is `id`. Every `$id` that a walk reaches is a key of
+    /// the schemas that the walk was given, and `exchanges` has a letter for each key.
+    fn exchange_of(&self, id: &str) -> char {
+        self.exchanges.get(id).copied().unwrap_or('?')
+    }
 }
 
 /// The JSON pointers of every item the schema of `exchange` requires, read from the schema files
@@ -151,6 +169,7 @@ pub fn required_pointers_at(
     level: Level,
 ) -> Result<BTreeSet<String>, Error> {
     let mut docs = BTreeMap::new();
+    let mut exchanges = BTreeMap::new();
     let mut start = None;
     let mut files: Vec<(Exchange, &str)> = Exchange::ALL
         .iter()
@@ -173,18 +192,29 @@ pub fn required_pointers_at(
         if each == exchange && file == exchange.schema_file_at(level) {
             start = Some(id.clone());
         }
+        exchanges.insert(id.clone(), each.letter());
         docs.insert(id, doc);
     }
     let start = start.ok_or_else(|| "the exchange has no schema".to_owned())?;
-    required_in(&docs, &start)
+    required_in(&docs, exchanges, &start)
 }
 
 /// The required pointers of the schema whose `$id` is `start`, among `docs` keyed by `$id`.
-fn required_in(docs: &BTreeMap<String, Value>, start: &str) -> Result<BTreeSet<String>, Error> {
+/// `exchanges` holds the letter of the exchange of each of them, for the keywords that are not
+/// followed.
+fn required_in(
+    docs: &BTreeMap<String, Value>,
+    exchanges: BTreeMap<String, char>,
+    start: &str,
+) -> Result<BTreeSet<String>, Error> {
     let root = docs
         .get(start)
         .ok_or_else(|| format!("no schema has the $id {start}"))?;
-    let mut found = Found::default();
+    let mut found = Found {
+        required: BTreeSet::new(),
+        unfollowed: BTreeSet::new(),
+        exchanges,
+    };
     walk(docs, start, root, "", 0, &mut found)?;
     if found.unfollowed.is_empty() {
         Ok(found.required)
@@ -247,14 +277,17 @@ fn walk(
         let read = how == Reading::Unfollowed;
         let mut search = Search::new(docs, prefix, read);
         search.keyword(id, keyword, value)?;
+        let exchange = found.exchange_of(id);
         if read && search.required {
             found.unfollowed.insert(Unfollowed {
+                exchange,
                 keyword: keyword.clone(),
                 pointer: prefix.to_owned(),
             });
         }
         for reference in search.dynamic {
             found.unfollowed.insert(Unfollowed {
+                exchange,
                 keyword: reference.to_owned(),
                 pointer: prefix.to_owned(),
             });
@@ -483,9 +516,19 @@ fn escape(token: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{required_in, Error, Unfollowed};
+    use super::{Error, Unfollowed};
     use serde_json::{json, Value};
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// `required_in` for schemas whose `$id` ends in the letter of their exchange: `urn:a` is the
+    /// schema of exchange A and `urn:b` that of exchange B.
+    fn required_in(docs: &BTreeMap<String, Value>, start: &str) -> Result<BTreeSet<String>, Error> {
+        let exchanges = docs
+            .keys()
+            .filter_map(|id| Some((id.clone(), id.chars().last()?.to_ascii_uppercase())))
+            .collect();
+        super::required_in(docs, exchanges, start)
+    }
 
     fn docs(list: Vec<Value>) -> BTreeMap<String, Value> {
         list.into_iter()
@@ -594,16 +637,28 @@ mod tests {
     #[test]
     fn what_cannot_be_walked_is_an_error() {
         let missing = docs(vec![json!({"$id": "urn:a", "$ref": "urn:nowhere"})]);
-        assert!(required_in(&missing, "urn:a").is_err());
+        assert_eq!(
+            error_text(&missing),
+            "$ref \"urn:nowhere\" names no schema of this repository"
+        );
         let dangling = docs(vec![json!({"$id": "urn:a", "$ref": "#/$defs/none"})]);
-        assert!(required_in(&dangling, "urn:a").is_err());
+        assert_eq!(
+            error_text(&dangling),
+            "$ref \"#/$defs/none\" does not resolve"
+        );
         let looping = docs(vec![json!({
             "$id": "urn:a",
             "$ref": "#/$defs/loop",
             "$defs": {"loop": {"$ref": "#/$defs/loop"}}
         })]);
-        assert!(required_in(&looping, "urn:a").is_err());
-        assert!(required_in(&looping, "urn:other").is_err());
+        assert_eq!(
+            error_text(&looping),
+            "the schema nests deeper than 64 levels at \"\""
+        );
+        assert_eq!(
+            required_in(&looping, "urn:other"),
+            Err(Error::Other("no schema has the $id urn:other".to_owned()))
+        );
     }
 
     /// A schema with an object property `p`, which holds `keyword` with `value`.
@@ -622,7 +677,9 @@ mod tests {
     }
 
     fn message(keyword: &str, at: &str) -> String {
-        format!("schema keyword {keyword} at {at} carries required and is not followed")
+        format!(
+            "schema keyword {keyword} at {at} carries required and is not followed in the schema of exchange A"
+        )
     }
 
     #[test]
@@ -689,6 +746,7 @@ mod tests {
             panic!("expected unfollowed keywords");
         };
         let expected = ["not", "oneOf"].map(|keyword| Unfollowed {
+            exchange: 'B',
             keyword: keyword.to_owned(),
             pointer: String::new(),
         });
@@ -854,6 +912,7 @@ mod tests {
             panic!("expected unfollowed keywords");
         };
         let expected = ["not", "oneOf"].map(|keyword| Unfollowed {
+            exchange: 'A',
             keyword: keyword.to_owned(),
             pointer: String::new(),
         });
@@ -992,7 +1051,7 @@ mod tests {
     }
 
     fn message_without_required(keyword: &str, at: &str) -> String {
-        format!("schema keyword {keyword} at {at} is not followed")
+        format!("schema keyword {keyword} at {at} is not followed in the schema of exchange A")
     }
 
     #[test]
@@ -1056,7 +1115,16 @@ mod tests {
                     }
                     other => panic!("{case}: expected an unfollowed keyword, got {other:?}"),
                 };
-                assert_eq!(found, [message_without_required(keyword, at)], "{case}");
+                // The walk follows a `$ref` into `urn:b` and walks it as schema B. A search below
+                // `oneOf` reads `urn:b` for a keyword and stays in the schema of exchange A.
+                let held_by = if case["properties"]["p"] == reference("urn:b") {
+                    'B'
+                } else {
+                    'A'
+                };
+                let expected = message_without_required(keyword, at)
+                    .replace("exchange A", &format!("exchange {held_by}"));
+                assert_eq!(found, [expected], "{case}");
             }
         }
     }

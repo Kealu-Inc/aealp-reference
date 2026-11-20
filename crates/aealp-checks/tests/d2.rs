@@ -2,27 +2,13 @@
 
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use aealp_checks::d2::{run, Report};
 use serde_json::{json, Value};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
+mod common;
+use common::{copy_tree, read_json, repo, write_json};
 
 /// A scratch copy of `schemas/`, `examples/` and the site list of `checks/`.
 fn scratch() -> tempfile::TempDir {
@@ -47,14 +33,6 @@ fn fill_scratch(root: &Path) {
 
 fn text(report: &Report) -> String {
     report.lines.join("\n")
-}
-
-fn read_json(path: &Path) -> Value {
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
-}
-
-fn write_json(path: &Path, value: &Value) {
-    fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
 }
 
 /// D2 reads `accepted/` and `refused/` of each exchange at the detailed level, and nothing of the
@@ -121,6 +99,24 @@ fn the_repository_passes() {
     assert_eq!(words.next(), Some("of"));
     assert_eq!(words.next(), Some(ok));
     assert!(line.ends_with("accepted with the item restored"), "{line}");
+    // Every refused example has an accepted base and so a control, and the repository has some:
+    // `control 0 of 0` is no measurement.
+    let controls: usize = ok.parse().expect("a number of controls");
+    let words: Vec<&str> = line
+        .split([' ', ',', ';'])
+        .filter(|w| !w.is_empty())
+        .collect();
+    let refused: usize = words
+        .windows(2)
+        .filter(|pair| pair[1] == "refused")
+        .map(|pair| {
+            pair[0]
+                .parse::<usize>()
+                .expect("a number of refused examples")
+        })
+        .sum();
+    assert!(controls > 0, "{line}");
+    assert_eq!(controls, refused, "{line}");
 }
 
 #[test]
@@ -315,6 +311,103 @@ fn a_refused_example_that_differs_from_its_base_elsewhere_fails() {
         "{}",
         text(&report)
     );
+}
+
+/// The line of D2 for an expect file that says `pointer` is emptied and a refused example that
+/// holds another value there.
+fn not_emptied_line(file: &str, pointer: &str) -> String {
+    format!(
+        "D2 fails: expect file examples/{file}.expect.json says {pointer} is emptied, but refused example examples/{file}.json has a value there that is not an empty string, an empty list or an empty object"
+    )
+}
+
+#[test]
+fn an_emptied_item_that_is_not_empty_fails_and_says_so() {
+    // `empty-method.json` has `method` set to the number 5: the example is still refused at
+    // `/method`, as a string is due, and the control restores the base, so only the emptiness of
+    // the value says that the expect file is untrue.
+    let cases = [
+        ("exchange-b/refused/empty-method", "/method", json!(5)),
+        ("exchange-b/refused/empty-method", "/method", json!(" ")),
+        ("exchange-b/refused/empty-method", "/method", json!(null)),
+        ("exchange-b/refused/empty-method", "/method", json!(["x"])),
+        (
+            "exchange-a/refused/empty-requirements",
+            "/requirements",
+            json!("none"),
+        ),
+        ("exchange-a/refused/empty-lineage", "/lineage", json!("x")),
+        (
+            "exchange-a/refused/empty-intended-outcome",
+            "/intended_outcome",
+            json!(0),
+        ),
+    ];
+    for (file, pointer, value) in cases {
+        let dir = scratch();
+        let path = dir.path().join(format!("examples/{file}.json"));
+        let mut record = read_json(&path);
+        *record.pointer_mut(pointer).expect("pointer") = value.clone();
+        write_json(&path, &record);
+        let report = run(dir.path());
+        assert_eq!(report.exit_code, 1, "{pointer} {value}: {}", text(&report));
+        assert_eq!(
+            report.lines,
+            vec![not_emptied_line(file, pointer)],
+            "{pointer} {value}"
+        );
+    }
+}
+
+#[test]
+fn an_emptied_item_may_be_an_empty_string_list_or_object() {
+    // The examples of the repository hold each of the three, and pass.
+    let mut kinds = std::collections::BTreeSet::new();
+    for exchange in ["exchange-a", "exchange-b", "exchange-c"] {
+        let refused = repo().join("examples").join(exchange).join("refused");
+        for entry in fs::read_dir(refused).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.to_string_lossy().ends_with(".expect.json") {
+                continue;
+            }
+            let expect = read_json(&path);
+            if expect["change"] != "emptied" {
+                continue;
+            }
+            let example = path.to_string_lossy().replace(".expect.json", ".json");
+            let record = read_json(Path::new(&example));
+            let value = record.pointer(expect["pointer"].as_str().unwrap()).unwrap();
+            kinds.insert(match value {
+                Value::String(text) if text.is_empty() => "string",
+                Value::Array(list) if list.is_empty() => "list",
+                Value::Object(map) if map.is_empty() => "object",
+                other => panic!("{}: {other}", path.display()),
+            });
+        }
+    }
+    assert_eq!(kinds, ["list", "object", "string"].into());
+    let report = run(&repo());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn a_label_of_whitespace_in_an_expect_file_is_not_valid() {
+    for blank in ["", " ", "\t \n"] {
+        let dir = scratch();
+        let path = dir
+            .path()
+            .join("examples/exchange-a/refused/missing-task-id.expect.json");
+        let mut expect = read_json(&path);
+        expect["item"] = json!(blank);
+        write_json(&path, &expect);
+        let report = run(dir.path());
+        assert_eq!(report.exit_code, 1, "{blank:?}: {}", text(&report));
+        assert!(
+            report.lines.contains(&"D2 fails: expect file examples/exchange-a/refused/missing-task-id.expect.json is not valid: item must be a non-empty string".to_owned()),
+            "{blank:?}: {}",
+            text(&report)
+        );
+    }
 }
 
 /// Adds to a scratch copy a refused example whose control is refused. It is the task-original
@@ -897,11 +990,51 @@ fn a_required_item_made_through_a_keyword_that_is_not_followed_is_unmeasured() {
         assert_eq!(
             report.lines,
             vec![format!(
-                "unmeasured: schema keyword {keyword} at /delegated_scope carries required and is not followed"
+                "unmeasured: schema keyword {keyword} at /delegated_scope carries required and is not followed in the schema of exchange A"
             )],
             "{keyword}"
         );
     }
+}
+
+/// Adds `oneOf` with a `required` to the schema `file` at `/task_id`, which the schemas of A and
+/// of B both have.
+fn add_one_of_at_task_id(dir: &Path, file: &str) {
+    let path = dir.join("schemas").join(file);
+    let mut schema = read_json(&path);
+    schema["properties"]["task_id"]["oneOf"] = json!([{"required": ["x"]}]);
+    write_json(&path, &schema);
+}
+
+#[test]
+fn the_same_keyword_in_the_schemas_of_two_exchanges_is_a_line_for_each() {
+    let line = |exchange: char| {
+        format!(
+            "unmeasured: schema keyword oneOf at /task_id carries required and is not followed in the schema of exchange {exchange}"
+        )
+    };
+    // A and B hold the keyword at the same pointer: one line for each. The schema of C takes in
+    // the one of A, so its walk meets the keyword of A, and that is A's line again.
+    let dir = scratch();
+    add_one_of_at_task_id(dir.path(), "exchange-a-task.schema.json");
+    add_one_of_at_task_id(dir.path(), "exchange-b-report.schema.json");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_eq!(report.lines, vec![line('A'), line('B')]);
+
+    // Without the keyword in B, B's line is gone and A's stays: reverting B changes the report.
+    let dir = scratch();
+    add_one_of_at_task_id(dir.path(), "exchange-a-task.schema.json");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_eq!(report.lines, vec![line('A')]);
+
+    // The same for B alone.
+    let dir = scratch();
+    add_one_of_at_task_id(dir.path(), "exchange-b-report.schema.json");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{}", text(&report));
+    assert_eq!(report.lines, vec![line('B')]);
 }
 
 #[test]
@@ -948,7 +1081,7 @@ fn a_keyword_that_is_not_followed_in_one_exchange_leaves_the_others_measured() {
         "{out}"
     );
     assert!(
-        out.contains("unmeasured: schema keyword oneOf at /delegated_scope carries required and is not followed"),
+        out.contains("unmeasured: schema keyword oneOf at /delegated_scope carries required and is not followed in the schema of exchange A"),
         "{out}"
     );
 }
@@ -998,7 +1131,7 @@ fn a_required_reached_through_a_ref_below_a_keyword_that_is_not_followed_is_unme
         assert_eq!(
             report.lines,
             vec![format!(
-                "unmeasured: schema keyword {keyword} at /delegated_scope carries required and is not followed"
+                "unmeasured: schema keyword {keyword} at /delegated_scope carries required and is not followed in the schema of exchange A"
             )],
             "{keyword}"
         );
@@ -1018,7 +1151,8 @@ fn a_dynamic_ref_is_unmeasured_whatever_its_target_holds() {
     assert_eq!(
         report.lines,
         vec![
-            "unmeasured: schema keyword $dynamicRef at /delegated_scope is not followed".to_owned()
+            "unmeasured: schema keyword $dynamicRef at /delegated_scope is not followed in the schema of exchange A"
+                .to_owned()
         ]
     );
 
@@ -1030,7 +1164,7 @@ fn a_dynamic_ref_is_unmeasured_whatever_its_target_holds() {
     assert_eq!(
         report.lines,
         vec![
-            "unmeasured: schema keyword $recursiveRef at /delegated_scope is not followed"
+            "unmeasured: schema keyword $recursiveRef at /delegated_scope is not followed in the schema of exchange A"
                 .to_owned()
         ]
     );
@@ -1053,7 +1187,8 @@ fn a_dynamic_ref_below_a_keyword_that_is_not_followed_is_unmeasured() {
     assert_eq!(
         report.lines,
         vec![
-            "unmeasured: schema keyword $dynamicRef at /delegated_scope is not followed".to_owned()
+            "unmeasured: schema keyword $dynamicRef at /delegated_scope is not followed in the schema of exchange A"
+                .to_owned()
         ]
     );
 }
@@ -1435,6 +1570,35 @@ fn a_name_in_accepted_with_control_characters_is_printed_escaped() {
     );
 }
 
+/// The example that the README gives for a name that holds a newline: a file `a`, a newline and
+/// `D2 passes: x.txt` in `accepted/`. The same name that ends in `.json` is an example.
+#[test]
+fn the_name_that_the_readme_gives_as_its_example_is_printed_as_one_line() {
+    let dir = scratch();
+    let accepted = dir.path().join("examples/exchange-a/accepted");
+    fs::write(accepted.join("a\nD2 passes: x.txt"), "").unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec!["D2 fails: unexpected entry examples/exchange-a/accepted/a\\nD2 passes: x.txt"]
+    );
+
+    let dir = scratch();
+    let accepted = dir.path().join("examples/exchange-a/accepted");
+    fs::write(accepted.join("a\nD2 passes: x.json"), "{").unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(report.lines.len(), 1, "{}", text(&report));
+    assert!(
+        report.lines[0].starts_with(
+            "D2 fails: accepted example examples/exchange-a/accepted/a\\nD2 passes: x.json is not valid JSON: "
+        ),
+        "{}",
+        text(&report)
+    );
+}
+
 #[test]
 fn a_name_in_refused_with_control_characters_is_printed_escaped() {
     let dir = scratch();
@@ -1708,9 +1872,9 @@ fn every_unexpected_entry_is_listed_in_order() {
 }
 
 #[test]
-fn the_expect_files_and_examples_of_the_repository_are_all_expected_entries() {
-    // The repository passes (the_repository_passes), so none of its entries is unexpected; a
-    // scratch copy with one more regular file of an allowed name still passes the entry rule.
+fn one_more_example_of_an_allowed_name_in_a_scratch_copy_is_not_an_unexpected_entry() {
+    // The repository itself has no unexpected entry because it passes (the_repository_passes). A
+    // scratch copy with one more regular file of an allowed name passes the entry rule too.
     let dir = scratch();
     let accepted = dir.path().join("examples/exchange-a/accepted");
     fs::copy(
