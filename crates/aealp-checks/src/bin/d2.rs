@@ -14,7 +14,7 @@ use aealp_checks::{d2, utc_now_rfc3339};
 
 fn main() -> ExitCode {
     println!("{}", utc_now_rfc3339());
-    let root = match root_from_args(std::env::args().skip(1).collect()) {
+    let root = match arguments().and_then(root_from_args) {
         Ok(root) => root,
         Err(reason) => {
             println!("unmeasured: {reason}");
@@ -26,6 +26,16 @@ fn main() -> ExitCode {
         println!("{line}");
     }
     ExitCode::from(report.exit_code)
+}
+
+fn arguments() -> Result<Vec<String>, String> {
+    std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|arg| format!("an argument is not valid UTF-8: {arg:?}"))
+        })
+        .collect()
 }
 
 fn root_from_args(args: Vec<String>) -> Result<PathBuf, String> {

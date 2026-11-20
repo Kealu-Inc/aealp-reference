@@ -360,8 +360,9 @@ fn an_emptied_item_that_is_not_empty_fails_and_says_so() {
 }
 
 #[test]
-fn an_emptied_item_may_be_an_empty_string_list_or_object() {
-    // The examples of the repository hold each of the three, and pass.
+fn the_emptied_examples_of_the_repository_hold_an_empty_string_list_and_object() {
+    // The examples of the repository hold each of the three, and pass. The check itself is held by
+    // the test above.
     let mut kinds = std::collections::BTreeSet::new();
     for exchange in ["exchange-a", "exchange-b", "exchange-c"] {
         let refused = repo().join("examples").join(exchange).join("refused");
