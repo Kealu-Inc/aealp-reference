@@ -1129,6 +1129,30 @@ fn a_helper_inside_the_second_directory_that_is_clean_passes() {
 }
 
 #[test]
+fn a_source_file_that_a_manifest_below_the_second_directory_names_is_read() {
+    // The library of the package inside the second directory is a file outside it that names the
+    // first crate: the file is read as the files that the second manifest names are.
+    let dir = scratch();
+    fs::create_dir_all(dir.path().join("crates/helper")).unwrap();
+    fs::write(
+        dir.path().join("crates/helper/lib.rs"),
+        "// helper\nuse aealp_check::validate;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(second_file(dir.path(), "inner")).unwrap();
+    fs::write(
+        second_file(dir.path(), "inner/Cargo.toml"),
+        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n\n[lib]\npath = \"../../helper/lib.rs\"\n",
+    )
+    .unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/inner/../../helper/lib.rs:2: names aealp_check",
+    );
+}
+
+#[test]
 fn a_manifest_below_the_second_directory_that_is_a_link_to_a_manifest_outside_is_read() {
     // The helper beside the second crate depends on the first; the manifest of the helper inside
     // the second directory is a link to it, and the link is read as the manifest it stands for.
