@@ -1399,6 +1399,11 @@ fn a_checker_that_gives_no_judgement_is_unmeasured_in_either_arm_and_the_run_nev
             "echo accepted >&2; exit 0",
             "it exited 0 and did not print accepted",
         ),
+        (
+            "with",
+            "echo note; echo accepted; exit 0",
+            "it exited 0 and printed more than accepted",
+        ),
         ("without", "exit 2", "it exited 2, which is no judgement"),
         (
             "without",
