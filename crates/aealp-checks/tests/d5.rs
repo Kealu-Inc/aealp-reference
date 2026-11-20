@@ -798,7 +798,7 @@ fn a_dependency_of_another_name_is_no_dependency_on_the_first() {
     let manifest = second_file(dir.path(), "Cargo.toml");
     append(
         &manifest,
-        "\n[dependencies]\nserde_json = \"1\"\naealp-check-like = \"0.1\"\nthe-aealp-check = \"0.1\"\naealp-second = { path = \"../aealp-check-data\" }\n\n[dev-dependencies]\n",
+        "\n[dependencies]\nserde_json = \"1\"\naealp-check-like = \"0.1\"\nthe-aealp-check = \"0.1\"\naealp-second = { path = \"data/aealp-check-data\" }\n\n[dev-dependencies]\n",
     );
     // The manifest does not have to build: the programs are not built here.
     let run = run_prebuilt(dir.path());
@@ -935,6 +935,238 @@ fn a_workspace_manifest_that_is_not_toml_is_not_read_when_nothing_is_taken_over(
     let run = run_prebuilt(dir.path());
     assert_eq!(run.code, 0, "{}", run.text());
     assert_eq!(run.lines, [pass_line()], "{}", run.text());
+}
+
+// The second manifest depends on a crate outside its own directory, and the other manifests under
+// the second directory are read as its own is.
+
+/// A helper crate beside the second crate that depends on the first by path and re-exports it, as
+/// the plant of a verifier had it.
+fn write_helper_outside(root: &Path) {
+    let helper = root.join("crates/aealp-helper");
+    fs::create_dir_all(helper.join("src")).unwrap();
+    fs::write(
+        helper.join("Cargo.toml"),
+        "[package]\nname = \"aealp-helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[dependencies]\naealp-check = { path = \"../aealp-check\" }\n",
+    )
+    .unwrap();
+    fs::write(helper.join("src/lib.rs"), "pub use aealp_check::*;\n").unwrap();
+}
+
+/// Appends `snippet` to the second manifest and expects the failure that names the key that stands
+/// `key_line` lines below the first line of the snippet, and `tail`.
+fn assert_outside(snippet: &str, key_line: usize, tail: &str) {
+    let dir = scratch();
+    write_helper_outside(dir.path());
+    let start = append(
+        &second_file(dir.path(), "Cargo.toml"),
+        &format!("\n{snippet}"),
+    ) + 1;
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!(
+            "D5 fails: the second manifest depends on a crate outside its own directory: crates/aealp-second-check/Cargo.toml:{}: {tail}",
+            start + key_line
+        ),
+    );
+}
+
+#[test]
+fn a_helper_crate_outside_the_second_directory_that_depends_on_the_first_is_found() {
+    assert_outside(
+        "[dependencies]\naealp-helper = { path = \"../aealp-helper\" }\n",
+        1,
+        "[dependencies] key aealp-helper has the path \"../aealp-helper\", which is outside crates/aealp-second-check",
+    );
+}
+
+#[test]
+fn a_path_dependency_outside_the_second_directory_is_found_in_every_table() {
+    for (table, label) in [
+        ("dependencies", "dependencies"),
+        ("dev-dependencies", "dev-dependencies"),
+        ("dev_dependencies", "dev_dependencies"),
+        ("build-dependencies", "build-dependencies"),
+        ("build_dependencies", "build_dependencies"),
+        (
+            "target.'cfg(unix)'.dependencies",
+            "target.'cfg(unix)'.dependencies",
+        ),
+        ("workspace.dependencies", "workspace.dependencies"),
+        ("patch.crates-io", "patch.crates-io"),
+    ] {
+        assert_outside(
+            &format!("[{table}]\naealp-helper = {{ path = \"../aealp-helper\" }}\n"),
+            1,
+            &format!(
+                "[{label}] key aealp-helper has the path \"../aealp-helper\", which is outside crates/aealp-second-check"
+            ),
+        );
+    }
+    assert_outside(
+        "[replace]\n\"aealp-helper:0.1.0\" = { path = \"../aealp-helper\" }\n",
+        1,
+        "[replace] key aealp-helper:0.1.0 has the path \"../aealp-helper\", which is outside crates/aealp-second-check",
+    );
+}
+
+#[test]
+fn a_path_dependency_is_outside_by_where_it_ends() {
+    // A path that leaves the directory and comes back is inside, and a link inside the directory
+    // that leads out is outside.
+    let dir = scratch();
+    write_helper_outside(dir.path());
+    fs::create_dir_all(second_file(dir.path(), "inner/src")).unwrap();
+    fs::write(
+        second_file(dir.path(), "inner/Cargo.toml"),
+        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(second_file(dir.path(), "inner/src/lib.rs"), "// inner\n").unwrap();
+    let manifest = second_file(dir.path(), "Cargo.toml");
+    append(
+        &manifest,
+        "\n[dependencies]\na = { path = \"inner\" }\nb = { path = \"../aealp-second-check/inner\" }\nc = { path = \"src/../inner\" }\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
+    symlink("../aealp-helper", second_file(dir.path(), "link")).unwrap();
+    let start = append(&manifest, "d = { path = \"link\" }\n");
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second manifest depends on a crate outside its own directory: crates/aealp-second-check/Cargo.toml:{start}: [dependencies] key d has the path \"link\", which is outside crates/aealp-second-check"),
+    );
+}
+
+#[test]
+fn a_dependency_on_the_first_crate_is_named_as_such_and_not_as_outside() {
+    // The path is outside the second directory too, and the first crate is the finding.
+    assert_dependency(
+        "[dependencies]\nfirst = { package = \"aealp-check\", path = \"../aealp-check\" }\n",
+        1,
+        "[dependencies] key first renames the package aealp-check (package = \"aealp-check\")",
+    );
+}
+
+#[test]
+fn a_path_dependency_outside_the_second_directory_is_found_through_the_workspace() {
+    let (dir, start) = scratch_in_workspace(
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nhelper = { path = \"crates/aealp-helper\" }\n",
+        "[dependencies]\nhelper.workspace = true\n",
+    );
+    write_helper_outside(dir.path());
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second manifest depends on a crate outside its own directory: crates/aealp-second-check/Cargo.toml:{}: [dependencies] key helper takes the entry of the workspace: Cargo.toml:5: [workspace.dependencies] key helper has the path \"crates/aealp-helper\", which is outside crates/aealp-second-check", start + 1),
+    );
+}
+
+/// A package of its own in `helper/` under the second directory, whose manifest is `manifest`, and
+/// a second manifest that depends on it by path. The files of the helper name nothing of the first
+/// crate.
+fn scratch_with_helper_inside(manifest: &str) -> tempfile::TempDir {
+    let dir = scratch();
+    fs::create_dir_all(second_file(dir.path(), "helper/src")).unwrap();
+    fs::write(second_file(dir.path(), "helper/Cargo.toml"), manifest).unwrap();
+    fs::write(second_file(dir.path(), "helper/src/lib.rs"), "// helper\n").unwrap();
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[dependencies]\nhelper = { path = \"helper\" }\n",
+    );
+    dir
+}
+
+const HELPER_PACKAGE: &str = "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n\n";
+
+#[test]
+fn a_helper_inside_the_second_directory_that_renames_the_first_crate_is_found() {
+    let dir = scratch_with_helper_inside(&format!(
+        "{HELPER_PACKAGE}[dependencies]\nx = {{ package = \"aealp-check\", path = \"../../aealp-check\" }}\n"
+    ));
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/helper/Cargo.toml:6: [dependencies] key x renames the package aealp-check (package = \"aealp-check\")",
+    );
+}
+
+#[test]
+fn a_helper_inside_the_second_directory_with_a_path_outside_it_is_found() {
+    let dir = scratch_with_helper_inside(&format!(
+        "{HELPER_PACKAGE}[dev-dependencies]\nother = {{ path = \"../../other\" }}\n"
+    ));
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second manifest depends on a crate outside its own directory: crates/aealp-second-check/helper/Cargo.toml:6: [dev-dependencies] key other has the path \"../../other\", which is outside crates/aealp-second-check",
+    );
+}
+
+#[test]
+fn a_helper_inside_the_second_directory_with_a_target_in_the_first_crate_is_found() {
+    let dir = scratch_with_helper_inside(&format!(
+        "{HELPER_PACKAGE}[lib]\npath = \"../../aealp-check/src/lib.rs\"\n"
+    ));
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/helper/Cargo.toml:6: [lib] path \"../../aealp-check/src/lib.rs\" is inside the package aealp-check",
+    );
+}
+
+#[test]
+fn a_helper_inside_the_second_directory_that_is_clean_passes() {
+    let dir = scratch_with_helper_inside(&format!(
+        "{HELPER_PACKAGE}[dependencies]\nserde_json = \"1\"\n\n[lib]\npath = \"src/lib.rs\"\n"
+    ));
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
+}
+
+#[test]
+fn a_manifest_below_the_second_directory_that_is_a_link_to_a_manifest_outside_is_read() {
+    // The helper beside the second crate depends on the first; the manifest of the helper inside
+    // the second directory is a link to it, and the link is read as the manifest it stands for.
+    let dir = scratch();
+    write_helper_outside(dir.path());
+    fs::create_dir_all(second_file(dir.path(), "helper")).unwrap();
+    symlink(
+        "../../aealp-helper/Cargo.toml",
+        second_file(dir.path(), "helper/Cargo.toml"),
+    )
+    .unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/helper/Cargo.toml:8: [dependencies] key aealp-check names the package aealp-check",
+    );
+}
+
+#[test]
+fn a_manifest_below_the_second_directory_that_is_not_toml_is_unmeasured() {
+    let dir = scratch();
+    fs::create_dir_all(second_file(dir.path(), "helper")).unwrap();
+    fs::write(
+        second_file(dir.path(), "helper/Cargo.toml"),
+        "[package\nname = \n",
+    )
+    .unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    assert_eq!(run.unmeasured().len(), 1, "{}", run.text());
+    assert!(
+        run.unmeasured()[0].starts_with(
+            "unmeasured: crates/aealp-second-check/helper/Cargo.toml is not valid TOML: "
+        ) && run.unmeasured()[0].ends_with("(line 1)"),
+        "{}",
+        run.text()
+    );
 }
 
 // The source files refer to the first crate.
@@ -1124,6 +1356,48 @@ fn an_include_of_the_schemas_the_examples_or_the_data_files_is_allowed() {
     );
     let run = run_prebuilt(dir.path());
     assert_eq!(run.code, 0, "{}", run.text());
+}
+
+#[test]
+fn an_include_whose_path_concat_puts_together_is_found() {
+    // The plant: the path is in pieces, none of which names the first crate or reaches it alone.
+    assert_reference(
+        "src/main.rs",
+        "const FIRST: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../aealp-\", \"check/src/lib.rs\"));\n",
+        "include_str! of \"/../aealp-check/src/lib.rs\" reaches the package aealp-check",
+    );
+}
+
+#[test]
+fn an_include_whose_path_is_put_together_of_three_pieces_is_found() {
+    assert_reference(
+        "src/main.rs",
+        "const A: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../aea\", \"lp-ch\", \"eck/src/lib.rs\"));\n",
+        "include_str! of \"/../aealp-check/src/lib.rs\" reaches the package aealp-check",
+    );
+    // Without the manifest directory the pieces start at the directory of the file.
+    assert_reference(
+        "src/main.rs",
+        "const B: &[u8] = include_bytes!(concat!(\"../../aealp-\", \"check/src/\", \"lib.rs\"));\n",
+        "include_bytes! of \"../../aealp-check/src/lib.rs\" reaches the package aealp-check",
+    );
+    assert_reference(
+        "src/main.rs",
+        "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../aealp-\", \"checks\", \"/src/d2.rs\"));\n",
+        "include! of \"/../aealp-checks/src/d2.rs\" reaches the package aealp-checks",
+    );
+}
+
+#[test]
+fn an_include_whose_path_concat_puts_together_inside_the_schemas_is_allowed() {
+    let dir = scratch();
+    append(
+        &second_file(dir.path(), "src/main.rs"),
+        "const A: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../schemas/\", \"exchange-a-\", \"task.schema.json\"));\nconst B: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../checks/\", \"site-items.json\"));\nconst C: &str = include_str!(concat!(\"../../../examples/\", \"exchange-a/accepted/\", \"task-original.json\"));\nconst D: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/data/\", \"x.json\"));\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
 }
 
 #[test]
@@ -1354,6 +1628,245 @@ fn a_dependency_key_with_a_newline_is_written_on_one_line() {
         "{}",
         run.text()
     );
+}
+
+// The first crate is read toward the second.
+
+fn first_file(root: &Path, name: &str) -> PathBuf {
+    root.join("crates/aealp-check").join(name)
+}
+
+/// Where the line `text` stands in the file, counted from 1.
+fn line_of_text(path: &Path, text: &str) -> usize {
+    read(path)
+        .lines()
+        .position(|line| line == text)
+        .unwrap_or_else(|| panic!("{text:?} is not a line of {path:?}"))
+        + 1
+}
+
+const NOT_SEPARATE: &str = "D5 fails: the second program is not a separate crate: ";
+
+#[test]
+fn a_binary_of_the_first_crate_whose_path_is_the_main_file_of_the_second_is_found() {
+    // The plant: the two programs are the source of one crate, and D5 compares the second with itself.
+    let dir = scratch();
+    let manifest = first_file(dir.path(), "Cargo.toml");
+    let before = "path = \"src/main.rs\"";
+    let line = line_of_text(&manifest, before);
+    replace(
+        &manifest,
+        before,
+        "path = \"../aealp-second-check/src/main.rs\"",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("{NOT_SEPARATE}crates/aealp-check/Cargo.toml:{line}: [[bin]] path \"../aealp-second-check/src/main.rs\" is inside the second crate crates/aealp-second-check"),
+    );
+}
+
+/// Appends `snippet` to the manifest of the first crate and expects the failure that names the key
+/// that stands `key_line` lines below the first line of the snippet, and `tail`.
+fn assert_first_manifest(snippet: &str, key_line: usize, tail: &str) {
+    let dir = scratch();
+    let start = append(
+        &first_file(dir.path(), "Cargo.toml"),
+        &format!("\n{snippet}"),
+    ) + 1;
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!(
+            "{NOT_SEPARATE}crates/aealp-check/Cargo.toml:{}: {tail}",
+            start + key_line
+        ),
+    );
+}
+
+#[test]
+fn a_target_of_the_first_crate_with_a_path_into_the_second_is_found() {
+    assert_first_manifest(
+        "[lib]\nname = \"x\"\npath = \"../aealp-second-check/src/lib.rs\"\n",
+        2,
+        "[lib] path \"../aealp-second-check/src/lib.rs\" is inside the second crate crates/aealp-second-check",
+    );
+    for kind in ["test", "bench", "example"] {
+        assert_first_manifest(
+            &format!("[[{kind}]]\nname = \"x\"\npath = \"../aealp-second-check/tests/x.rs\"\n"),
+            2,
+            &format!(
+                "[[{kind}]] path \"../aealp-second-check/tests/x.rs\" is inside the second crate crates/aealp-second-check"
+            ),
+        );
+    }
+}
+
+#[test]
+fn a_build_script_of_the_first_crate_in_the_second_is_found() {
+    let dir = scratch();
+    let manifest = first_file(dir.path(), "Cargo.toml");
+    replace(
+        &manifest,
+        "[package]\nname = \"aealp-check\"\n",
+        "[package]\nname = \"aealp-check\"\nbuild = \"../aealp-second-check/build.rs\"\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("{NOT_SEPARATE}crates/aealp-check/Cargo.toml:3: [package] build \"../aealp-second-check/build.rs\" is inside the second crate crates/aealp-second-check"),
+    );
+}
+
+#[test]
+fn a_path_dependency_of_the_first_crate_on_the_second_is_found_in_every_table() {
+    for table in [
+        "dependencies",
+        "dev-dependencies",
+        "dev_dependencies",
+        "build-dependencies",
+        "build_dependencies",
+        "target.'cfg(unix)'.dependencies",
+        "workspace.dependencies",
+        "patch.crates-io",
+    ] {
+        // The manifest of the first crate has the tables `dependencies` and `dev-dependencies`
+        // already, so the entry has a header of its own.
+        assert_first_manifest(
+            &format!("[{table}.second]\npath = \"../aealp-second-check\"\n"),
+            1,
+            &format!(
+                "[{table}] key second path \"../aealp-second-check\" is inside the second crate crates/aealp-second-check"
+            ),
+        );
+    }
+    assert_first_manifest(
+        "[replace.\"second:0.1.0\"]\npath = \"../aealp-second-check/\"\n",
+        1,
+        "[replace] key second:0.1.0 path \"../aealp-second-check/\" is inside the second crate crates/aealp-second-check",
+    );
+}
+
+#[test]
+fn a_path_dependency_of_the_first_crate_on_the_second_is_found_through_the_workspace() {
+    let dir = scratch();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nsecond = { path = \"crates/aealp-second-check\" }\n",
+    )
+    .unwrap();
+    let start = append(
+        &first_file(dir.path(), "Cargo.toml"),
+        "\n[dependencies.second]\nworkspace = true\n",
+    ) + 1;
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("{NOT_SEPARATE}crates/aealp-check/Cargo.toml:{start}: [dependencies] key second takes the entry of the workspace: Cargo.toml:5: [workspace.dependencies] key second path \"crates/aealp-second-check\" is inside the second crate crates/aealp-second-check"),
+    );
+}
+
+#[test]
+fn paths_of_the_first_crate_that_stay_in_it_or_go_to_the_data_are_no_failure() {
+    let dir = scratch();
+    append(
+        &first_file(dir.path(), "Cargo.toml"),
+        "\n[[test]]\nname = \"t\"\npath = \"../../schemas/t.rs\"\n\n[lib]\npath = \"src/lib.rs\"\n\n[target.'cfg(unix)'.dependencies]\nchecks = { path = \"../aealp-checks\" }\nother = \"1\"\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
+}
+
+#[test]
+fn a_symbolic_link_under_the_first_crate_into_the_second_is_found() {
+    for (name, to) in [
+        ("linked", "../aealp-second-check"),
+        ("src/shared.rs", "../../aealp-second-check/src/main.rs"),
+        ("src/also", "../../aealp-second-check/src"),
+    ] {
+        let dir = scratch();
+        fs::create_dir_all(first_file(dir.path(), "src")).unwrap();
+        symlink(to, first_file(dir.path(), name)).unwrap();
+        let run = run_prebuilt(dir.path());
+        assert_fails_with(
+            &run,
+            &format!("{NOT_SEPARATE}crates/aealp-check/{name} is a symbolic link into the second crate crates/aealp-second-check"),
+        );
+    }
+}
+
+#[test]
+fn a_symbolic_link_under_the_first_crate_to_another_place_is_no_failure() {
+    let dir = scratch();
+    fs::create_dir_all(first_file(dir.path(), "src")).unwrap();
+    symlink("../../schemas", first_file(dir.path(), "schemas")).unwrap();
+    symlink("lib.rs", first_file(dir.path(), "src/same.rs")).unwrap();
+    fs::write(first_file(dir.path(), "src/lib.rs"), "// first\n").unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
+}
+
+/// Writes `text` as `src/lib.rs` of the first crate, which the copy does not hold, and expects the
+/// failure that names the file and the line `line`, and `tail`.
+fn assert_first_source(text: &str, line: usize, tail: &str) {
+    let dir = scratch();
+    fs::create_dir_all(first_file(dir.path(), "src")).unwrap();
+    fs::write(first_file(dir.path(), "src/lib.rs"), text).unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("{NOT_SEPARATE}crates/aealp-check/src/lib.rs:{line}: {tail}"),
+    );
+}
+
+#[test]
+fn an_include_of_the_first_crate_into_the_second_is_found() {
+    assert_first_source(
+        "// first\nconst X: &str = include_str!(\"../../aealp-second-check/src/main.rs\");\n",
+        2,
+        "include_str! of \"../../aealp-second-check/src/main.rs\" reaches the second crate crates/aealp-second-check",
+    );
+    assert_first_source(
+        "include!(\"../../aealp-second-check/src/lib.rs\");\n",
+        1,
+        "include! of \"../../aealp-second-check/src/lib.rs\" reaches the second crate crates/aealp-second-check",
+    );
+    assert_first_source(
+        "const B: &[u8] = include_bytes!(r#\"../../aealp-second-check/Cargo.toml\"#);\n",
+        1,
+        "include_bytes! of \"../../aealp-second-check/Cargo.toml\" reaches the second crate crates/aealp-second-check",
+    );
+    assert_first_source(
+        "#[path = \"../../aealp-second-check/src/cli.rs\"]\nmod cli;\n",
+        1,
+        "#[path] of \"../../aealp-second-check/src/cli.rs\" reaches the second crate crates/aealp-second-check",
+    );
+}
+
+#[test]
+fn an_include_of_the_first_crate_whose_path_concat_puts_together_is_found() {
+    assert_first_source(
+        "const X: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../aealp-second-\", \"check/src/main.rs\"));\n",
+        1,
+        "include_str! of \"/../aealp-second-check/src/main.rs\" reaches the second crate crates/aealp-second-check",
+    );
+}
+
+#[test]
+fn an_include_of_the_first_crate_of_its_own_files_or_of_the_data_is_no_failure() {
+    let dir = scratch();
+    fs::create_dir_all(first_file(dir.path(), "src")).unwrap();
+    // The word is not looked for in the first crate: its text may mention the second.
+    fs::write(
+        first_file(dir.path(), "src/lib.rs"),
+        "// The second crate is aealp-second-check, and aealp_second_check is its library name.\nconst A: &str = include_str!(\"../../../schemas/exchange-a-task.schema.json\");\nconst B: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../checks/\", \"site-items.json\"));\n#[path = \"sibling.rs\"]\nmod sibling;\n",
+    )
+    .unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
 }
 
 // The two programs must do the same on every case.

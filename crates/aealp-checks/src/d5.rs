@@ -12,23 +12,32 @@
 //!   one `.rs` file under it.
 //! - Separate crate: its package name is not that of the first package or of the package of the
 //!   repository checks (both read from their manifests below `crates/`), its manifest is not the
-//!   first's, and neither directory is inside the other.
-//! - Manifest independent: no dependency of the second manifest is the first package or the
-//!   package of the repository checks, by its key, by a `package` rename, or by a `path` that lies
-//!   inside the directory of either. Every table that can hold a dependency is read: the three
-//!   dependency tables (with the spelling that cargo accepts for each), the same under
-//!   `target.<cfg>`, `workspace.dependencies`, every `patch.<source>` and `replace`. A dependency
-//!   with `workspace = true` is the entry of the same key in `[workspace.dependencies]` of the
-//!   manifest of the workspace, read as a dependency is.
+//!   first's, neither directory is inside the other, and the first crate does not reach into the
+//!   second: no path of the manifest of the first crate (the `path` of its targets, `build` of its
+//!   package and the `path` of each dependency) lies inside the second directory, no symbolic link
+//!   under the first crate leads into it, and no `include!`, `include_str!`, `include_bytes!` or
+//!   `path` attribute of a `.rs` file of the first crate has a string, or macro strings joined, that
+//!   lies inside it. The first crate is not read for words: its text may mention the second.
+//! - Manifest independent: no dependency of the second manifest or of any other `Cargo.toml` under
+//!   the second directory is the first package or the package of the repository checks, by its key,
+//!   by a `package` rename, or by a `path` that lies inside the directory of either, and none has a
+//!   `path` that lies outside the second directory, since a crate there is not part of the second
+//!   program. Every table that can hold a dependency is read: the three dependency tables (with the
+//!   spelling that cargo accepts for each), the same under `target.<cfg>`, `workspace.dependencies`,
+//!   every `patch.<source>` and `replace`. A dependency with `workspace = true` is the entry of the
+//!   same key in `[workspace.dependencies]` of the manifest of the workspace, read as a dependency
+//!   is.
 //! - No source reference: no `.rs` file under the second directory names `aealp_check`,
 //!   `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, whatever the case of its
-//!   letters, in code, a comment or a string; none holds `include!`, `include_str!`, `include_bytes!` or a `path` attribute with a
-//!   string that lies, resolved against the directory of the file (or of the manifest, for the
-//!   macros), inside the directory of either package; and no symbolic link under the second
-//!   directory leads into either. The `path` of `[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` and
-//!   `[[example]]` and the `build` of the package lie inside neither package, and a `.rs` file
-//!   among them outside the second directory is read as the files of the tree are. A path into
-//!   `schemas/`, `examples/` or the data files of `checks/` is allowed.
+//!   letters, in code, a comment or a string; none holds `include!`, `include_str!`, `include_bytes!`
+//!   or a `path` attribute with a string that lies, resolved against the directory of the file (or
+//!   of the manifest, for the macros), inside the directory of either package; for a macro the
+//!   strings joined in order, with the argument of `env!(` left out, are read too, as `concat!`
+//!   puts them together; and no symbolic link under the second directory leads into either. The
+//!   `path` of `[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` and `[[example]]` and the `build` of the
+//!   package, in every `Cargo.toml` under the second directory, lie inside neither package, and a
+//!   `.rs` file among them outside the second directory is read as the files of the tree are. A path
+//!   into `schemas/`, `examples/` or the data files of `checks/` is allowed.
 //!
 //! Each reading states its first no in one `D5 fails:` line that names the file and, where the file
 //! has one, the line and the key. A reading that holds is yes. They are readings of files, so they do
@@ -44,8 +53,9 @@
 //! when the two programs do not do the same, and its line says what each printed.
 //!
 //! The program is unmeasured when a program cannot be built or started, when a case, a schema or a
-//! manifest of the repository cannot be read, and when a file of the second crate cannot be read. An
-//! unmeasured reason and no failure exits 2, and a pass is printed only when neither was observed.
+//! manifest of the repository cannot be read, when a file of the second crate cannot be read, and
+//! when a `Cargo.toml` under the second directory other than its own is not TOML. An unmeasured
+//! reason and no failure exits 2, and a pass is printed only when neither was observed.
 //!
 //! Every name and text that a line holds is written with its control characters escaped, so that a
 //! file name or an output of a program cannot make a line of its own.
@@ -79,6 +89,14 @@ const CHECKS_DIR: &str = "crates/aealp-checks";
 /// The directory of the second crate below the root, when none is given.
 pub const SECOND_DIR: &str = "crates/aealp-second-check";
 
+/// How the lines of the reading of a separate crate begin.
+const NOT_SEPARATE: &str = "the second program is not a separate crate";
+
+/// How the lines begin that name a dependency of the second manifest on the first crate, and one on a
+/// crate outside the second directory.
+const DEPENDS_ON_FIRST: &str = "the second manifest depends on the first crate";
+const DEPENDS_OUTSIDE: &str = "the second manifest depends on a crate outside its own directory";
+
 /// The names that a source file of the second crate must not hold, besides the package names that
 /// the manifests give: the two packages of this repository.
 const NAMES: [&str; 2] = ["aealp-check", "aealp-checks"];
@@ -109,6 +127,10 @@ pub struct Options {
 struct Protected {
     name: String,
     dir: PathBuf,
+    /// The path of its manifest as a line prints it, and the text of the manifest, which the reading
+    /// of the first crate toward the second reads again.
+    shown: String,
+    text: String,
 }
 
 /// The first no of each reading of the second crate, as a line says it, or `None` for a yes.
@@ -132,6 +154,8 @@ impl Readings {
 struct Manifest<'a> {
     /// The path as a line prints it.
     shown: String,
+    /// The directory of the manifest, from which its paths are resolved.
+    dir: PathBuf,
     text: &'a str,
     doc: DeTable<'a>,
 }
@@ -150,6 +174,8 @@ struct Tree {
     sources: Vec<PathBuf>,
     /// The symbolic links.
     links: Vec<PathBuf>,
+    /// The files named `Cargo.toml`, symbolic links to files among them.
+    manifests: Vec<PathBuf>,
 }
 
 /// Runs D5 on the repository at `root`.
@@ -298,7 +324,8 @@ fn build_binary(dir: &Path, package: &str) -> Result<PathBuf, String> {
 // The readings of the second crate.
 
 /// Makes the four readings of the second crate at `dir`, and returns them with the name of its
-/// package, which the build needs.
+/// package, which the build needs. The readings of manifests are made on every `Cargo.toml` under
+/// `dir`, its own first.
 fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> (Readings, Option<String>) {
     let mut readings = Readings::default();
     let mut package = None;
@@ -327,7 +354,7 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> (Readings, Opti
             None
         }
     };
-    let manifest = match text.as_deref().map(|text| parse_manifest(&file, text)) {
+    let own = match text.as_deref().map(|text| parse_manifest(&file, dir, text)) {
         Some(Ok(manifest)) => Some(manifest),
         Some(Err(why)) => {
             readings.rust = Some(format!("the second program is not Rust: {why}"));
@@ -335,19 +362,55 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> (Readings, Opti
         }
         None => None,
     };
-    if let Some(manifest) = &manifest {
-        add_named_sources(manifest, dir, &protected, &mut tree);
-        readings.rust = rust_reading(manifest, root, dir, &tree);
-        package = package_name(manifest).map(|(name, _)| name.to_owned());
-        readings.manifest = manifest_reading(manifest, root, dir, &protected, found);
+    let other_texts = read_other_manifests(root, &path, &tree, found);
+    let others: Vec<Manifest<'_>> = other_texts
+        .iter()
+        .filter_map(|(shown, at, text)| {
+            match parse_manifest(shown, at.parent().unwrap_or(dir), text) {
+                Ok(manifest) => Some(manifest),
+                Err(why) => {
+                    found.unmeasured.push(why);
+                    None
+                }
+            }
+        })
+        .collect();
+    if let Some(own) = &own {
+        add_named_sources(own, dir, &protected, &mut tree);
+        readings.rust = rust_reading(own, root, dir, &tree);
+        package = package_name(own).map(|(name, _)| name.to_owned());
     }
-    readings.separate = separate_reading(root, dir, manifest.as_ref(), &protected);
+    for manifest in &others {
+        add_named_sources(manifest, dir, &protected, &mut tree);
+    }
+    let manifests: Vec<&Manifest<'_>> = own.iter().chain(&others).collect();
+    readings.manifest = manifest_reading(&manifests, root, dir, &protected, found);
+    readings.separate = separate_reading(root, dir, own.as_ref(), &protected, found);
     readings.source = source_reading(root, dir, &tree, &protected, found).or_else(|| {
-        manifest
-            .as_ref()
-            .and_then(|manifest| target_reading(manifest, dir, &protected))
+        manifests
+            .iter()
+            .find_map(|manifest| target_reading(manifest, dir, &protected))
     });
     (readings, package)
+}
+
+/// The manifests under the second directory other than its own, as the path a line prints, the path
+/// and the text. An unmeasured reason is recorded for each that cannot be read.
+fn read_other_manifests(
+    root: &Path,
+    own: &Path,
+    tree: &Tree,
+    found: &mut Findings,
+) -> Vec<(String, PathBuf, String)> {
+    let mut texts = Vec::new();
+    for path in tree.manifests.iter().filter(|path| *path != own) {
+        let shown = under(root, path);
+        match fs::read_to_string(path) {
+            Ok(text) => texts.push((shown, path.clone(), text)),
+            Err(e) => found.unmeasured.push(format!("cannot read {shown}: {e}")),
+        }
+    }
+    texts
 }
 
 /// The line for a second directory that is not a directory.
@@ -360,7 +423,7 @@ fn missing_reading(root: &Path, dir: &Path) -> String {
     format!("the second crate is missing: {} {what}", under(root, dir))
 }
 
-/// Adds to `tree` the `.rs` files that the manifest names outside the second directory, so that
+/// Adds to `tree` the `.rs` files that the manifest names outside the second directory `dir`, so that
 /// they are read with the files of the tree. A file inside either protected package is not added:
 /// the reading of the targets names its path.
 fn add_named_sources(
@@ -371,7 +434,7 @@ fn add_named_sources(
 ) {
     let second = resolve(dir);
     for (_, _, text) in target_paths(manifest) {
-        let path = dir.join(text);
+        let path = manifest.dir.join(text);
         let is_rust = path.extension().is_some_and(|extension| extension == "rs");
         if is_rust
             && path.is_file()
@@ -399,10 +462,12 @@ fn read_protected(root: &Path, found: &mut Findings) -> Option<Vec<Protected>> {
                 continue;
             }
         };
-        match parse_manifest(&file, &text) {
+        match parse_manifest(&file, &dir, &text) {
             Ok(manifest) => match package_name(&manifest) {
                 Some((name, _)) => packages.push(Protected {
                     name: name.to_owned(),
+                    shown: file,
+                    text: text.clone(),
                     dir,
                 }),
                 None => found
@@ -415,10 +480,11 @@ fn read_protected(root: &Path, found: &mut Findings) -> Option<Vec<Protected>> {
     (packages.len() == 2).then_some(packages)
 }
 
-fn parse_manifest<'a>(shown: &str, text: &'a str) -> Result<Manifest<'a>, String> {
+fn parse_manifest<'a>(shown: &str, dir: &Path, text: &'a str) -> Result<Manifest<'a>, String> {
     match DeTable::parse(text) {
         Ok(doc) => Ok(Manifest {
             shown: shown.to_owned(),
+            dir: dir.to_path_buf(),
             text,
             doc: doc.into_inner(),
         }),
@@ -527,8 +593,8 @@ fn holding<'p>(protected: &'p [Protected], path: &Path) -> Option<&'p Protected>
         .find(|package| path.starts_with(resolve(&package.dir)))
 }
 
-/// Every file of the tree of `dir`: the `.rs` files and the symbolic links, in the order of their
-/// paths. A symbolic link to a directory is not followed.
+/// Every file of the tree of `dir`: the `.rs` files, the files named `Cargo.toml` and the symbolic
+/// links, in the order of their paths. A symbolic link to a directory is not followed.
 fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -560,15 +626,25 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings) {
             }
         };
         let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+        let is_manifest = path.file_name().is_some_and(|name| name == "Cargo.toml");
         if kind.is_symlink() {
             tree.links.push(path.clone());
-            if is_rust && fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            let is_file = fs::metadata(&path).is_ok_and(|meta| meta.is_file());
+            if is_manifest && is_file {
+                tree.manifests.push(path.clone());
+            }
+            if is_rust && is_file {
                 tree.sources.push(path);
             }
         } else if kind.is_dir() {
             walk(&path, root, tree, found);
-        } else if kind.is_file() && is_rust {
-            tree.sources.push(path);
+        } else if kind.is_file() {
+            if is_manifest {
+                tree.manifests.push(path.clone());
+            }
+            if is_rust {
+                tree.sources.push(path);
+            }
         }
     }
 }
@@ -599,11 +675,12 @@ fn separate_reading(
     dir: &Path,
     manifest: Option<&Manifest<'_>>,
     protected: &[Protected],
+    found: &mut Findings,
 ) -> Option<String> {
     let [first, ..] = protected else {
         return None;
     };
-    let phrase = "the second program is not a separate crate";
+    let phrase = NOT_SEPARATE;
     let own = dir.join("Cargo.toml");
     if resolve(&own) == resolve(&first.dir.join("Cargo.toml")) {
         return Some(format!(
@@ -636,6 +713,88 @@ fn separate_reading(
             under(root, &first.dir),
             under(root, dir)
         ));
+    }
+    first_toward_second(root, dir, first, found)
+}
+
+/// The first no of the reading of the first crate toward the second: a path of the manifest of the
+/// first crate that lies inside the second directory, the manifest first, then a symbolic link under
+/// the first crate that leads into the second directory, then an include or a `path` attribute of a
+/// `.rs` file of the first crate whose string lies inside it. No word is looked for: the first
+/// crate may mention the second.
+fn first_toward_second(
+    root: &Path,
+    second: &Path,
+    first: &Protected,
+    found: &mut Findings,
+) -> Option<String> {
+    let shown = under(root, second);
+    let second = resolve(second);
+    let inside = |path: &Path| resolve(path).starts_with(&second);
+    if let Ok(manifest) = parse_manifest(&first.shown, &first.dir, &first.text) {
+        let mut hits: Vec<Hit> = target_paths(&manifest)
+            .into_iter()
+            .filter(|(_, _, text)| inside(&manifest.dir.join(text)))
+            .map(|(label, value, text)| Hit {
+                offset: value.span().start,
+                start: NOT_SEPARATE,
+                text: format!(
+                    "{}: {label} \"{}\" is inside the second crate {shown}",
+                    manifest.at(value.span().start),
+                    escape_name(text)
+                ),
+            })
+            .collect();
+        let judge = |entry: &Entry<'_, '_>, manifest: &Manifest<'_>| {
+            let path = entry.value.get_ref().as_table()?.get("path")?;
+            let text = string_of(path)?;
+            inside(&manifest.dir.join(text)).then(|| Hit {
+                offset: path.span().start,
+                start: NOT_SEPARATE,
+                text: format!(
+                    "{}: [{}] key {} path \"{}\" is inside the second crate {shown}",
+                    manifest.at(path.span().start),
+                    entry.label,
+                    escape_name(text_of(entry.key)),
+                    escape_name(text)
+                ),
+            })
+        };
+        hits.extend(dependency_hits(&manifest, root, found, &judge));
+        if let Some(hit) = hits.into_iter().min_by_key(|hit| hit.offset) {
+            return Some(format!("{}: {}", hit.start, hit.text));
+        }
+    }
+    let mut tree = Tree::default();
+    walk(&first.dir, root, &mut tree, found);
+    for link in &tree.links {
+        if inside(link) {
+            return Some(format!(
+                "{NOT_SEPARATE}: {} is a symbolic link into the second crate {shown}",
+                under(root, link)
+            ));
+        }
+    }
+    let reaches = |path: &Path| inside(path).then(|| format!("the second crate {shown}"));
+    for file in &tree.sources {
+        let bytes = match fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot read {}: {e}", under(root, file)));
+                continue;
+            }
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let at = file.parent().unwrap_or(&first.dir);
+        if let Some((offset, what)) = include_reference(&text, at, &first.dir, &reaches) {
+            return Some(format!(
+                "{NOT_SEPARATE}: {}:{}: {what}",
+                under(root, file),
+                line_of(&text, offset)
+            ));
+        }
     }
     None
 }
@@ -718,18 +877,59 @@ fn named<'p>(protected: &'p [Protected], key: &str, replace: bool) -> Option<&'p
     })
 }
 
-/// The first no of the reading of the manifest: the dependency of the second manifest on the first
-/// package or on the package of the repository checks that stands first in the file. A dependency
-/// that the manifest takes over from the workspace with `workspace = true` is the entry of the same
-/// key in `[workspace.dependencies]` of the manifest of the workspace.
+/// What a reading found at one place of a manifest.
+struct Hit {
+    /// The offset in the manifest, which puts the hits of one file in order.
+    offset: usize,
+    /// How the line begins, up to the colon.
+    start: &'static str,
+    /// The rest of the line.
+    text: String,
+}
+
+/// One entry of a dependency table: the key, the value and the table it is in, as a header names it.
+struct Entry<'x, 'a> {
+    label: &'x str,
+    key: &'x Spanned<DeString<'a>>,
+    value: &'x Spanned<DeValue<'a>>,
+    /// An entry of `replace`, whose key is a package specification.
+    replace: bool,
+}
+
+/// The first no of the reading of the manifests: the dependency of one of them on the first package
+/// or on the package of the repository checks, or on a crate outside the second directory, that
+/// stands first in the first manifest that has one. The manifests are the second manifest and every
+/// other `Cargo.toml` under the second directory, in that order. A dependency that a manifest takes
+/// over from the workspace with `workspace = true` is the entry of the same key in
+/// `[workspace.dependencies]` of the manifest of the workspace.
 fn manifest_reading(
-    manifest: &Manifest<'_>,
+    manifests: &[&Manifest<'_>],
     root: &Path,
-    dir: &Path,
+    second: &Path,
     protected: &[Protected],
     found: &mut Findings,
 ) -> Option<String> {
-    let mut hits: Vec<(usize, String)> = Vec::new();
+    let judge = |entry: &Entry<'_, '_>, manifest: &Manifest<'_>| {
+        dependency_hit(entry, manifest, root, second, protected)
+    };
+    for manifest in manifests {
+        let hits = dependency_hits(manifest, root, found, &judge);
+        if let Some(hit) = hits.into_iter().min_by_key(|hit| hit.offset) {
+            return Some(format!("{}: {}", hit.start, hit.text));
+        }
+    }
+    None
+}
+
+/// The dependencies of `manifest` that `judge` has something to say about, in every table that can
+/// hold one, and those that the manifest takes over from the workspace.
+fn dependency_hits(
+    manifest: &Manifest<'_>,
+    root: &Path,
+    found: &mut Findings,
+    judge: &dyn Fn(&Entry<'_, '_>, &Manifest<'_>) -> Option<Hit>,
+) -> Vec<Hit> {
+    let mut hits: Vec<Hit> = Vec::new();
     let mut inheriting = Vec::new();
     for DependencyTable {
         label,
@@ -738,9 +938,13 @@ fn manifest_reading(
     } in dependency_tables(&manifest.doc)
     {
         for (key, value) in table.iter() {
-            hits.extend(dependency_hit(
-                &label, key, value, replace, dir, protected, manifest,
-            ));
+            let entry = Entry {
+                label: &label,
+                key,
+                value,
+                replace,
+            };
+            hits.extend(judge(&entry, manifest));
             let inherits = value
                 .get_ref()
                 .as_table()
@@ -752,31 +956,22 @@ fn manifest_reading(
         }
     }
     if !inheriting.is_empty() {
-        hits.extend(inherited_hits(
-            &inheriting,
-            manifest,
-            root,
-            dir,
-            protected,
-            found,
-        ));
+        hits.extend(inherited_hits(&inheriting, manifest, root, found, judge));
     }
-    hits.into_iter()
-        .min_by_key(|(offset, _)| *offset)
-        .map(|(_, hit)| format!("the second manifest depends on the first crate: {hit}"))
+    hits
 }
 
-/// The manifest of the workspace of the second crate and its text: the directory that `workspace`
-/// of the package names, or the first manifest with a `[workspace]` in the directories above the
-/// second crate, up to the root. A manifest that cannot be parsed counts as one, so that it is
+/// The manifest of the workspace of a manifest and its text: the directory that `workspace` of the
+/// package names, or the first manifest with a `[workspace]` in the directories above the manifest,
+/// up to the root. A manifest that cannot be parsed counts as one, so that it is
 /// reported. A second manifest with a `[workspace]` of its own is the root of
 /// its workspace, and its `[workspace.dependencies]` is read with the rest of it.
 fn workspace_manifest(
     manifest: &Manifest<'_>,
     root: &Path,
-    dir: &Path,
     found: &mut Findings,
 ) -> Option<(PathBuf, String)> {
+    let dir = manifest.dir.as_path();
     if sub_table(&manifest.doc, "workspace").is_some() {
         return None;
     }
@@ -819,39 +1014,36 @@ fn workspace_manifest(
 }
 
 /// The dependencies of `inheriting`, a table label and a key each, whose entry of the same key in
-/// `[workspace.dependencies]` is the first package or the package of the repository checks, with the
-/// offset of the key in the second manifest.
+/// `[workspace.dependencies]` of the manifest of the workspace `judge` has something to say about,
+/// with the offset of the key in `manifest`.
 fn inherited_hits(
     inheriting: &[(String, &Spanned<DeString<'_>>)],
     manifest: &Manifest<'_>,
     root: &Path,
-    dir: &Path,
-    protected: &[Protected],
     found: &mut Findings,
-) -> Vec<(usize, String)> {
-    let Some((path, text)) = workspace_manifest(manifest, root, dir, found) else {
+    judge: &dyn Fn(&Entry<'_, '_>, &Manifest<'_>) -> Option<Hit>,
+) -> Vec<Hit> {
+    let Some((path, text)) = workspace_manifest(manifest, root, found) else {
         return Vec::new();
     };
-    let workspace = match parse_manifest(&under(root, &path), &text) {
+    let dir = path.parent().unwrap_or(&manifest.dir);
+    let workspace = match parse_manifest(&under(root, &path), dir, &text) {
         Ok(workspace) => workspace,
         Err(why) => {
             found.unmeasured.push(why);
             return Vec::new();
         }
     };
-    let workspace_dir = path.parent().unwrap_or(dir);
-    workspace_hits(inheriting, manifest, &workspace, workspace_dir, protected)
+    workspace_hits(inheriting, manifest, &workspace, judge)
 }
 
-/// The hits of `inherited_hits` once the manifest of the workspace is read, in the directory
-/// `workspace_dir`.
+/// The hits of `inherited_hits` once the manifest of the workspace is read.
 fn workspace_hits(
     inheriting: &[(String, &Spanned<DeString<'_>>)],
     manifest: &Manifest<'_>,
     workspace: &Manifest<'_>,
-    workspace_dir: &Path,
-    protected: &[Protected],
-) -> Vec<(usize, String)> {
+    judge: &dyn Fn(&Entry<'_, '_>, &Manifest<'_>) -> Option<Hit>,
+) -> Vec<Hit> {
     let Some(table) = sub_table(&workspace.doc, "workspace")
         .and_then(|section| sub_table(section, "dependencies"))
     else {
@@ -863,25 +1055,24 @@ fn workspace_hits(
             if text_of(entry_key) != text_of(key) {
                 continue;
             }
-            let hit = dependency_hit(
-                "workspace.dependencies",
-                entry_key,
+            let entry = Entry {
+                label: "workspace.dependencies",
+                key: entry_key,
                 value,
-                false,
-                workspace_dir,
-                protected,
-                workspace,
-            );
-            if let Some((_, hit)) = hit {
+                replace: false,
+            };
+            if let Some(hit) = judge(&entry, workspace) {
                 let offset = key.span().start;
-                hits.push((
+                hits.push(Hit {
                     offset,
-                    format!(
-                        "{}: [{label}] key {} takes the entry of the workspace: {hit}",
+                    start: hit.start,
+                    text: format!(
+                        "{}: [{label}] key {} takes the entry of the workspace: {}",
                         manifest.at(offset),
-                        escape_name(text_of(key))
+                        escape_name(text_of(key)),
+                        hit.text
                     ),
-                ));
+                });
             }
         }
     }
@@ -926,13 +1117,17 @@ fn target_paths<'m, 'a>(
 
 /// The first no of the reading of the files that the manifest names: the one of `target_paths` that
 /// lies, with its symbolic links resolved, inside the directory of the first package or of the
-/// package of the repository checks. A path that resolves to a place under the second directory is
-/// not read: the walk of that directory reads what is there.
-fn target_reading(manifest: &Manifest<'_>, dir: &Path, protected: &[Protected]) -> Option<String> {
-    let second = resolve(dir);
+/// package of the repository checks. A path that resolves to a place under the second directory
+/// `second` is not read: the walk of that directory reads what is there.
+fn target_reading(
+    manifest: &Manifest<'_>,
+    second: &Path,
+    protected: &[Protected],
+) -> Option<String> {
+    let second = resolve(second);
     let mut hits: Vec<(usize, String)> = Vec::new();
     for (label, value, text) in target_paths(manifest) {
-        let path = dir.join(text);
+        let path = manifest.dir.join(text);
         if resolve(&path).starts_with(&second) {
             continue;
         }
@@ -956,21 +1151,31 @@ fn target_reading(manifest: &Manifest<'_>, dir: &Path, protected: &[Protected]) 
         })
 }
 
-/// What is wrong with one dependency, with the offset of the key, the rename or the path that says
-/// it: the key names a package of this repository, `package` renames one, or `path` lies inside the
-/// directory of one.
+/// What is wrong with one dependency of the second crate, with the offset of the key, the rename or
+/// the path that says it: the key names a package of this repository, `package` renames one, `path`
+/// lies inside the directory of one, or `path` lies outside the second directory `second`. The path
+/// is resolved from the directory of the manifest that holds the entry.
 fn dependency_hit(
-    label: &str,
-    key: &Spanned<DeString<'_>>,
-    value: &Spanned<DeValue<'_>>,
-    replace: bool,
-    dir: &Path,
-    protected: &[Protected],
+    entry: &Entry<'_, '_>,
     manifest: &Manifest<'_>,
-) -> Option<(usize, String)> {
+    root: &Path,
+    second: &Path,
+    protected: &[Protected],
+) -> Option<Hit> {
+    let Entry {
+        label,
+        key,
+        value,
+        replace,
+    } = entry;
     let name = text_of(key);
-    if let Some(package) = named(protected, name, replace) {
-        return Some((
+    let first = |offset: usize, text: String| Hit {
+        offset,
+        start: DEPENDS_ON_FIRST,
+        text,
+    };
+    if let Some(package) = named(protected, name, *replace) {
+        return Some(first(
             key.span().start,
             format!(
                 "{}: [{label}] key {} names the package {}",
@@ -984,7 +1189,7 @@ fn dependency_hit(
     if let Some(renamed) = table.get("package") {
         let package = string_of(renamed).and_then(|text| named(protected, text, false));
         if let Some(package) = package {
-            return Some((
+            return Some(first(
                 renamed.span().start,
                 format!(
                     "{}: [{label}] key {} renames the package {} (package = \"{}\")",
@@ -998,17 +1203,30 @@ fn dependency_hit(
     }
     let path = table.get("path")?;
     let text = string_of(path)?;
-    let package = holding(protected, &dir.join(text))?;
-    Some((
-        path.span().start,
-        format!(
-            "{}: [{label}] key {} has the path \"{}\", which is inside the package {}",
+    let target = manifest.dir.join(text);
+    if let Some(package) = holding(protected, &target) {
+        return Some(first(
+            path.span().start,
+            format!(
+                "{}: [{label}] key {} has the path \"{}\", which is inside the package {}",
+                manifest.at(path.span().start),
+                escape_name(name),
+                escape_name(text),
+                package.name
+            ),
+        ));
+    }
+    (!resolve(&target).starts_with(resolve(second))).then(|| Hit {
+        offset: path.span().start,
+        start: DEPENDS_OUTSIDE,
+        text: format!(
+            "{}: [{label}] key {} has the path \"{}\", which is outside {}",
             manifest.at(path.span().start),
             escape_name(name),
             escape_name(text),
-            package.name
+            under(root, second)
         ),
-    ))
+    })
 }
 
 // The reading of the source files.
@@ -1075,31 +1293,45 @@ fn reference_in(
     protected: &[Protected],
 ) -> Option<(usize, String)> {
     let word = first_word(text, words).map(|(offset, word)| (offset, format!("names {word}")));
-    let include = includes(text).into_iter().find_map(|include| {
-        let hit = include.literals.iter().find_map(|literal| {
-            let relative = Path::new(literal.trim_start_matches('/'));
-            let against_manifest = include.is_macro.then(|| manifest_dir.join(relative));
-            [Some(at.join(literal)), against_manifest]
-                .into_iter()
-                .flatten()
-                .find_map(|path| holding(protected, &path).map(|package| (literal, package)))
-        });
-        hit.map(|(literal, package)| {
-            (
-                include.offset,
-                format!(
-                    "{} of \"{}\" reaches the package {}",
-                    include.form,
-                    escape_name(literal),
-                    package.name
-                ),
-            )
-        })
-    });
+    let reaches = |path: &Path| holding(protected, path).map(|p| format!("the package {}", p.name));
+    let include = include_reference(text, at, manifest_dir, &reaches);
     match (include, word) {
         (Some(include), Some(word)) => Some(if word.0 < include.0 { word } else { include }),
         (include, word) => include.or(word),
     }
+}
+
+/// The first include or `path` attribute of the source `text` of a file in the directory `at` that
+/// reaches a place `reaches` names: the offset and what it says. A macro has each of its strings
+/// resolved against `at` and against `manifest_dir`, and then the strings joined, which is what
+/// `concat!` makes of them: `reaches` is asked about each path that results.
+fn include_reference(
+    text: &str,
+    at: &Path,
+    manifest_dir: &Path,
+    reaches: &dyn Fn(&Path) -> Option<String>,
+) -> Option<(usize, String)> {
+    includes(text).into_iter().find_map(|include| {
+        let strings = include.literals.iter().chain(&include.joined);
+        let hit = strings.into_iter().find_map(|string| {
+            let relative = Path::new(string.trim_start_matches('/'));
+            let against_manifest = include.is_macro.then(|| manifest_dir.join(relative));
+            [Some(at.join(string)), against_manifest]
+                .into_iter()
+                .flatten()
+                .find_map(|path| reaches(&path).map(|place| (string, place)))
+        });
+        hit.map(|(string, place)| {
+            (
+                include.offset,
+                format!(
+                    "{} of \"{}\" reaches {place}",
+                    include.form,
+                    escape_name(string)
+                ),
+            )
+        })
+    })
 }
 
 /// The first whole-word occurrence in `text` of one of `words`, which are in lower case: its offset
@@ -1138,6 +1370,9 @@ struct Include {
     form: &'static str,
     /// The string literals in its arguments.
     literals: Vec<String>,
+    /// For a macro, the literals joined in order with the argument of `env!(` left out, as
+    /// `concat!` puts them together, when that is more than one of them.
+    joined: Option<String>,
     /// A macro, whose arguments can be built from the directory of the manifest, and not an
     /// attribute.
     is_macro: bool,
@@ -1169,7 +1404,7 @@ fn includes(text: &str) -> Vec<Include> {
                 continue;
             }
             let mut at = skip_space(text, offset + name.len());
-            let literals = if is_macro {
+            let (literals, joined) = if is_macro {
                 if bytes.get(at) != Some(&b'!') {
                     continue;
                 }
@@ -1177,21 +1412,33 @@ fn includes(text: &str) -> Vec<Include> {
                 if !matches!(bytes.get(at), Some(b'(' | b'[' | b'{')) {
                     continue;
                 }
-                group_literals(text, at)
+                let found = group_literals(text, at);
+                let parts: Vec<&str> = found
+                    .iter()
+                    .filter(|(_, is_env)| !is_env)
+                    .map(|(literal, _)| literal.as_str())
+                    .collect();
+                let joined = (parts.len() > 1).then(|| parts.concat());
+                (
+                    found.into_iter().map(|(literal, _)| literal).collect(),
+                    joined,
+                )
             } else {
                 if bytes.get(at) != Some(&b'=') {
                     continue;
                 }
                 at = skip_space(text, at + 1);
-                string_literal(text, at)
+                let literals = string_literal(text, at)
                     .map(|(literal, _)| literal)
                     .into_iter()
-                    .collect()
+                    .collect();
+                (literals, None)
             };
             found.push(Include {
                 offset,
                 form,
                 literals,
+                joined,
                 is_macro,
             });
         }
@@ -1205,8 +1452,9 @@ fn skip_space(text: &str, from: usize) -> usize {
     from + rest.len() - rest.trim_start().len()
 }
 
-/// The string literals inside the group that opens at `open`, up to its closing delimiter.
-fn group_literals(text: &str, open: usize) -> Vec<String> {
+/// The string literals inside the group that opens at `open`, up to its closing delimiter, each
+/// with whether it is the argument of `env!(`.
+fn group_literals(text: &str, open: usize) -> Vec<(String, bool)> {
     let bytes = text.as_bytes();
     let mut literals = Vec::new();
     let mut depth = 0usize;
@@ -1222,7 +1470,7 @@ fn group_literals(text: &str, open: usize) -> Vec<String> {
             }
             b'"' | b'r' => {
                 if let Some((literal, end)) = string_literal(text, at) {
-                    literals.push(literal);
+                    literals.push((literal, is_env_argument(text, at)));
                     at = end;
                     continue;
                 }
@@ -1232,6 +1480,22 @@ fn group_literals(text: &str, open: usize) -> Vec<String> {
         at += 1;
     }
     literals
+}
+
+/// True when the string literal that starts at `start` is the argument of `env!(`: the text before
+/// it is `env`, `!` and `(`, with space between them, and `env` is a word of its own.
+fn is_env_argument(text: &str, start: usize) -> bool {
+    let before = text.get(..start).unwrap_or_default().trim_end();
+    let Some(before) = before.strip_suffix('(') else {
+        return false;
+    };
+    let Some(before) = before.trim_end().strip_suffix('!') else {
+        return false;
+    };
+    let Some(before) = before.trim_end().strip_suffix("env") else {
+        return false;
+    };
+    !before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
 }
 
 /// The string literal that starts at `start`, `"..."` or a raw string `r#"..."#`: its text and the
@@ -1270,7 +1534,8 @@ fn string_literal(text: &str, start: usize) -> Option<(String, usize)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        first_word, header_key, includes, lexical, line_of, resolve, same_name, string_literal,
+        first_word, header_key, includes, is_env_argument, lexical, line_of, resolve, same_name,
+        string_literal,
     };
     use std::path::Path;
 
@@ -1385,6 +1650,55 @@ mod tests {
                 ("include_bytes!", strings(&["f"])),
             ]
         );
+    }
+
+    #[test]
+    fn the_strings_of_a_macro_are_joined_without_the_argument_of_env() {
+        let text = concat!(
+            "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../aealp-\", \"check/src/lib.rs\"));\n",
+            "include_str!(\"a\");\n",
+            "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/a\"));\n",
+            "include!(concat!(\"a\", \"b\", option_env!(\"X\").unwrap_or(\"c\")));\n",
+            "include_bytes!(concat!( std::env ! ( \"X\" ), r#\"p\"#, \"q\"));\n",
+            "#[path = \"c.rs\"] mod c;\n",
+        );
+        let found = includes(text);
+        let joined: Vec<Option<&str>> = found
+            .iter()
+            .map(|include| include.joined.as_deref())
+            .collect();
+        assert_eq!(
+            joined,
+            [
+                Some("/../aealp-check/src/lib.rs"),
+                None,
+                None,
+                Some("abXc"),
+                Some("pq"),
+                None
+            ]
+        );
+        // Each string alone stays in the list, the argument of `env!(` among them.
+        assert_eq!(found[2].literals, ["CARGO_MANIFEST_DIR", "/a"]);
+    }
+
+    #[test]
+    fn a_string_is_the_argument_of_env_when_env_and_a_parenthesis_stand_before_it() {
+        for (text, expected) in [
+            ("env!(\"A\")", true),
+            ("env ! ( \"A\")", true),
+            ("std::env!(\"A\")", true),
+            ("env!(\n    \"A\")", true),
+            ("option_env!(\"A\")", false),
+            ("my_env!(\"A\")", false),
+            ("env(\"A\")", false),
+            ("env!(x, \"A\")", false),
+            ("concat!(\"A\")", false),
+            ("\"A\"", false),
+        ] {
+            let start = text.find('"').unwrap();
+            assert_eq!(is_env_argument(text, start), expected, "{text}");
+        }
     }
 
     #[test]
