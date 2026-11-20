@@ -1314,7 +1314,27 @@ fn a_checker_that_gives_no_judgement_is_unmeasured_in_either_arm_and_the_run_nev
             "echo accepted; exit 3",
             "it exited 3, which is no judgement",
         ),
+        (
+            "with",
+            "echo accepted; echo 'refused: x'; exit 1",
+            "it exited 1 and printed accepted as well as a refusal",
+        ),
+        (
+            "with",
+            "echo accepted >&2; exit 0",
+            "it exited 0 and did not print accepted",
+        ),
         ("without", "exit 2", "it exited 2, which is no judgement"),
+        (
+            "without",
+            "echo accepted; echo 'refused: x'; exit 1",
+            "it exited 1 and printed accepted as well as a refusal",
+        ),
+        (
+            "without",
+            "echo 'refused: x' >&2; exit 1",
+            "it exited 1 and printed no refusal",
+        ),
         (
             "without",
             "exit 101",
