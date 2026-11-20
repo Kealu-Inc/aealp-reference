@@ -119,7 +119,7 @@ This repository's reading:
 cargo run -q -p aealp-check -- --exchange a|b|c [--level light|detailed] <file>
 ```
 
-`--level` applies to a report, `--exchange b`: `detailed`, the default, or `light`. With exchange a or c it is a usage error, and so is a level that is neither of the two, or an option without its value. The names of items are the same at both levels.
+`--level` applies to a report, `--exchange b`: `detailed`, the default, or `light`. With exchange a or c it is a usage error, and so is a level that is neither of the two, or an option without its value. A level that is given twice is the last one. The names of items are the same at both levels.
 
 It prints `accepted` and exits 0. When it refuses the record it prints one line per refused item, in the order of the item pointers, and exits 1. Nothing else is printed on either stream. A line has one of three forms:
 
@@ -261,9 +261,9 @@ The listing rules of D2 apply to `changed/` as they do to `refused/`: a file is 
 - `refused/`: one example for each item that the lighter schema requires, the item removed from `report-statuses.json`. The status item is refused by a report that has neither `requirement_statuses` nor `followed`, which is `report-statuses.json` without its statuses.
 - `changed/`: the value-level cases of the lighter schema, and the cases of `followed`: `false`, a string and `null`; `false` and `true` beside statuses; an empty `requirement_statuses` with `followed` absent and with it present; a status that names an assigner and no basis, and one that names a basis and no assigner.
 
-The lighter level reads the examples of `examples/exchange-b/accepted/` as well: a report that the detailed level accepts is accepted at the lighter level, and a file name is in one of the two directories of accepted cases only.
+The lighter level reads the examples of `examples/exchange-b/accepted/` as well, so each of them is accepted at both levels, and a file name is in one of the two directories of accepted cases only. This holds for those examples and not for every report: the detailed schema does not read `followed`, so a report with complete statuses and a `followed` that is not `true` is accepted at the detailed level and refused at the lighter one.
 
-An expect file beside an accepted report, `light/accepted/<name>.expect.json`, says what the command prints for the report at the detailed level. It has the `verdict` and the `item` and `reason` that the verdict needs, as the expect file of a changed case has them, and nothing else. The bare-followed report has one, `{"verdict": "missing", "item": "B5 status for each requirement"}`. Every other report of `light/accepted/` is read at the lighter level only.
+An expect file beside an accepted report, `light/accepted/<name>.expect.json`, says what the command prints for the report at the detailed level. It has the `verdict` and the `item` and `reason` that the verdict needs, as the expect file of a changed case has them. D4 reads those keys and ignores any other, as D2 does for the expect file of a refused case. The bare-followed report has one, `{"verdict": "missing", "item": "B5 status for each requirement"}`. Every other report of `light/accepted/` is read at the lighter level only.
 
 ## Checks
 
@@ -453,8 +453,8 @@ The exit code is 1 when a failure was observed, even if something else could not
 - How the agent did the work. A report is the only input, and nothing observes behaviour.
 - A report against the requirements of its task. `requirement_statuses` names requirements by an identifier, and nothing compares the identifiers with the task. A bare `followed` is a statement, and nothing compares it with the task either.
 - Tasks and handoffs. D3 reads those.
-- That the command was built from the schemas that D4 reads. Without `--bin` it builds the command from the workspace of the current directory, so the schemas, the cases and the command are those of one clone. With a `--root` and a `--bin` that name other places they are not, and D4 does not tell.
-- Cases that the corpus does not hold. D4 compares the cases of the corpus, and a command that prints the right line for each of them and a wrong one for another report is not found by it.
+- That the command was built from the schemas that D4 reads. Without `--bin` it builds the command from the `Cargo.toml` of the current directory, so the schemas, the cases and the command are those of one clone. With a `--root` that names another corpus, with or without a `--bin`, they are not, and D4 does not tell.
+- Cases that the corpus does not hold. D4 compares the cases of the corpus, and a command that prints the right line for each of them and a wrong one for another report is not found by it. It does not fix the number of cases either: a deleted case of `light/changed/` or `changed/` leaves D4 passing with a lower count, and `pins` and `cargo test` fail when a class loses the case that pins it.
 - What the expect files say, beyond what D4 compares: for a refused case the base, the pointer and the change, checked against the case file, and the `item`; for a changed case or a report beside an expect file the verdict, the `item` and the `reason`. D4 does not check that an emptied value is empty.
 - Readings of a case at the other level than the one above. D4 does not read `refused/` at the lighter level or `light/refused/` at the detailed level, and the other reports of `light/accepted/` at the detailed level. A report that would be accepted at one level and refused at the other has a case in the directories of each level, or an expect file beside it.
 - Records with more than one violation. The corpus has none. A report whose statuses lack their assigner and basis prints one line for each status and each field at the detailed level, in the order of the pointers; `cargo test` runs it (`crates/aealp-check/tests/cli.rs`).

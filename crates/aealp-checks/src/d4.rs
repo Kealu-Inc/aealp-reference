@@ -9,9 +9,9 @@
 //!   examples that D2 reads, and the changed cases besides. This is the level that the binary uses
 //!   when it is not told one.
 //! - The lighter level reads `examples/exchange-b/light/accepted/`, `light/refused/` and
-//!   `light/changed/`, and the examples of `accepted/` too: a report that satisfies the detailed
-//!   level satisfies the lighter one, so the binary prints `accepted` for each of them at both
-//!   levels. A file name is in one of the two directories of accepted cases only.
+//!   `light/changed/`, and the examples of `accepted/` too, so the binary prints `accepted` for
+//!   each of them at both levels (the detailed schema does not read `followed`, so this is a
+//!   property of those examples and not of every report). A file name is in one of the two directories of accepted cases only.
 //!
 //! The forms of the three directories are D3's: an accepted case prints `accepted`; a refused case
 //! is its base with one item removed or emptied, has an expect file (`base`, `item`, `pointer`,
@@ -24,7 +24,7 @@
 //! beside it, `light/accepted/report-followed.expect.json`, says what the binary prints for it at
 //! the detailed level: `refused: missing <item>` for the status of each requirement. The expect
 //! file has a `verdict` and the `item` and `reason` that the verdict needs, as the expect file of a
-//! changed case has them, and nothing else. A report of `light/accepted/` has an expect file when
+//! changed case has them; D4 reads those keys and ignores any other. A report of `light/accepted/` has an expect file when
 //! it is read at the detailed level too.
 //!
 //! The bare-followed pair is also checked on its own, apart from the comparison of the cases: the
