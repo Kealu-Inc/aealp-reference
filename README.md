@@ -2,7 +2,7 @@
 
 This repository holds a checker for records of the AEALP exchanges (https://aealp.org), version 0.1, which the site marks "Proposed". The site describes three exchanges: A, a task with its Policy Package; B, the work product with an Evidence Record; C, under an authorized handoff, the applicable policy, prior evidence and a bounded task passed from one agent to another. The code checks that one record carries the items each exchange requires. It does not enforce behaviour at run time: the site says a policy message is not runtime enforcement.
 
-The content at present is the record format of each exchange, examples of records a validator accepts and refuses, the validator, and two checks. D2 runs the validator over the examples. D3 runs the command line of the validator over the cases of exchanges A and C and compares what it prints.
+The content at present is the record format of each exchange, examples of records a validator accepts and refuses, the validator, two checks, a skill that tells an agent how to follow the exchanges, and an installer for that skill. D2 runs the validator over the examples. D3 runs the command line of the validator over the cases of exchanges A and C and compares what it prints.
 
 ## Boundary
 
@@ -20,13 +20,16 @@ examples/<exchange>/accepted/ records the validator accepts
 examples/<exchange>/refused/  records the validator refuses, one per required item
 examples/<exchange>/changed/  exchanges A and C: accepted records with one item replaced or added, which D3 reads
 crates/aealp-check/           library and binary: the validator
-crates/aealp-checks/          one binary per repository check, and the program pins
+crates/aealp-checks/          one binary per repository check (d2, d3 and d6-install), and the program pins
+crates/aealp-install/         library and binary: the installer of the skill
 checks/                       one shell launcher per check, and the data files below
+skill/aealp/                  the agent skill, SKILL.md, for Claude Code and Cursor
+install.sh                    the launcher of the installer
 ```
 
 `<exchange>` is `exchange-a`, `exchange-b` or `exchange-c`.
 
-All code in this repository is Rust. The files under `checks/` are shell launchers that start Rust programs and hold no check of their own, and data files: `site-items.json`, the items that the site states, which D2 reads and the validator embeds; `chosen-items.json`, the names of the fields that the site does not state, which the validator embeds; and `constraint-pins.json`, the list that the program `pins` checks.
+All code in this repository is Rust. `install.sh` and the executable files under `checks/` are shell launchers that start Rust programs and hold no logic of their own. The other files under `checks/` are data files: `site-items.json`, the items that the site states, which D2 reads and the validator embeds; `chosen-items.json`, the names of the fields that the site does not state, which the validator embeds; and `constraint-pins.json`, the list that the program `pins` checks.
 
 ## The records
 
@@ -377,6 +380,95 @@ It prints a summary, for each case of exchanges A and C the classes that it pins
 
 The measurement has these limits. It changes the schemas in two ways, and a change of another kind, such as a pattern that is replaced by another or a minimum length that is raised, is not swept. A keyword of a definition that many fields share is one class, and is pinned by a case on one field that uses it; the other fields that use the definition have their own `$ref` classes and not their own classes for its keywords. A class can be pinned by a case that D2 reads although D2 passes with the class applied: the lines that D3 compares differ (`refused: missing <item> (empty)` against `refused: invalid <item>: ...`), and D2 compares the verdict and the pointer of the item. `survives_d2` says which classes D2 does not notice.
 
+## Install the skill
+
+`skill/aealp/SKILL.md` is a skill for Claude Code and Cursor, a Markdown file with YAML front matter (`name: aealp` and a `description` that says when an agent uses it). It tells an agent how to follow AEALP 0.1: the task with its Policy Package of eight items (exchange A), the work product with its Evidence Record (B), and the handoff, where the child task carries the parent obligations that apply, each with its origin, and cannot weaken them (C, the rule of section 08). It names the fields of the schemas in `schemas/` and the command of the validator that checks a record. It does not enforce behaviour at run time, and it does not check that work stays within the limits a task states.
+
+```
+./install.sh
+./install.sh --uninstall
+./install.sh --help
+```
+
+`install.sh` is a launcher. It finds the directory that holds it, enters it, and runs `cargo run -q -p aealp-install -- <arguments>`, so the installer is `crates/aealp-install` and the run needs `cargo`. The source is `skill/aealp/` of the repository that holds `install.sh`.
+
+### Where it copies
+
+The skill is copied to two paths:
+
+- `$CLAUDE_CONFIG_DIR/skills/aealp` when `CLAUDE_CONFIG_DIR` is set and not empty, `$HOME/.claude/skills/aealp` otherwise.
+- `$HOME/.cursor/skills/aealp`.
+
+When the two are one path, one line is printed for it. `HOME` that is unset or empty is refused with a message. `HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME` must be absolute paths with no `..` component. A `HOME` or `CLAUDE_CONFIG_DIR` with a newline is refused, because the skill paths are recorded one to a line; an `XDG_DATA_HOME` with a newline is not, because the path of the list file is not recorded. a `.` or an empty component is written out of the path.
+
+### What it prints
+
+One line for each path, in the format of `printf '%-9s %s\n'`: a word padded to nine characters, a space and the path, with every control character of the path written out as in the checks. The Claude path comes first.
+
+| Word | Meaning |
+| --- | --- |
+| `installed` | The path was absent. |
+| `updated` | The path was present and differed from the source. It is now equal to it. |
+| `unchanged` | The path was equal to the source. Nothing was touched: no byte, mode or modification time changes, and no temporary file is made. |
+| `removed` | `--uninstall` removed the path. |
+
+Equal means the same directories and files, the same bytes in each file, directories of mode 755, and files of mode 755 where the source file has an executable bit and 644 otherwise. The modes of the target do not depend on the umask of the checkout. A file is written to a temporary name beside its target, given its mode, and renamed onto it.
+
+### The list
+
+The paths are recorded in `${XDG_DATA_HOME:-$HOME/.local/share}/aealp/installed`, one absolute path to a line. A run writes it before it writes the first target, and records every path it prints, each once, after the lines that stood in the list. A list that would read as it does is not written again. The list is the only record of what `--uninstall` may remove.
+
+### Update
+
+An update makes the target directory equal to the source. A file that the source does not have is removed, an entry of another kind (a directory where the source has a file, a file where it has a directory, a symbolic link) is replaced, and a symbolic link inside the target is removed or replaced and never followed. A symbolic link in a directory above the skill path, such as a `~/.claude/skills` that points to a shared directory, is followed; only the skill path is checked.
+
+### Uninstall
+
+`--uninstall` reads the list and removes each recorded path that is there, with what it holds, and nothing beside it. A file or a directory that stands next to `skills/aealp` stays, and so do the `skills` directory, the directories above it, and the directory that held the list. It prints `removed` and the path for each, and then removes the list. A recorded path that is absent is skipped without a line. With no list it prints `aealp is not installed: there is no list of installed paths at <path>` and exits 0.
+
+A recorded line is refused, with a message on standard error and nothing removed for it, when it:
+
+- is not an absolute path, or is empty;
+- has a `..` component, or an empty or `.` component;
+- does not end in `skills/aealp`;
+- names a symbolic link, which is not followed, or a path that is not a directory.
+
+The other lines are still processed. When a line was refused the run exits 1 and keeps the list. A recorded line that passes these rules names a directory that `--uninstall` removes: a list edited to name another directory that ends in `skills/aealp` has that directory removed. A symbolic link in a directory above the skill path is followed, as it is for an update: only the skill path itself is checked.
+
+### What it refuses
+
+The exit status is 1, with a message on standard error, and nothing is written, for:
+
+- `HOME` unset or empty, or a path of the environment that is relative or has a `..` component, or a `HOME` or `CLAUDE_CONFIG_DIR` that holds a newline.
+- A target that is a symbolic link, dangling or not, or exists and is not a directory. Both targets are read before the first is written.
+- A source that is missing, is a symbolic link, or holds anything but regular files and directories.
+- An unknown option. `--help` and `-h` print the usage and exit 0, and need no `HOME`.
+
+### D6 install
+
+```
+cargo run -q -p aealp-checks --bin d6-install
+```
+
+The program runs the four installer steps of D6 through `install.sh`, under an empty `HOME` and an empty `CLAUDE_CONFIG_DIR`. It creates three temporary directories for `HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME`, sets those three variables for the installer it starts, and removes the directories when it ends. It touches no real home. `CARGO_HOME` and `RUSTUP_HOME`, when the environment of the program does not set them, are set to the directories below its real `HOME`, so that the `cargo` that `install.sh` starts finds its toolchain under the empty `HOME`.
+
+The root is the current directory, or the directory given with `--root`. After the date line it prints one line for each step, and stops at the first step that fails:
+
+1. `D6 install step 1 passes: ...` when the first run prints `installed` for both paths, each path holds the files of `skill/aealp/` byte for byte, and the list records both paths.
+2. `D6 install step 2 passes: ...` when the second run prints `unchanged` for both, and the kind, mode, size, SHA-256 and modification time of every entry under both skill paths, and the bytes of the list, are as they were.
+3. `D6 install step 3 passes: ...` when, after the program appends to the first file of `skill/aealp/` in the Claude path, a run prints `updated` for that path and `unchanged` for the other, the edited file has the source bytes again, and the other path is as it was.
+4. `D6 install step 4 passes: ...` when, after the program places a file beside each skill path in its `skills` directory, `--uninstall` prints `removed` for both, both skill paths are absent, the list is gone, and the two files stand as they were.
+
+A step that does not hold prints `D6 install step <n> fails: <reason>`. The exit status is 0 when all four pass, 1 when a step fails, and 2 with `unmeasured: <reason>` when the program cannot measure: `install.sh` or `skill/aealp/` cannot be read, `install.sh` cannot be started, a temporary directory cannot be made or has a newline in its name, or the arguments are bad. Every file name, and any control character in what the installer printed, is written out in the line, as in D2.
+
+### What it does not do
+
+- It downloads nothing. The skill is copied from the repository that holds `install.sh`.
+- It installs no binary. `cargo run` builds the installer under `target/`, and the skill is the only thing copied.
+- It edits no settings file of Claude Code or Cursor.
+- It does not check that an agent follows the skill, or that the skill is loaded.
+- It does not run twice at once. Two runs on the same targets can fail, one of them with a message that a file it was writing or removing is gone, and the tree was right at the end of each of three measured rounds; and `cargo run` links its binary again at the start of a run, which on macOS can end a run that has just started.
+
 ## Development
 
 ```
@@ -387,6 +479,8 @@ cargo fmt --check
 ```
 
 The tests of the launchers start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build, under each shell that the Checks section names that the system has. A shell that is missing is skipped, and the test prints that it was. The tests of D3 start it on scratch copies of the corpus, with stand-ins for the command line that print what a broken checker would.
+
+The tests of the installer start the program in a scratch repository with a `HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME` of their own; a directory that a test expects to survive a removal is one the test creates. The tests of D6 install run the program on this repository, through the real `install.sh`, with a `HOME` that must be as it was afterwards, and on scratch repositories whose `install.sh` is a stand-in that carries one fault each. The tests of `install.sh` run it one at a time, for the reason the section "Install the skill" gives.
 
 ## Licence
 

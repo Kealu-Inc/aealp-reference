@@ -25,3 +25,7 @@ path = "src/bin/d3.rs"
 [[bin]]
 name = "pins"
 path = "src/bin/pins.rs"
+
+[[bin]]
+name = "d6-install"
+path = "src/bin/d6-install.rs"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/aealp-check", "crates/aealp-checks"]
+members = ["crates/aealp-check", "crates/aealp-checks", "crates/aealp-install"]
 
 [workspace.package]
 version = "0.1.0"

@@ -6,8 +6,10 @@
 
 pub mod d2;
 pub mod d3;
+pub mod d6;
 pub mod pins;
 pub mod required;
+pub mod sha256;
 pub mod site;
 
 use std::fmt::Write;
