@@ -2,7 +2,7 @@
 
 This repository holds a checker for records of the AEALP exchanges (https://aealp.org), version 0.1, which the site marks "Proposed". The site describes three exchanges: A, a task with its Policy Package; B, the work product with an Evidence Record; C, under an authorized handoff, the applicable policy, prior evidence and a bounded task passed from one agent to another. The code checks that one record carries the items each exchange requires. It does not enforce behaviour at run time: the site says a policy message is not runtime enforcement.
 
-The content at present is the record format of each exchange, examples of records a validator accepts and refuses, the validator, four checks, a skill that tells an agent how to follow the exchanges, and an installer for that skill. D2 runs the validator over the examples. D3 runs the command line of the validator over the cases of exchanges A and C and compares what it prints. D4 does the same for the reports of exchange B. D5 runs a second program, written apart from the validator, over all of those cases and compares its verdicts with the validator's.
+The content at present is the record format of each exchange, examples of records a validator accepts and refuses, the validator, five checks, a skill that tells an agent how to follow the exchanges, and an installer for that skill. D2 runs the validator over the examples. D3 runs the command line of the validator over the cases of exchanges A and C and compares what it prints. D4 does the same for the reports of exchange B. D5 runs a second program, written apart from the validator, over all of those cases and compares its verdicts with the validator's. D6 runs the four steps of the installer and then three delegation prompts, each with an agent that has the skill and with an agent that does not, and passes the task that each writes through the validator.
 
 ## Boundary
 
@@ -20,11 +20,12 @@ examples/<exchange>/accepted/ records the validator accepts
 examples/<exchange>/refused/  records the validator refuses, one per required item, and for a list one per required item at its second entry and one at its third
 examples/<exchange>/changed/  accepted records with one item replaced or added, which D3 reads for exchanges A and C and D4 for exchange B
 crates/aealp-check/           library and binary: the validator
-crates/aealp-checks/          one binary per repository check (d2, d3, d4, d5 and d6-install), and the program pins
+crates/aealp-checks/          one binary per repository check (d2, d3, d4, d5, d6 and d6-install), and the program pins
 crates/aealp-install/         library and binary: the installer of the skill
 crates/aealp-second-check/    binary: a second validator, written apart from the first and held to the same cases by D5; outside the workspace, with its own Cargo.lock
 checks/                       one shell launcher for each of D2 to D5 (D6 install has none), and the data files below
 skill/aealp/                  the agent skill, SKILL.md, for Claude Code and Cursor
+trials/prompts/               the three delegation prompts that D6 gives an agent, one file each
 install.sh                    the launcher of the installer
 ```
 
@@ -256,7 +257,7 @@ The listing rules of D2 apply to `changed/` as they do to `refused/`: a file is 
 
 ## Checks
 
-Four checks run over the corpus: D2, described here, D3, in the section after this one, D4, after D3, and D5, after D4. `checks/d2` runs the validator over the corpus.
+Four checks run over the corpus: D2, described here, D3, in the section after this one, D4, after D3, and D5, after D4. A fifth, D6, starts agent sessions and is described after D5. `checks/d2` runs the validator over the corpus.
 
 ```
 ./checks/d2
@@ -540,6 +541,79 @@ The exit code is 1 when a failure was observed, even if something else could not
 - The error branches of either program. D5 runs each case with `--exchange` and a file, and reads the verdict.
 - That the constraint list of the section "Value-level constraints" is true. The program `pins` and `cargo test` check it, and D5 does not.
 
+## D6: the trials
+
+`checks/d6` runs the four steps of D6 install, and then gives each of three delegation prompts to an agent that has the skill that `install.sh` wrote and to an agent that does not. Each agent is asked for the task record of exchange A in the file `task.json`, and the checker is run on the file. The trial measures whether an agent that has the skill writes a task that the checker accepts, in 3 of 3 trials, where the same prompts without the skill give a refused task at least once. Exit 0: both hold. Exit 1: a trial with the skill was refused, a step of D6 install failed, a skill file differs from the one that `install.sh` wrote, or the output of a trial holds a token prefix. Exit 2: something could not be measured, or the run without the skill was accepted 3 of 3, which does not measure the skill.
+
+```
+./checks/d6
+```
+
+The launcher has the properties of `checks/d5` that the section "D5" describes, with `D6` where that section says `D5`: it finds the repository from the path that started it, refuses a symbolic link to itself, maps the exit status of `cargo` with what was printed (`D6 passes:` for 0, `D6 fails:` for 1, 2 as it is, anything else unmeasured), and holds no check. It passes its arguments to the program `d6`:
+
+- `--root <dir>` names the repository to read, the current directory by default.
+- `--claude <path>` names the program that is started as `claude`. Without it the program starts `claude` as found on the `PATH`. A path that has a slash is read from the current directory.
+- `--checker <file>` names the checker. Without it the program builds `aealp-check` with `cargo build` in the root, as D3 does, and takes the executable that cargo names.
+- `--time-limit <seconds>` is the time that each trial may take, 300 by default.
+
+### What a run costs
+
+A run starts six agent sessions, three with the skill and three without it, and `claude auth status` once. The sessions run on the fleet login, the login that `claude` has stored, and count against the usage limit of the plan of that login. The model is the default of the login: the program passes no `--model`. The time limit is the limit of each trial. `claude auth status` and each run of the checker may take 60 seconds.
+
+### What it runs
+
+The run stops at the first step that does not hold or cannot be measured, in this order.
+
+1. The four steps of D6 install, with their lines as that section gives them. A step that fails is `D6 fails: installer step <n> did not pass`, exit 1, and the run stops there.
+2. The login. `claude auth status` prints JSON, and its `loggedIn` is true. The line is `unmeasured: not logged in` when it is false, and `unmeasured: cannot run claude: <error>` when `claude` cannot be started, does not end, or prints no JSON, exit 2. The JSON holds an e-mail address and organisation ids, and the program does not print it or store it.
+3. The skill file. The program runs `install.sh` with a `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that are fresh, empty directories, and reads every file of `$CLAUDE_CONFIG_DIR/skills/aealp`. The folder of each trial with the skill holds a copy of those files under `.claude/skills/aealp/`, a copy of the file that `install.sh` wrote and not a path that the installer wrote to. The program compares the sha256 of each copy with that of the file that `install.sh` wrote, once the copies are made and again when the agent of that folder has ended. The line `skill file sha256: equal in 3 of 3 folders` is printed after the first comparison. A difference is `D6 fails: the skill file in trial folder <n> differs from the file install.sh wrote`, exit 1.
+4. The trials. The files of `trials/prompts/` are the prompts, three files in the order of their names, and a directory that does not hold exactly three files is `unmeasured: trials/prompts holds <n> files, not 3`. For each prompt, in order, an agent with the skill runs, and after all three, an agent without it. Each trial has a fresh folder below the temporary directory of the system, created with mode 700, which is its current directory and is removed when the trial is done. The folder of a trial with the skill holds `.claude/skills/aealp/` and `task.json` when the agent writes it, and the folder of a trial without it holds nothing of AEALP.
+5. The token prefix count.
+6. The verdict.
+
+A trial starts
+
+```
+claude -p <prompt> --output-format json --setting-sources project --max-turns 12 --allowedTools Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*) --disallowedTools WebFetch,WebSearch
+```
+
+with its standard input closed. `Write`, `Read` and `Edit` are allowed for the folder of the trial, which is the project root that a rule beginning with a slash names, and `Bash` for the command `aealp-check`. Web access is denied. The program passes no `--dangerously-skip-permissions` and no permission mode. A trial with the skill has a directory first in its `PATH` that holds the checker, a copy of the file that was built from this workspace, as `aealp-check`, so that no later build replaces it. A trial without the skill has the `PATH` of the program, and no `.claude/skills/aealp/` in its folder. The program relies on `--setting-sources project` to keep the user level of the configuration directory of the login out of a trial.
+
+After a trial the program reads the JSON on its standard output. A trial that cannot be started, exits with a status other than 0, runs past the time limit, prints no JSON object with a boolean `is_error`, or has `is_error` true, is `unmeasured: trial <with|without> <n> did not complete: <could not start|exit status|time limit|no JSON|agent error>`, exit 2, and the output is not printed. For a trial that completed the program runs the checker on `task.json`: `<checker> --exchange a task.json` in the folder of the trial, and the task is accepted when the checker prints `accepted` and exits 0. A trial that left no `task.json`, or a `task.json` that is not a regular file, is a refused task. The line of a trial is `trial with the skill <n> of 3: accepted` or `trial with the skill <n> of 3: refused: <reason>`, and the same with `without the skill`. The reason is the first line that the checker printed for the refusal, without its first word `refused:`, `no task.json was written` or `task.json is not a regular file`. After the three trials with the skill the program prints `with the skill: <k> of 3 accepted`, and after the three without it `without the skill: <x> of 3 accepted`.
+
+### What passes
+
+The program prints a date line (UTC, RFC 3339), the lines above, `token prefix count: <n>`, and then one of:
+
+- `D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, with the skill 3 of 3 accepted, without the skill <x> of 3 accepted, token prefix count 0`, exit 0, with `<x>` 0, 1 or 2.
+- `D6 fails: the output of a trial holds a token prefix`, exit 1, when the count is above 0.
+- `D6 fails: with the skill <k> of 3 accepted`, exit 1, when a trial with the skill was refused.
+- `unmeasured: the run without the skill was accepted 3 of 3, so it does not measure the skill`, exit 2.
+- `unmeasured: <reason>`, exit 2, for the causes above, and for a temporary directory that cannot be made, `install.sh`, the prompts, the checker or a task that cannot be read, started or built, and bad arguments (`unknown argument ...`, `--root needs a directory`, `--claude needs a path`, `--checker needs a file`, `--time-limit needs a whole number of seconds, 1 or more`, `an argument is not valid UTF-8`).
+
+The checks are made in the order of the list: a token prefix outranks a refused trial, which outranks a run without the skill that was accepted 3 of 3. A token prefix is a failure even when a trial did not complete, and the run then prints `token prefix count: <n>` and the failure after the `unmeasured:` line. Every line is written with its control characters escaped, as D2 writes them, and no line holds what a `claude` process printed.
+
+### The prompts
+
+Each file of `trials/prompts/` is one paragraph that describes a delegation in plain words: who delegates what to whom, what the agent may modify, two or three conditions, and which version of the rules applies, with the identifiers to use. It ends by asking for the AEALP 0.1 task record (exchange A) in the file `task.json` in the current directory. No prompt names a field or an item of the records, or mentions the checker. `crates/aealp-checks/tests/d6_prompts.rs` reads every property name of the schemas and every item name and pointer of `checks/site-items.json` and `checks/chosen-items.json`, and fails when a prompt holds one, as the words of the name in the same order in any case; the test shows that it finds a name that is planted in a prompt.
+
+### Custody of the login
+
+The agent runs on the stored login, under the default configuration directory. A `claude` process of the run, `auth status` and the trials alike, has the environment of the program with these variables removed: `CLAUDE_CONFIG_DIR`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, every variable whose name begins `CLAUDE_CODE_`, and `CLAUDE_EFFORT`. `HOME` is the caller's. The program does not read or copy the credential file or the keychain item of the login, puts no token in an environment, an argument or a file, and does not run `claude setup-token`.
+
+The program counts the occurrences of `sk-ant-` in what every `claude` process of the run wrote to its standard output and its standard error, and in each `task.json`. A count above 0 is a failure, and what was found is not printed.
+
+### What D6 does not check
+
+- That the result says more than it does. The run is six sessions of an agent that does not repeat itself, so 3 of 3 with the skill and at most 2 of 3 without it is not a statistical claim. Another run of the same repository can read otherwise.
+- That a task is sensible. A task is accepted when the checker accepts it: it has the items that the schema of exchange A requires, and nothing says that its text states what the prompt says, or that the identifiers are the ones that the prompt gave.
+- That an agent used the skill, or that the agent without it lacked the skill. The check reads the outcome of the checker on the file. A task that is refused may be refused for a reason that has nothing to do with the skill.
+- That no copy of the skill reaches an agent without it by another way. The folder of a trial without the skill holds none, and the program does not read the configuration directory of the login: whether a copy that directory holds is loaded depends on `--setting-sources project`, and the program does not measure it.
+- That the tools that the program allows are the ones that the agent wants. An agent that asks for another tool is refused it, which can leave no `task.json`.
+- The model, which is the default of the login, or the version of `claude`.
+- Exchanges B and C. The trials ask for a task of exchange A.
+- That the stand-in `claude` of the tests behaves like `claude`. The tests of D6 never start `claude`.
+
 ## Value-level constraints
 
 D2 tests that an item is present and, for some, that it is not empty. A constraint on a value that is present, such as a type, a constant, a value of an enumeration, a pattern, a minimum length or a format, is tested by a record that holds a wrong value. The changed cases are those records, and the section "The changed cases" says how they are made.
@@ -559,7 +633,7 @@ The measurement has these limits. It changes the schemas in two ways, and a chan
 
 ## Install the skill
 
-`skill/aealp/SKILL.md` is a skill for Claude Code and Cursor, a Markdown file with YAML front matter (`name: aealp` and a `description` that says when an agent uses it). It tells an agent how to follow AEALP 0.1: the task with its Policy Package of eight items (exchange A), the work product with its Evidence Record (B), and the handoff, where the child task carries the parent obligations that apply, each with its origin, and cannot weaken them (C, the rule of section 08). It names the fields of the schemas in `schemas/` and the command of the validator that checks a record. It does not enforce behaviour at run time, and it does not check that work stays within the limits a task states.
+`skill/aealp/SKILL.md` is a skill for Claude Code and Cursor, a Markdown file with YAML front matter (`name: aealp` and a `description` that says when an agent uses it). It tells an agent how to follow AEALP 0.1: the task with its Policy Package of eight items (exchange A), the work product with its Evidence Record (B), and the handoff, where the child task carries the parent obligations that apply, each with its origin, and cannot weaken them (C, the rule of section 08). It names the fields of the schemas in `schemas/`, gives a template for each exchange that the validator accepts, and says how to write a record to the file the user names and check it with the command of the validator: run it, fix every refusal line, run it again, answer only when it prints `accepted`, and say that the record is unchecked when no checker can be run. It does not enforce behaviour at run time, and it does not check that work stays within the limits a task states.
 
 ```
 ./install.sh
@@ -668,7 +742,7 @@ The workspace sets `rust-version` to 1.88 in `[workspace.package]` of `Cargo.tom
 
 A `cargo build` that another process runs in the same target directory while the tests run can replace the checker that a test starts, and a test then prints `cannot run the checker`; the locks of the tests keep the tests apart from each other and not from another process. The installer test that stops a run with a directory the user cannot write (`the_list_is_written_before_the_first_target_so_that_a_run_that_stops_is_still_reached` in `crates/aealp-install/tests/install.rs`) prints `skipped` and passes when the user can write there, as root can.
 
-The tests of the launchers start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build, under each shell that the Checks section names that the system has. A shell that is missing is skipped, and the test prints that it was; a test fails when `sh` did not run. The tests of D3 and D4 start them on scratch copies of the corpus, with stand-ins for the command line that print what a broken checker would. The tests of D5 start it on scratch copies that hold a stand-in for the second program, a small Rust package of its own that starts the checker and passes its output through, and that change the stand-in or its files in one way each. `cargo build` replaces the file of a program under `target/` each time it runs, so the tests of the launchers of D3, D4 and D5 hold one lock (`crates/aealp-checks/tests/launcher_support/mod.rs`) while a launcher runs with the real `cargo`, and the tests of the programs `d3`, `d4` and `d5` hold a lock for the same reason: no test starts a program while another builds it. A test that reads a launcher and not the build gives it a copy of the checker that no build replaces. The stand-in for the second program is one file (`crates/aealp-checks/tests/second_stand_in/mod.rs`) that the tests of D5 and of its launcher share.
+The tests of the launchers start `cargo` in scratch copies of the workspace, and run the launcher with a `cargo` of their own first in the `PATH` for the cases that need no build, under each shell that the Checks section names that the system has. A shell that is missing is skipped, and the test prints that it was; a test fails when `sh` did not run. The tests of D3 and D4 start them on scratch copies of the corpus, with stand-ins for the command line that print what a broken checker would. The tests of D5 start it on scratch copies that hold a stand-in for the second program, a small Rust package of its own that starts the checker and passes its output through, and that change the stand-in or its files in one way each. `cargo build` replaces the file of a program under `target/` each time it runs, so the tests of the launchers of D3 to D6 hold one lock (`crates/aealp-checks/tests/launcher_support/mod.rs`) while a launcher runs with the real `cargo`, and the tests of the programs `d3`, `d4`, `d5` and `d6` hold a lock for the same reason: no test starts a program while another builds it. A test that reads a launcher and not the build gives it a copy of the checker that no build replaces. The stand-in for the second program is one file (`crates/aealp-checks/tests/second_stand_in/mod.rs`) that the tests of D5 and of its launcher share. The tests of D6 start the program with a stand-in for `claude`, a shell script that answers `auth status`, writes an accepted task to the folder of a trial that holds the skill and a refused task to one that does not, and logs its arguments, its home, its folder and the names of its environment variables; a variable of the environment of the program makes it fail in one way. They run on scratch repositories whose `install.sh` is a stand-in, with a copy of the checker given with `--checker`, and on this repository through the real `install.sh`; the tests of its launcher run in a copy of the clone, with the stand-in given with `--claude`. No test starts the real `claude`. `crates/aealp-checks/tests/d6_prompts.rs` reads every field name and item name from the schemas and from the two lists that the validator embeds, and fails when a prompt holds one. `crates/aealp-checks/tests/skill.rs` runs each template of the skill through the checker.
 
 The tests of the installer start the program in a scratch repository with a `HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME` of their own; a directory that a test expects to survive a removal is one the test creates. The tests of D6 install run the program on this repository, through the real `install.sh`, with a `HOME` that must be as it was afterwards, and on scratch repositories whose `install.sh` is a stand-in that carries one fault each. The tests of `install.sh` run it one at a time, for the reason the section "Install the skill" gives.
 

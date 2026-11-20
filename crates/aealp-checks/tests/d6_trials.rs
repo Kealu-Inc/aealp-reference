@@ -1,0 +1,1226 @@
+//! D6 trials, started as a program with a stand-in for `claude`: 0 when the trials hold, 1 when they
+//! do not, 2 when they cannot be measured.
+//!
+//! The stand-in is a shell script that a test writes to a folder of its own and passes with
+//! `--claude`. It answers `auth status` with `{"loggedIn": true}` or `{"loggedIn": false}`, and for
+//! `-p` it looks at its current directory: with `.claude/skills/aealp/SKILL.md` it copies an accepted
+//! example to `task.json`, without it a refused example, and prints `{"is_error": false, "result":
+//! "done"}`. Each call appends its arguments, its home, its current directory, what its folder held
+//! and the names of its environment variables to a log that the test reads. A variable of the
+//! environment of the program makes the stand-in fail in one way, as `STAND_IN_FAULT_WITH` and
+//! `STAND_IN_FAULT_WITHOUT` say for the trials with the skill and without it.
+//!
+//! Most tests run the program on a scratch repository whose `install.sh` is a stand-in that installs
+//! the skill the way the installer does, with a checker that is a copy of the one built from this
+//! workspace (`--checker`), so that no test but those that name `cargo` builds anything. The two that
+//! run the program on this repository, through the real `install.sh` and with the checker that the
+//! program builds, hold a lock while it runs, as the tests of the launchers do: `cargo build`
+//! replaces the file of a program under `target/`, and the file is gone for a moment.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use aealp_checks::d3::build_cli;
+
+mod common;
+use common::{copy_tree, repo};
+
+const D6: &str = env!("CARGO_BIN_EXE_d6");
+
+/// Held while the program builds the checker or runs the real installer, which builds programs under
+/// `target/`.
+static BUILDING: Mutex<()> = Mutex::new(());
+
+fn building() -> MutexGuard<'static, ()> {
+    BUILDING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The checker, built once from this workspace and copied to a file of its own. No `cargo build`
+/// replaces the copy.
+fn checker() -> PathBuf {
+    static COPY: OnceLock<PathBuf> = OnceLock::new();
+    COPY.get_or_init(|| {
+        let _building = building();
+        let built = build_cli(&repo()).expect("the checker builds");
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("d6-trials");
+        fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("aealp-check");
+        fs::copy(built, &copy).unwrap();
+        copy
+    })
+    .clone()
+}
+
+/// The stand-in for `install.sh`: it installs `skill/aealp` the way the installer does.
+const INSTALLER: &str = r#"#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd)
+src=$here/skill/aealp
+claude=$CLAUDE_CONFIG_DIR/skills/aealp
+cursor=$HOME/.cursor/skills/aealp
+list=$XDG_DATA_HOME/aealp/installed
+fault=${STUB_FAULT:-}
+
+# The four steps of D6 install run the installer four times. A fifth run is the one that reads the
+# skill for the trials, and `STUB_FAULT_SKILL` makes it fail in one way.
+runs=$(cat "$here/runs" 2>/dev/null || echo 0)
+runs=$((runs + 1))
+echo "$runs" >"$here/runs"
+if [ "$runs" -ge 5 ]; then
+    case ${STUB_FAULT_SKILL:-} in
+    exit-code) exit 3 ;;
+    no-skill) exit 0 ;;
+    empty) mkdir -p "$claude"; exit 0 ;;
+    link) mkdir -p "$claude"; ln -s /etc/hosts "$claude/SKILL.md"; exit 0 ;;
+    esac
+fi
+
+if [ "${1:-}" = --uninstall ]; then
+    for p in "$claude" "$cursor"; do
+        if [ -d "$p" ]; then
+            rm -rf "$p"
+            printf '%-9s %s\n' removed "$p"
+        fi
+    done
+    rm -f "$list"
+    exit 0
+fi
+
+place() {
+    p=$1
+    if [ ! -d "$p" ]; then
+        st=installed
+    elif diff -r -q "$src" "$p" >/dev/null 2>&1; then
+        st=unchanged
+    else
+        st=updated
+    fi
+    case $st in
+    installed | updated)
+        if [ "$fault" != no-work ]; then
+            rm -rf "$p"
+            mkdir -p "$(dirname "$p")"
+            cp -R "$src" "$p"
+        fi
+        ;;
+    esac
+    printf '%-9s %s\n' "$st" "$p"
+}
+
+place "$claude"
+place "$cursor"
+mkdir -p "$(dirname "$list")"
+printf '%s\n%s\n' "$claude" "$cursor" >"$list"
+"#;
+
+/// The stand-in for `claude`. `@NAME@` is replaced with the value of the test.
+const STAND_IN: &str = r#"#!/bin/sh
+log='@LOG@'
+state='@STATE@'
+accepted='@ACCEPTED@'
+refused='@REFUSED@'
+names() { env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort; }
+if [ "$1" = auth ]; then
+    {
+        echo "== auth"
+        for a in "$@"; do echo "arg: $a"; done
+        echo "HOME=$HOME"
+        names | sed 's/^/env: /'
+    } >>"$log"
+    case ${STAND_IN_AUTH:-} in
+    nojson) echo "not json" ;;
+    token) echo '{"loggedIn": true, "note": "sk-ant-in-auth"}' ;;
+    *) echo '@LOGIN@' ;;
+    esac
+    exit 0
+fi
+if [ "$1" != -p ]; then
+    echo "== unexpected $*" >>"$log"
+    exit 64
+fi
+if [ -f .claude/skills/aealp/SKILL.md ]; then arm=with; else arm=without; fi
+n=$(cat "$state/$arm" 2>/dev/null || echo 0)
+n=$((n + 1))
+echo "$n" >"$state/$arm"
+{
+    echo "== trial $arm $n"
+    for a in "$@"; do echo "arg: $a"; done
+    echo "cwd: $(pwd)"
+    echo "HOME=$HOME"
+    echo "aealp-check: $(command -v aealp-check || echo none)"
+    echo "path-first: ${PATH%%:*}"
+    echo "listing:"
+    find . | sort | sed 's/^/  /'
+    names | sed 's/^/env: /'
+} >>"$log"
+if [ "$arm" = with ]; then fault=${STAND_IN_FAULT_WITH:-}; else fault=${STAND_IN_FAULT_WITHOUT:-}; fi
+if [ "$arm" = with ]; then
+    if [ "${STAND_IN_REFUSE_WITH:-}" = "$n" ]; then src=$refused; else src=$accepted; fi
+else
+    if [ "$n" -le "${STAND_IN_WITHOUT_ACCEPTED:-0}" ]; then src=$accepted; else src=$refused; fi
+fi
+ok='{"is_error": false, "result": "done"}'
+case $fault in
+error)
+    echo '{"is_error": true, "result": "agent-said-this"}'
+    exit 0
+    ;;
+exit)
+    echo "$ok"
+    echo "agent-said-this" >&2
+    exit 3
+    ;;
+nojson)
+    echo "agent-said-this"
+    exit 0
+    ;;
+sleep)
+    exec sleep 60
+    ;;
+esac
+if [ "$fault" != notask ]; then cp "$src" task.json; fi
+if [ "$fault" = token-task ]; then echo 'sk-ant-x' >>task.json; fi
+if [ "$arm" = with ] && [ "${STAND_IN_TAMPER_WITH:-}" = "$n" ]; then
+    echo more >>.claude/skills/aealp/SKILL.md
+fi
+if command -v aealp-check >/dev/null 2>&1 && [ -f task.json ]; then
+    echo "check: $(aealp-check --exchange a task.json 2>&1 | head -1)" >>"$log"
+fi
+if [ "$fault" = token-err ]; then echo 'sk-ant-x' >&2; fi
+if [ "$fault" = token-out ]; then
+    echo '{"is_error": false, "result": "sk-ant-x"}'
+else
+    echo "$ok"
+fi
+"#;
+
+fn write(path: &Path, text: &str, mode: u32) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A scratch repository: the stand-in as `install.sh`, a skill of two files and the prompts of this
+/// repository.
+fn stub_root() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("install.sh"), INSTALLER, 0o755);
+    let skill = dir.path().join("skill/aealp");
+    write(
+        &skill.join("SKILL.md"),
+        "---\nname: aealp\n---\nbody\n",
+        0o644,
+    );
+    write(&skill.join("refs/note.txt"), "a note\n", 0o644);
+    copy_tree(
+        &repo().join("trials/prompts"),
+        &dir.path().join("trials/prompts"),
+    );
+    dir
+}
+
+/// The files that the stand-in `claude` uses, in a directory of its own.
+struct StandIn {
+    dir: tempfile::TempDir,
+}
+
+impl StandIn {
+    fn new(logged_in: bool) -> StandIn {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("state")).unwrap();
+        let script = STAND_IN
+            .replace("@LOG@", dir.path().join("log").to_str().unwrap())
+            .replace("@STATE@", dir.path().join("state").to_str().unwrap())
+            .replace(
+                "@ACCEPTED@",
+                repo()
+                    .join("examples/exchange-a/accepted/task-original.json")
+                    .to_str()
+                    .unwrap(),
+            )
+            .replace(
+                "@REFUSED@",
+                repo()
+                    .join("examples/exchange-a/refused/missing-task-id.json")
+                    .to_str()
+                    .unwrap(),
+            )
+            .replace(
+                "@LOGIN@",
+                if logged_in {
+                    "{\"loggedIn\": true}"
+                } else {
+                    "{\"loggedIn\": false}"
+                },
+            );
+        write(&dir.path().join("claude"), &script, 0o755);
+        StandIn { dir }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.path().join("claude")
+    }
+
+    /// What the stand-in logged, as one block for each call.
+    fn calls(&self) -> Vec<Call> {
+        let log = fs::read_to_string(self.dir.path().join("log")).unwrap_or_default();
+        let mut calls: Vec<Call> = Vec::new();
+        for line in log.lines() {
+            if let Some(title) = line.strip_prefix("== ") {
+                calls.push(Call {
+                    title: title.to_owned(),
+                    ..Call::default()
+                });
+                continue;
+            }
+            let call = calls.last_mut().expect("a line before the first call");
+            if let Some(arg) = line.strip_prefix("arg: ") {
+                call.args.push(arg.to_owned());
+            } else if let Some(name) = line.strip_prefix("env: ") {
+                call.env.push(name.to_owned());
+            } else if let Some(home) = line.strip_prefix("HOME=") {
+                call.home = home.to_owned();
+            } else if let Some(cwd) = line.strip_prefix("cwd: ") {
+                call.cwd = cwd.to_owned();
+            } else if let Some(found) = line.strip_prefix("aealp-check: ") {
+                call.aealp_check = found.to_owned();
+            } else if let Some(first) = line.strip_prefix("path-first: ") {
+                call.path_first = first.to_owned();
+            } else if let Some(entry) = line.strip_prefix("  ") {
+                call.listing.push(entry.to_owned());
+            } else if let Some(said) = line.strip_prefix("check: ") {
+                call.check = said.to_owned();
+            }
+        }
+        calls
+    }
+}
+
+/// One call of the stand-in `claude`.
+#[derive(Default, Debug)]
+struct Call {
+    title: String,
+    args: Vec<String>,
+    env: Vec<String>,
+    home: String,
+    cwd: String,
+    aealp_check: String,
+    path_first: String,
+    listing: Vec<String>,
+    check: String,
+}
+
+/// A run of the program: what it is given and what it did.
+struct Case {
+    root: tempfile::TempDir,
+    stand_in: StandIn,
+    tmp: tempfile::TempDir,
+    home: tempfile::TempDir,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    /// The time limit of a trial in seconds. A stand-in that is not made to sleep ends in a fraction
+    /// of a second, and a machine that is busy with the other tests can make that seconds.
+    limit: u64,
+}
+
+impl Case {
+    fn new() -> Case {
+        Case {
+            root: stub_root(),
+            stand_in: StandIn::new(true),
+            tmp: tempfile::tempdir().unwrap(),
+            home: tempfile::tempdir().unwrap(),
+            args: Vec::new(),
+            env: Vec::new(),
+            limit: 30,
+        }
+    }
+
+    fn logged_out() -> Case {
+        Case {
+            stand_in: StandIn::new(false),
+            ..Case::new()
+        }
+    }
+
+    fn env(mut self, name: &str, value: &str) -> Case {
+        self.env.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    fn limit(mut self, seconds: u64) -> Case {
+        self.limit = seconds;
+        self
+    }
+
+    fn arg(mut self, text: &str) -> Case {
+        self.args.push(text.to_owned());
+        self
+    }
+
+    /// The program, started with an environment of its own: a `PATH` of the tools of the system,
+    /// the home and the temporary directory of the case, and the variables of the case.
+    fn command(&self) -> Command {
+        let mut command = Command::new(D6);
+        command
+            .arg("--root")
+            .arg(self.root.path())
+            .arg("--claude")
+            .arg(self.stand_in.path())
+            .arg("--checker")
+            .arg(checker())
+            .args(["--time-limit", &self.limit.to_string()])
+            .args(&self.args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.home.path())
+            .env("TMPDIR", self.tmp.path());
+        for (name, value) in &self.env {
+            command.env(name, value);
+        }
+        command
+    }
+
+    fn run(&self) -> Run {
+        Run::of(self.command().output().unwrap())
+    }
+
+    /// The names of what the run left in its temporary directory.
+    fn left(&self) -> Vec<String> {
+        fs::read_dir(self.tmp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+}
+
+/// What the program printed and its exit code.
+struct Run {
+    code: i32,
+    lines: Vec<String>,
+    stderr: String,
+    text: String,
+}
+
+impl Run {
+    fn of(output: Output) -> Run {
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        Run {
+            code: output.status.code().expect("the program ended by a signal"),
+            lines: text.lines().map(str::to_owned).collect(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            text,
+        }
+    }
+
+    /// The lines after the date line.
+    fn verdicts(&self) -> &[String] {
+        &self.lines[1..]
+    }
+
+    fn last(&self) -> &str {
+        self.lines.last().unwrap()
+    }
+
+    fn report(&self) -> String {
+        format!(
+            "exit {}\nstdout:\n{}stderr:\n{}",
+            self.code, self.text, self.stderr
+        )
+    }
+}
+
+/// The four lines of the installer steps, as the stand-in `install.sh` makes them.
+fn assert_installer_lines(run: &Run) {
+    for (i, line) in run.verdicts().iter().take(4).enumerate() {
+        let prefix = format!("D6 install step {} passes: ", i + 1);
+        assert!(line.starts_with(&prefix), "{}", run.report());
+    }
+}
+
+const PASS_LINES: [&str; 11] = [
+    "skill file sha256: equal in 3 of 3 folders",
+    "trial with the skill 1 of 3: accepted",
+    "trial with the skill 2 of 3: accepted",
+    "trial with the skill 3 of 3: accepted",
+    "with the skill: 3 of 3 accepted",
+    "trial without the skill 1 of 3: refused: missing A2 task ID",
+    "trial without the skill 2 of 3: refused: missing A2 task ID",
+    "trial without the skill 3 of 3: refused: missing A2 task ID",
+    "without the skill: 0 of 3 accepted",
+    "token prefix count: 0",
+    "D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, with the skill 3 of 3 accepted, without the skill 0 of 3 accepted, token prefix count 0",
+];
+
+#[test]
+fn it_passes_when_the_agent_with_the_skill_is_accepted_3_of_3_and_the_one_without_is_not() {
+    let case = Case::new();
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let date = &run.lines[0];
+    assert!(date.len() == 20 && date.ends_with('Z'), "{date}");
+    assert_installer_lines(&run);
+    assert_eq!(
+        run.verdicts().len(),
+        4 + PASS_LINES.len(),
+        "{}",
+        run.report()
+    );
+    assert_eq!(run.verdicts()[4..], PASS_LINES[..]);
+    assert_eq!(run.stderr, "");
+    // One call of `auth status`, and six trials, with the skill before without.
+    let titles: Vec<String> = case.stand_in.calls().into_iter().map(|c| c.title).collect();
+    assert_eq!(
+        titles,
+        [
+            "auth",
+            "trial with 1",
+            "trial with 2",
+            "trial with 3",
+            "trial without 1",
+            "trial without 2",
+            "trial without 3"
+        ]
+    );
+}
+
+#[test]
+fn without_a_login_it_exits_2_and_starts_no_agent() {
+    let case = Case::logged_out();
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_installer_lines(&run);
+    assert_eq!(run.verdicts().len(), 5, "{}", run.report());
+    assert_eq!(run.last(), "unmeasured: not logged in");
+    let calls = case.stand_in.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].args, ["auth", "status"]);
+    assert_eq!(case.left(), Vec::<String>::new());
+}
+
+#[test]
+fn a_claude_that_cannot_be_started_exits_2_with_the_error_of_the_system() {
+    let mut case = Case::new();
+    let missing = case.root.path().join("no-such-claude");
+    case.args = vec!["--claude".into(), missing.to_str().unwrap().into()];
+    let run = case.run();
+    let error = Command::new(&missing).spawn().unwrap_err();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        format!("unmeasured: cannot run claude: {error}")
+    );
+    assert!(run.last().contains("No such file"), "{}", run.last());
+}
+
+#[test]
+fn a_claude_whose_auth_status_prints_no_json_exits_2_and_the_output_is_not_printed() {
+    let case = Case::new().env("STAND_IN_AUTH", "nojson");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "unmeasured: cannot run claude: auth status printed no JSON"
+    );
+    assert!(!run.text.contains("not json"), "{}", run.report());
+    assert_eq!(case.stand_in.calls().len(), 1);
+}
+
+#[test]
+fn the_json_of_the_login_is_never_printed() {
+    // The JSON of a login holds an e-mail address and organisation ids.
+    let case = Case::new();
+    let run = case.run();
+    assert!(!run.text.contains("loggedIn"), "{}", run.report());
+    assert!(!run.stderr.contains("loggedIn"), "{}", run.report());
+    let case = Case::logged_out();
+    let run = case.run();
+    assert!(!run.text.contains("loggedIn"), "{}", run.report());
+}
+
+/// A trial that does not complete, with the line that says why.
+const INCOMPLETE: [(&str, &str); 4] = [
+    ("error", "agent error"),
+    ("exit", "exit status"),
+    ("nojson", "no JSON"),
+    ("sleep", "time limit"),
+];
+
+#[test]
+fn a_trial_with_the_skill_that_does_not_complete_exits_2_and_says_why() {
+    for (fault, reason) in INCOMPLETE {
+        let case = Case::new().env("STAND_IN_FAULT_WITH", fault);
+        let case = if fault == "sleep" {
+            case.limit(3)
+        } else {
+            case
+        };
+        let run = case.run();
+        assert_eq!(run.code, 2, "{fault}: {}", run.report());
+        assert_eq!(
+            run.last(),
+            format!("unmeasured: trial with 1 did not complete: {reason}"),
+            "{fault}"
+        );
+        // The run stops at the first trial, and never prints what the agent printed.
+        assert_eq!(case.stand_in.calls().len(), 2, "{fault}");
+        assert!(
+            !run.text.contains("agent-said-this") && !run.stderr.contains("agent-said-this"),
+            "{fault}: {}",
+            run.report()
+        );
+        assert_eq!(case.left(), Vec::<String>::new(), "{fault}");
+    }
+}
+
+#[test]
+fn a_trial_without_the_skill_that_does_not_complete_exits_2_and_says_why() {
+    for (fault, reason) in INCOMPLETE {
+        // The three trials with the skill run before the one that sleeps, each within the limit.
+        let case = Case::new().env("STAND_IN_FAULT_WITHOUT", fault);
+        let case = if fault == "sleep" {
+            case.limit(10)
+        } else {
+            case
+        };
+        let run = case.run();
+        assert_eq!(run.code, 2, "{fault}: {}", run.report());
+        assert_eq!(
+            run.last(),
+            format!("unmeasured: trial without 1 did not complete: {reason}"),
+            "{fault}"
+        );
+        assert!(
+            run.text.contains("with the skill: 3 of 3 accepted"),
+            "{fault}: {}",
+            run.report()
+        );
+        assert_eq!(case.stand_in.calls().len(), 5, "{fault}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{fault}");
+    }
+}
+
+#[test]
+fn a_skill_file_that_differs_from_the_file_install_sh_wrote_exits_1() {
+    for n in [1, 2, 3] {
+        let case = Case::new().env("STAND_IN_TAMPER_WITH", &n.to_string());
+        let run = case.run();
+        assert_eq!(run.code, 1, "{n}: {}", run.report());
+        assert_eq!(
+            run.last(),
+            format!("D6 fails: the skill file in trial folder {n} differs from the file install.sh wrote"),
+            "{n}"
+        );
+        // The trials after it are not run.
+        assert_eq!(case.stand_in.calls().len(), 1 + n, "{n}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{n}");
+    }
+}
+
+#[test]
+fn a_trial_with_the_skill_that_is_refused_exits_1_and_says_how_many_were_accepted() {
+    let case = Case::new().env("STAND_IN_REFUSE_WITH", "2");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    assert!(
+        run.verdicts()
+            .contains(&"trial with the skill 2 of 3: refused: missing A2 task ID".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert!(run
+        .verdicts()
+        .contains(&"with the skill: 2 of 3 accepted".to_owned()));
+    assert_eq!(run.last(), "D6 fails: with the skill 2 of 3 accepted");
+    assert!(!run.text.contains("D6 passes"), "{}", run.report());
+}
+
+#[test]
+fn a_trial_that_leaves_no_task_is_a_refused_task() {
+    let case = Case::new().env("STAND_IN_FAULT_WITH", "notask");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    assert!(
+        run.verdicts()
+            .contains(&"trial with the skill 1 of 3: refused: no task.json was written".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert_eq!(run.last(), "D6 fails: with the skill 0 of 3 accepted");
+}
+
+#[test]
+fn a_run_without_the_skill_that_is_accepted_3_of_3_measures_nothing_and_exits_2() {
+    let case = Case::new().env("STAND_IN_WITHOUT_ACCEPTED", "3");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert!(
+        run.verdicts()
+            .contains(&"without the skill: 3 of 3 accepted".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert_eq!(
+        run.last(),
+        "unmeasured: the run without the skill was accepted 3 of 3, so it does not measure the skill"
+    );
+    assert!(!run.text.contains("D6 passes"), "{}", run.report());
+}
+
+#[test]
+fn a_run_without_the_skill_that_is_accepted_2_of_3_passes() {
+    let case = Case::new().env("STAND_IN_WITHOUT_ACCEPTED", "2");
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    assert!(
+        run.verdicts()
+            .contains(&"trial without the skill 2 of 3: accepted".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert!(
+        run.verdicts()
+            .contains(&"trial without the skill 3 of 3: refused: missing A2 task ID".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert_eq!(
+        run.last(),
+        "D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, with the skill 3 of 3 accepted, without the skill 2 of 3 accepted, token prefix count 0"
+    );
+}
+
+#[test]
+fn a_run_without_the_skill_that_is_accepted_0_of_3_passes() {
+    let case = Case::new().env("STAND_IN_WITHOUT_ACCEPTED", "0");
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, with the skill 3 of 3 accepted, without the skill 0 of 3 accepted, token prefix count 0"
+    );
+}
+
+#[test]
+fn a_trial_with_the_skill_that_is_refused_outranks_a_run_without_it_that_is_accepted_3_of_3() {
+    let case = Case::new()
+        .env("STAND_IN_REFUSE_WITH", "1")
+        .env("STAND_IN_WITHOUT_ACCEPTED", "3");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    assert_eq!(run.last(), "D6 fails: with the skill 2 of 3 accepted");
+}
+
+#[test]
+fn a_token_prefix_in_what_claude_printed_exits_1_and_the_output_is_not_printed() {
+    // One prefix in each of the six trials, on the stream that the fault names or in the task.
+    for fault in ["token-out", "token-err", "token-task"] {
+        let case = Case::new()
+            .env("STAND_IN_FAULT_WITH", fault)
+            .env("STAND_IN_FAULT_WITHOUT", fault);
+        let run = case.run();
+        assert_eq!(run.code, 1, "{fault}: {}", run.report());
+        let lines = run.verdicts();
+        assert_eq!(
+            lines[lines.len() - 2..],
+            [
+                "token prefix count: 6",
+                "D6 fails: the output of a trial holds a token prefix"
+            ],
+            "{fault}: {}",
+            run.report()
+        );
+        assert!(
+            !run.text.contains("sk-ant-") && !run.stderr.contains("sk-ant-"),
+            "{fault}: {}",
+            run.report()
+        );
+        assert!(!run.text.contains("D6 passes"), "{fault}");
+    }
+}
+
+#[test]
+fn a_token_prefix_in_the_output_of_the_login_is_counted() {
+    let case = Case::new().env("STAND_IN_AUTH", "token");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "token prefix count: 1",
+            "D6 fails: the output of a trial holds a token prefix"
+        ],
+        "{}",
+        run.report()
+    );
+    assert!(!run.text.contains("sk-ant-"), "{}", run.report());
+}
+
+#[test]
+fn a_token_prefix_is_a_failure_even_when_a_trial_after_it_does_not_complete() {
+    let case = Case::new()
+        .env("STAND_IN_FAULT_WITH", "token-out")
+        .env("STAND_IN_FAULT_WITHOUT", "nojson");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(
+        lines[lines.len() - 3..],
+        [
+            "unmeasured: trial without 1 did not complete: no JSON",
+            "token prefix count: 3",
+            "D6 fails: the output of a trial holds a token prefix"
+        ],
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
+fn the_arguments_of_a_trial_are_the_prompt_the_json_format_the_project_settings_and_the_tools() {
+    let case = Case::new();
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let calls = case.stand_in.calls();
+    assert_eq!(calls[0].args, ["auth", "status"]);
+    let mut files: Vec<PathBuf> = fs::read_dir(repo().join("trials/prompts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    let prompts: Vec<String> = files
+        .iter()
+        .map(|file| fs::read_to_string(file).unwrap())
+        .collect();
+    assert_eq!(prompts.len(), 3);
+    for (i, call) in calls[1..].iter().enumerate() {
+        let prompt = prompts[i % 3].trim_end();
+        assert_eq!(
+            call.args,
+            [
+                "-p",
+                prompt,
+                "--output-format",
+                "json",
+                "--setting-sources",
+                "project",
+                "--max-turns",
+                "12",
+                "--allowedTools",
+                "Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*)",
+                "--disallowedTools",
+                "WebFetch,WebSearch"
+            ],
+            "{}",
+            call.title
+        );
+    }
+    for call in &calls {
+        for arg in &call.args {
+            assert!(!arg.contains("dangerously-skip-permissions"), "{arg}");
+            assert!(!arg.contains("permission-mode"), "{arg}");
+            assert!(!arg.contains("setup-token"), "{arg}");
+        }
+    }
+}
+
+/// The variables that the program must not pass on, and others that it must.
+const REMOVED: [&str; 8] = [
+    "CLAUDE_CONFIG_DIR",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_",
+    "CLAUDE_EFFORT",
+];
+const KEPT: [&str; 4] = [
+    "CLAUDECODE",
+    "CLAUDE_CODES_KEPT",
+    "ANTHROPIC_BASE_URL",
+    "TZ",
+];
+
+#[test]
+fn a_claude_process_does_not_inherit_the_login_variables_and_keeps_the_rest() {
+    let mut case = Case::new();
+    for name in REMOVED.iter().chain(KEPT.iter()) {
+        case = case.env(name, "a-value");
+    }
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let calls = case.stand_in.calls();
+    assert_eq!(calls.len(), 7);
+    for call in &calls {
+        for name in REMOVED {
+            assert!(
+                !call.env.iter().any(|set| set == name),
+                "{} holds {name}: {:?}",
+                call.title,
+                call.env
+            );
+        }
+        for name in KEPT.iter().chain(["HOME", "PATH", "TMPDIR"].iter()) {
+            assert!(
+                call.env.iter().any(|set| set == name),
+                "{} lacks {name}: {:?}",
+                call.title,
+                call.env
+            );
+        }
+    }
+}
+
+#[test]
+fn a_claude_process_has_the_home_of_the_caller() {
+    let case = Case::new();
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let home = case.home.path().to_str().unwrap();
+    for call in case.stand_in.calls() {
+        assert_eq!(call.home, home, "{}", call.title);
+    }
+}
+
+#[test]
+fn a_trial_folder_with_the_skill_holds_the_skill_and_one_without_holds_nothing() {
+    let case = Case::new();
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let calls = case.stand_in.calls();
+    let with_the_skill = [
+        ".",
+        "./.claude",
+        "./.claude/skills",
+        "./.claude/skills/aealp",
+        "./.claude/skills/aealp/SKILL.md",
+        "./.claude/skills/aealp/refs",
+        "./.claude/skills/aealp/refs/note.txt",
+    ];
+    for call in &calls[1..4] {
+        assert_eq!(call.listing, with_the_skill, "{}", call.title);
+    }
+    for call in &calls[4..] {
+        assert_eq!(call.listing, ["."], "{}", call.title);
+    }
+}
+
+#[test]
+fn each_trial_has_a_folder_of_its_own_below_the_temporary_directory_and_it_is_removed() {
+    let case = Case::new();
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let tmp = fs::canonicalize(case.tmp.path()).unwrap();
+    let mut folders: Vec<String> = Vec::new();
+    for call in case.stand_in.calls().iter().skip(1) {
+        let cwd = PathBuf::from(&call.cwd);
+        assert_eq!(cwd.parent(), Some(tmp.as_path()), "{}", call.title);
+        folders.push(call.cwd.clone());
+    }
+    folders.sort();
+    folders.dedup();
+    assert_eq!(folders.len(), 6);
+    assert_eq!(case.left(), Vec::<String>::new());
+}
+
+#[test]
+fn the_folders_are_removed_whether_the_run_passes_fails_or_cannot_measure() {
+    for case in [
+        Case::new().env("STAND_IN_REFUSE_WITH", "1"),
+        Case::new().env("STAND_IN_FAULT_WITH", "error"),
+        Case::new().env("STAND_IN_TAMPER_WITH", "2"),
+        Case::new().env("STAND_IN_WITHOUT_ACCEPTED", "3"),
+        Case::new().env("STUB_FAULT", "no-work"),
+    ] {
+        let run = case.run();
+        assert_ne!(run.code, 0, "{}", run.report());
+        assert_eq!(case.left(), Vec::<String>::new(), "{}", run.report());
+    }
+}
+
+#[test]
+fn a_trial_with_the_skill_has_the_checker_first_on_its_path_and_one_without_has_none() {
+    let case = Case::new();
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    let calls = case.stand_in.calls();
+    for call in &calls[1..4] {
+        let found = PathBuf::from(&call.aealp_check);
+        assert_eq!(found.file_name().unwrap(), "aealp-check", "{}", call.title);
+        assert_eq!(
+            call.path_first,
+            found.parent().unwrap().to_str().unwrap(),
+            "{}",
+            call.title
+        );
+        assert!(
+            found.starts_with(case.tmp.path()),
+            "{}: {}",
+            call.title,
+            call.aealp_check
+        );
+        // The program on the path is the checker, and it accepts what the agent wrote.
+        assert_eq!(call.check, "accepted", "{}", call.title);
+    }
+    for call in &calls[4..] {
+        assert_eq!(call.aealp_check, "none", "{}", call.title);
+        assert_eq!(call.path_first, "/usr/bin", "{}", call.title);
+        assert_eq!(call.check, "", "{}", call.title);
+    }
+}
+
+#[test]
+fn an_installer_step_that_fails_exits_1_before_any_agent_is_started() {
+    let case = Case::new().env("STUB_FAULT", "no-work");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(lines.len(), 2, "{}", run.report());
+    assert!(
+        lines[0].starts_with("D6 install step 1 fails: "),
+        "{}",
+        lines[0]
+    );
+    assert_eq!(lines[1], "D6 fails: installer step 1 did not pass");
+    assert!(case.stand_in.calls().is_empty());
+}
+
+#[test]
+fn an_installer_that_cannot_be_measured_exits_2_before_any_agent_is_started() {
+    let case = Case::new();
+    fs::remove_file(case.root.path().join("install.sh")).unwrap();
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(run.verdicts().len(), 1, "{}", run.report());
+    assert!(
+        run.last().starts_with("unmeasured: cannot read "),
+        "{}",
+        run.last()
+    );
+    assert!(case.stand_in.calls().is_empty());
+}
+
+#[test]
+fn prompts_that_are_not_three_files_are_unmeasured_and_no_trial_is_started() {
+    let case = Case::new();
+    fs::remove_file(
+        case.root
+            .path()
+            .join("trials/prompts/03-pallet-label-template.txt"),
+    )
+    .unwrap();
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "unmeasured: trials/prompts holds 2 files, not 3"
+    );
+    assert_eq!(case.stand_in.calls().len(), 1);
+
+    let case = Case::new();
+    fs::remove_dir_all(case.root.path().join("trials")).unwrap();
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert!(
+        run.last()
+            .starts_with("unmeasured: cannot read trials/prompts: "),
+        "{}",
+        run.last()
+    );
+
+    let case = Case::new();
+    fs::write(
+        case.root
+            .path()
+            .join("trials/prompts/01-installation-chapter.txt"),
+        "\n",
+    )
+    .unwrap();
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert!(
+        run.last().ends_with("01-installation-chapter.txt is empty"),
+        "{}",
+        run.last()
+    );
+    assert_eq!(case.stand_in.calls().len(), 1);
+}
+
+#[test]
+fn a_skill_that_install_sh_does_not_write_for_the_trials_is_unmeasured_and_no_trial_is_started() {
+    for (fault, reason) in [
+        (
+            "exit-code",
+            "unmeasured: install.sh did not exit 0 for the skill of the trials: it exited 3"
+                .to_owned(),
+        ),
+        (
+            "no-skill",
+            "unmeasured: cannot read the skill that install.sh wrote to ".to_owned(),
+        ),
+        (
+            "empty",
+            "unmeasured: install.sh wrote no file to ".to_owned(),
+        ),
+        (
+            "link",
+            "unmeasured: cannot read the skill that install.sh wrote to ".to_owned(),
+        ),
+    ] {
+        let case = Case::new().env("STUB_FAULT_SKILL", fault);
+        let run = case.run();
+        assert_eq!(run.code, 2, "{fault}: {}", run.report());
+        assert!(run.last().starts_with(&reason), "{fault}: {}", run.last());
+        // The installer steps passed, and the login was read, and nothing else was started.
+        assert_installer_lines(&run);
+        assert_eq!(case.stand_in.calls().len(), 1, "{fault}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{fault}");
+    }
+    let case = Case::new().env("STUB_FAULT_SKILL", "link");
+    assert!(case.run().last().contains("neither a file nor a directory"));
+}
+
+#[test]
+fn a_checker_that_cannot_be_copied_is_unmeasured_and_no_trial_is_started() {
+    let mut case = Case::new();
+    let missing = case.root.path().join("no-such-checker");
+    case.args = vec!["--checker".into(), missing.to_str().unwrap().into()];
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert!(
+        run.last()
+            .starts_with("unmeasured: cannot copy the checker ")
+            && run.last().contains("no-such-checker"),
+        "{}",
+        run.last()
+    );
+    assert_eq!(case.stand_in.calls().len(), 1);
+    assert_eq!(case.left(), Vec::<String>::new());
+}
+
+#[test]
+fn a_prompt_that_cannot_be_read_as_text_is_unmeasured() {
+    let case = Case::new();
+    fs::write(
+        case.root
+            .path()
+            .join("trials/prompts/02-backup-script-review.txt"),
+        b"\xff\xfe",
+    )
+    .unwrap();
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert!(
+        run.last()
+            .ends_with("02-backup-script-review.txt is not UTF-8"),
+        "{}",
+        run.last()
+    );
+
+    let case = Case::new();
+    fs::create_dir(case.root.path().join("trials/prompts/04-directory")).unwrap();
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert!(
+        run.last().ends_with("04-directory is not a file"),
+        "{}",
+        run.last()
+    );
+    assert_eq!(case.stand_in.calls().len(), 1);
+}
+
+#[test]
+fn an_unknown_argument_is_unmeasured_and_the_date_line_comes_first() {
+    let case = Case::new().arg("--bogus");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(run.lines.len(), 2, "{}", run.report());
+    assert!(run.lines[0].ends_with('Z'), "{}", run.lines[0]);
+    assert!(
+        run.lines[1]
+            .starts_with("unmeasured: unknown argument \"--bogus\"; the options are --root"),
+        "{}",
+        run.lines[1]
+    );
+    assert!(case.stand_in.calls().is_empty());
+}
+
+#[test]
+fn what_an_agent_wrote_cannot_make_a_line_of_its_own() {
+    // The line of a refused trial is the first refused line of the checker, with its control
+    // characters written out. The checker prints nothing but lines of its own, so the stand-in
+    // checker prints one that holds a carriage return and an escape.
+    let case = Case::new();
+    let fake = case.stand_in.dir.path().join("checker");
+    write(
+        &fake,
+        "#!/bin/sh\nprintf 'refused: missing X\\r\\033[31m\\nD6 passes: forged\\n'\nexit 1\n",
+        0o755,
+    );
+    let mut case = case;
+    case.args = vec!["--checker".into(), fake.to_str().unwrap().into()];
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    assert!(
+        run.verdicts()
+            .contains(&"trial with the skill 1 of 3: refused: missing X\\r\\x1b[31m".to_owned()),
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text.lines().any(|line| line.starts_with("D6 passes")),
+        "{}",
+        run.report()
+    );
+    assert!(run
+        .text
+        .lines()
+        .all(|line| !line.chars().any(char::is_control)));
+}
+
+#[test]
+fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_built_checker() {
+    let _building = building();
+    let stand_in = StandIn::new(true);
+    let tmp = tempfile::tempdir().unwrap();
+    let output = Command::new(D6)
+        .arg("--root")
+        .arg(repo())
+        .arg("--claude")
+        .arg(stand_in.path())
+        .args(["--time-limit", "60"])
+        .env("TMPDIR", tmp.path())
+        .output()
+        .unwrap();
+    let run = Run::of(output);
+    assert_eq!(run.code, 0, "{}", run.report());
+    assert_installer_lines(&run);
+    assert_eq!(run.verdicts()[4..], PASS_LINES[..]);
+    let calls = stand_in.calls();
+    assert_eq!(calls.len(), 7);
+    // The agent with the skill ran the checker that the program built on what it wrote, and its
+    // folder held the one file of the skill of this repository.
+    for call in &calls[1..4] {
+        assert_eq!(call.check, "accepted", "{}", call.title);
+        assert_eq!(
+            call.listing,
+            [
+                ".",
+                "./.claude",
+                "./.claude/skills",
+                "./.claude/skills/aealp",
+                "./.claude/skills/aealp/SKILL.md"
+            ],
+            "{}",
+            call.title
+        );
+    }
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
