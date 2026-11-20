@@ -111,6 +111,8 @@ pub struct Options {
     pub time_limit: Duration,
     /// The time that each run of the checker may take. No argument sets it.
     pub checker_limit: Duration,
+    /// The time that `claude auth status` may take. No argument sets it.
+    pub login_limit: Duration,
 }
 
 /// The repository root and the options of the arguments: `--root <dir>`, `--claude <path>`,
@@ -175,6 +177,7 @@ pub fn arguments(args: Vec<OsString>) -> Result<(PathBuf, Options), String> {
             checker,
             time_limit: time_limit.unwrap_or(DEFAULT_TIME_LIMIT),
             checker_limit: SHORT_LIMIT,
+            login_limit: SHORT_LIMIT,
         },
     ))
 }
@@ -553,10 +556,10 @@ fn failed_step(lines: &[String]) -> Option<u32> {
 }
 
 /// What the checker said about a task, or why it said nothing that is a judgement. Exit 0 with the
-/// line `accepted` is an acceptance. Exit 1 with a line `refused: <reason>` is a refusal, and its
-/// reason is the first such line without its first word. Every other result is no judgement: exit 2
-/// (the checker judged nothing), a crash, a signal, exit 0 without `accepted` and exit 1 without a
-/// refusal.
+/// line `accepted` and no other output is an acceptance. Exit 1 with a line `refused: <reason>` is a
+/// refusal, and its reason is the first such line without its first word. Every other result is no
+/// judgement: exit 2 (the checker judged nothing), a crash, a signal, exit 0 without `accepted`, exit
+/// 0 with `accepted` and other output, and exit 1 without a refusal.
 fn judgement(code: Option<i32>, stdout: &str) -> Result<Verdict, String> {
     let refusal = stdout
         .lines()
@@ -569,6 +572,7 @@ fn judgement(code: Option<i32>, stdout: &str) -> Result<Verdict, String> {
             Err("it exited 1 and printed accepted as well as a refusal".to_owned())
         }
         (Some(1), Some(reason)) => Ok(Verdict::Refused(reason.to_owned())),
+        (Some(0), _) if accepted => Err("it exited 0 and printed more than accepted".to_owned()),
         (Some(0), _) => Err("it exited 0 and did not print accepted".to_owned()),
         (Some(1), None) => Err("it exited 1 and printed no refusal".to_owned()),
         (Some(code), _) => Err(format!("it exited {code}, which is no judgement")),
@@ -662,7 +666,7 @@ impl Run<'_> {
     fn login(&mut self) -> Result<(), Stop> {
         let mut command = claude_command(&self.options.claude);
         command.args(["auth", "status"]);
-        let ran = match self.spawn(&mut command, SHORT_LIMIT) {
+        let ran = match self.spawn(&mut command, self.options.login_limit) {
             Ok(ran) => ran,
             Err(e) => return unmeasured(format!("cannot run claude: {e}")),
         };
@@ -1516,7 +1520,12 @@ mod tests {
             (
                 Some(0),
                 "accepted\nrefused: x\n",
-                "it exited 0 and did not print accepted",
+                "it exited 0 and printed more than accepted",
+            ),
+            (
+                Some(0),
+                "note\naccepted\n",
+                "it exited 0 and printed more than accepted",
             ),
             (Some(1), "refused: \n", "it exited 1 and printed no refusal"),
             (Some(1), "", "it exited 1 and printed no refusal"),
@@ -1547,6 +1556,7 @@ mod tests {
             checker: None,
             time_limit: Duration::from_secs(30),
             checker_limit: Duration::from_secs(30),
+            login_limit: Duration::from_secs(30),
         }
     }
 
@@ -1612,6 +1622,10 @@ mod tests {
             ),
             ("exit 0", "it exited 0 and did not print accepted"),
             (
+                "echo note; echo accepted; exit 0",
+                "it exited 0 and printed more than accepted",
+            ),
+            (
                 "echo accepted >&2; exit 0",
                 "it exited 0 and did not print accepted",
             ),
@@ -1658,6 +1672,40 @@ mod tests {
         };
         assert_eq!(reason, "cannot run the checker: it did not end");
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_login_that_does_not_end_within_its_time_limit_is_unmeasured_and_starts_no_agent() {
+        let scratch = Scratch::new().unwrap();
+        let log = scratch.path().join("log");
+        let claude = script(
+            scratch.path(),
+            "claude",
+            &format!("echo \"$@\" >>'{}'; exec sleep 30", log.display()),
+        );
+        let mut options = options(claude.to_str().unwrap());
+        options.login_limit = Duration::from_secs(1);
+        let mut run = Run {
+            options: &options,
+            lines: Vec::new(),
+            tokens: 0,
+        };
+        let started = Instant::now();
+        let Err(Stop::Unmeasured(reason)) = run.login() else {
+            panic!("a login that does not end is unmeasured");
+        };
+        assert_eq!(reason, "cannot run claude: auth status did not end");
+        assert!(started.elapsed() < Duration::from_secs(20));
+        // The limit can end the stand-in before its first line, so the log can be empty.
+        let calls = fs::read_to_string(&log).unwrap_or_default();
+        assert!(calls.lines().all(|call| call == "auth status"), "{calls:?}");
+    }
+
+    #[test]
+    fn the_login_and_the_checker_each_have_a_minute_and_no_argument_changes_it() {
+        let (_, options) = arguments(Vec::new()).unwrap();
+        assert_eq!(options.login_limit, Duration::from_secs(60));
+        assert_eq!(options.checker_limit, Duration::from_secs(60));
     }
 
     #[test]
