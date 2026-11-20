@@ -1293,6 +1293,25 @@ mod tests {
     }
 
     #[test]
+    fn a_process_that_leaves_a_child_holding_its_pipes_is_read_for_the_grace_and_no_longer() {
+        // The shell ends at once, and the `sleep` that it started holds the write end of both pipes for
+        // 15 seconds, so neither reader sees the end of its pipe. Each `finish` waits `GRACE`.
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 15 & echo started"]);
+        let began = Instant::now();
+        let ran = run_limited(&mut command, Duration::from_secs(60)).unwrap();
+        let took = began.elapsed();
+        assert!(
+            matches!(ran.how, How::Exited(status) if status.success()),
+            "{:?}",
+            ran.how
+        );
+        assert_eq!(ran.stdout, b"started\n");
+        assert!(took >= GRACE, "{took:?}");
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+
+    #[test]
     fn a_process_that_cannot_be_started_is_an_error_and_has_its_input_closed() {
         let mut command = Command::new("/nonexistent/d6-trials");
         assert_eq!(
