@@ -1,0 +1,61 @@
+{
+  "protocol_version": "0.1",
+  "record_id": "rec-a-0001",
+  "task_id": "task-0001",
+  "intended_outcome": "The changelog lists every change merged for release 0.4.",
+  "policy_authority": {
+    "party_id": "party-release-owner",
+    "capacity": "owner"
+  },
+  "recipient": {
+    "party_id": "agent-writer-1"
+  },
+  "delegated_scope": {
+    "description": "Edit the changelog of the repository docs-site.",
+    "may_change": "CHANGELOG.md"
+  },
+  "policy": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "requirements": [
+    {
+      "requirement_id": "req-1",
+      "text": "Every pull request merged for the release appears once.",
+      "scope": "The entries for release 0.4 in CHANGELOG.md",
+      "mandatory": true,
+      "reference": "policy-release-notes, rule 1",
+      "verification": "The list of merged pull requests used as input, compared with the entries of CHANGELOG.md",
+      "enforcement": {
+        "kind": "deterministic",
+        "control": "changelog-coverage-check in the release pipeline"
+      }
+    },
+    {
+      "requirement_id": "req-2",
+      "text": "No entry names a change that was not merged.",
+      "scope": "The entries for release 0.4 in CHANGELOG.md",
+      "mandatory": true,
+      "reference": "policy-release-notes, rule 2",
+      "verification": "A diff of CHANGELOG.md read against the merged pull requests",
+      "enforcement": {
+        "kind": "narrative"
+      }
+    }
+  ],
+  "expected_evidence": [
+    {
+      "description": "The list of merged pull requests used as input.",
+      "requirement_ids": [
+        "req-1"
+      ]
+    },
+    {
+      "description": "A diff of CHANGELOG.md.",
+      "requirement_ids": [
+        "req-1",
+        "req-2"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/recipient/party_id",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A4 recipient: party",
+  "reason": "expected string"
+}

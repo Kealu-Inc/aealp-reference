@@ -1,0 +1,629 @@
+//! Which value-level constraint of the schemas each case of the corpus pins.
+//!
+//! D2 tests that an item is present and not empty. A constraint on a value that is present, such
+//! as its type, an enumeration, a constant, a pattern, a minimum length or a format, is tested by
+//! a record that holds a wrong value. This module measures which of those constraints a case of
+//! the corpus tests, by mutation: a class is one change to the schemas, and a case pins the class
+//! when the lines that the validator prints for the case differ between the schemas and the
+//! mutant, which is what D3 compares.
+//!
+//! The classes are:
+//!
+//! - the deletion of one keyword of [`KEYWORDS`] from a schema, written
+//!   `<schema>:<pointer of the keyword in the schema file>`, for example
+//!   `A:/$defs/identifier/pattern`. A `$ref` is such a keyword: with it deleted, a field is no
+//!   longer held to the definition that it names, and each field that names `$defs/identifier` or
+//!   `$defs/text` has a class of its own, apart from the classes of the keywords of the
+//!   definition;
+//! - the removal of one value from an `enum` that has more than one, written
+//!   `<schema>:<pointer of the enum> without <value>`.
+//!
+//! `<schema>` is `A`, `B` or `C`, the schema file that is changed. A mutant of A changes the
+//! records of C too, as the schema of C takes in the schema of A.
+//!
+//! The cases are `examples/<exchange>/accepted/*.json`, `refused/*.json` and `changed/*.json`.
+//! Exchange B has the first two, and its cases are the ones that D2 reads. The list that the tests
+//! read, `checks/constraint-pins.json`, names for each class the cases that pin it, or says that
+//! none of the cases of exchanges A and C does and why: D3 reads those two exchanges.
+//!
+//! A class survives D2 when D2 would not fail with the mutant in place: every accepted example is
+//! still accepted, and every refused example is still refused, for the item that its expect file
+//! names and no other.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use aealp_check::{Checker, Exchange, Names};
+use serde_json::Value;
+
+/// The keywords whose deletion is a class.
+pub const KEYWORDS: [&str; 8] = [
+    "$ref",
+    "type",
+    "enum",
+    "const",
+    "pattern",
+    "minLength",
+    "minItems",
+    "format",
+];
+
+/// The path of the list under the repository root.
+pub const FILE: &str = "checks/constraint-pins.json";
+
+/// The directories of an exchange that hold cases.
+const DIRS: [&str; 3] = ["accepted", "refused", "changed"];
+
+/// What a class changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mutation {
+    /// The keyword is deleted.
+    Delete,
+    /// One value is removed from an `enum`.
+    DropEnumValue(Value),
+}
+
+/// One change to the schemas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Class {
+    /// `<schema>:<pointer>`, with ` without <value>` for an enumeration value.
+    pub id: String,
+    /// The schema file that the class changes.
+    pub schema: Exchange,
+    /// The JSON pointer of the keyword in that file.
+    pub pointer: String,
+    pub mutation: Mutation,
+}
+
+/// A record of the corpus.
+#[derive(Debug, Clone)]
+pub struct Case {
+    /// The path under the repository root, as D3 prints it.
+    pub path: String,
+    pub exchange: Exchange,
+    /// `accepted`, `refused` or `changed`.
+    pub dir: &'static str,
+    pub record: Value,
+    /// For a refused case, the pointer that its expect file names.
+    pub expect_pointer: Option<String>,
+}
+
+/// A class and the cases that pin it.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub class: Class,
+    /// Every case whose printed lines differ under the mutant, accepted, refused and changed ones,
+    /// of every exchange, in the order of the paths.
+    pub pinned_by: Vec<String>,
+    /// Whether D2 would still pass with the mutant in place.
+    pub survives_d2: bool,
+}
+
+impl Row {
+    /// The cases of exchanges A and C that pin the class: the ones that D3 reads.
+    pub fn pinned_by_d3(&self) -> Vec<&str> {
+        self.pinned_by
+            .iter()
+            .filter(|path| {
+                path.starts_with("examples/exchange-a/") || path.starts_with("examples/exchange-c/")
+            })
+            .map(String::as_str)
+            .collect()
+    }
+}
+
+/// What `checks/constraint-pins.json` says of one class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declared {
+    /// Whether D2 would still pass with the mutant in place.
+    pub survives_d2: bool,
+    /// The cases that pin the class, or `None`.
+    pub pinned_by: Option<Vec<String>>,
+    /// Why no case of exchanges A and C pins the class, or `None`.
+    pub unpinned: Option<String>,
+}
+
+fn escape(token: &str) -> String {
+    token.replace('~', "~0").replace('/', "~1")
+}
+
+/// The pointers of the keywords of [`KEYWORDS`] in a schema, in the order of the keys of each object.
+fn keyword_sites(node: &Value, pointer: &str, out: &mut Vec<String>) {
+    match node {
+        Value::Object(map) => {
+            for (key, value) in map {
+                let at = format!("{pointer}/{}", escape(key));
+                if KEYWORDS.contains(&key.as_str()) {
+                    out.push(at.clone());
+                }
+                match key.as_str() {
+                    // Data, not schemas.
+                    "const" | "enum" | "default" | "examples" => {}
+                    // The keys of these maps are names, not keywords.
+                    "properties" | "patternProperties" | "dependentSchemas" | "$defs"
+                    | "definitions" => {
+                        if let Value::Object(entries) = value {
+                            for (name, entry) in entries {
+                                keyword_sites(entry, &format!("{at}/{}", escape(name)), out);
+                            }
+                        }
+                    }
+                    _ => keyword_sites(value, &at, out),
+                }
+            }
+        }
+        Value::Array(list) => {
+            for (index, entry) in list.iter().enumerate() {
+                keyword_sites(entry, &format!("{pointer}/{index}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every class of the three schemas, in the order of the schemas, and in each schema in the order
+/// of the keys of each object.
+fn classes(docs: &[(Exchange, Value)]) -> Vec<Class> {
+    let mut out = Vec::new();
+    for (schema, doc) in docs {
+        let mut sites = Vec::new();
+        keyword_sites(doc, "", &mut sites);
+        for pointer in sites {
+            let letter = schema.letter();
+            out.push(Class {
+                id: format!("{letter}:{pointer}"),
+                schema: *schema,
+                pointer: pointer.clone(),
+                mutation: Mutation::Delete,
+            });
+            if pointer.ends_with("/enum") {
+                let values = doc.pointer(&pointer).and_then(Value::as_array);
+                if let Some(values) = values.filter(|values| values.len() > 1) {
+                    for value in values {
+                        out.push(Class {
+                            id: format!("{letter}:{pointer} without {value}"),
+                            schema: *schema,
+                            pointer: pointer.clone(),
+                            mutation: Mutation::DropEnumValue(value.clone()),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn mutate(doc: &Value, class: &Class) -> Result<Value, String> {
+    let mut doc = doc.clone();
+    let split = class
+        .pointer
+        .rfind('/')
+        .ok_or("a keyword pointer has a /")?;
+    let (parent, key) = (&class.pointer[..split], &class.pointer[split + 1..]);
+    let key = key.replace("~1", "/").replace("~0", "~");
+    let parent = doc
+        .pointer_mut(parent)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| format!("{}: the schema has no object at {parent}", class.id))?;
+    match &class.mutation {
+        Mutation::Delete => {
+            parent
+                .remove(&key)
+                .ok_or_else(|| format!("{}: the schema has no keyword {key}", class.id))?;
+        }
+        Mutation::DropEnumValue(value) => {
+            let list = parent
+                .get_mut(&key)
+                .and_then(Value::as_array_mut)
+                .ok_or_else(|| format!("{}: {key} is not a list", class.id))?;
+            list.retain(|entry| entry != value);
+        }
+    }
+    Ok(doc)
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))
+}
+
+/// The cases under `examples/`: for each exchange, the `<name>.json` files of the directories that
+/// exist (a name that ends in `.expect.json` is an expect file).
+pub fn load_cases(root: &Path) -> Result<Vec<Case>, String> {
+    let mut cases = Vec::new();
+    for exchange in Exchange::ALL {
+        for dir in DIRS {
+            let rel = format!("examples/{}/{dir}", exchange.example_dir());
+            let path = root.join(&rel);
+            let entries = match fs::read_dir(&path) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(format!("cannot read {rel}: {e}")),
+            };
+            let mut names = Vec::new();
+            for entry in entries {
+                let entry = entry.map_err(|e| format!("cannot read {rel}: {e}"))?;
+                if let Some(name) = entry.file_name().to_str() {
+                    if name.ends_with(".json") && !name.ends_with(".expect.json") {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+            names.sort();
+            for name in names {
+                let record = read_json(&path.join(&name))?;
+                let expect_pointer = if dir == "refused" {
+                    let sidecar = format!(
+                        "{}.expect.json",
+                        name.strip_suffix(".json").unwrap_or(&name)
+                    );
+                    read_json(&path.join(sidecar))?
+                        .get("pointer")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                } else {
+                    None
+                };
+                cases.push(Case {
+                    path: format!("{rel}/{name}"),
+                    exchange,
+                    dir,
+                    record,
+                    expect_pointer,
+                });
+            }
+        }
+    }
+    Ok(cases)
+}
+
+/// The lines that the `aealp-check` binary prints for the record, in the checker `checker`.
+fn printed(checker: &Checker, case: &Case, names: &Names) -> Vec<String> {
+    match checker.validate(case.exchange, &case.record) {
+        Ok(()) => vec!["accepted".to_owned()],
+        Err(violations) => violations
+            .iter()
+            .map(|violation| violation.item_line(case.exchange, names))
+            .collect(),
+    }
+}
+
+/// Whether D2 would fail on the case: an accepted case that is refused, or a refused case that is
+/// accepted, is not refused for the item its expect file names, or is refused for another too.
+fn d2_fails_on(checker: &Checker, case: &Case) -> bool {
+    let result = checker.validate(case.exchange, &case.record);
+    match (case.dir, case.expect_pointer.as_deref(), result) {
+        ("accepted", _, result) => result.is_err(),
+        ("refused", Some(pointer), result) => match result {
+            Ok(()) => true,
+            Err(violations) => {
+                let within = |at: &str| {
+                    at == pointer
+                        || at
+                            .strip_prefix(pointer)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                };
+                !violations.iter().any(|v| v.pointer == pointer)
+                    || violations.iter().any(|v| !within(&v.pointer))
+            }
+        },
+        _ => false,
+    }
+}
+
+/// Measures every class against every case. The schemas are read from `root/schemas`, and the
+/// names of the items are the ones that the validator embeds.
+pub fn sweep(root: &Path) -> Result<Vec<Row>, String> {
+    let mut texts = Vec::new();
+    for exchange in Exchange::ALL {
+        let path = root.join("schemas").join(exchange.schema_file());
+        texts.push((exchange, read_json(&path)?));
+    }
+    let names = Names::embedded()?;
+    let cases = load_cases(root)?;
+    let compile = |docs: &[(Exchange, Value)]| {
+        let text = |at: usize| docs[at].1.to_string();
+        Checker::from_sources(&text(0), &text(1), &text(2))
+    };
+    let baseline = compile(&texts)?;
+    let before: Vec<Vec<String>> = cases
+        .iter()
+        .map(|case| printed(&baseline, case, names))
+        .collect();
+    let mut rows = Vec::new();
+    for class in classes(&texts) {
+        let mut mutant = texts.clone();
+        let at = mutant
+            .iter()
+            .position(|(exchange, _)| *exchange == class.schema)
+            .ok_or("the schema of a class is not read")?;
+        mutant[at].1 = mutate(&mutant[at].1, &class)?;
+        let checker = compile(&mutant).map_err(|e| format!("{}: {e}", class.id))?;
+        let mut pinned_by = Vec::new();
+        let mut d2_fails = false;
+        for (case, before) in cases.iter().zip(&before) {
+            if printed(&checker, case, names) != *before {
+                pinned_by.push(case.path.clone());
+            }
+            d2_fails |= d2_fails_on(&checker, case);
+        }
+        rows.push(Row {
+            class,
+            pinned_by,
+            survives_d2: !d2_fails,
+        });
+    }
+    Ok(rows)
+}
+
+/// Reads `checks/constraint-pins.json`:
+///
+/// ```json
+/// {
+///   "note": "text, not read",
+///   "classes": {
+///     "A:/$defs/identifier/pattern": {
+///       "survives_d2": true,
+///       "pinned_by": ["examples/exchange-a/changed/task-id-blank.json"]
+///     },
+///     "B:/$defs/identifier/pattern": {
+///       "survives_d2": true,
+///       "unpinned": "Exchange B is not read by D3."
+///     }
+///   }
+/// }
+/// ```
+pub fn read_declared(root: &Path) -> Result<BTreeMap<String, Declared>, String> {
+    let doc = read_json(&root.join(FILE))?;
+    parse_declared(&doc).map_err(|why| format!("{FILE} is not a valid list of classes: {why}"))
+}
+
+/// Checks the shape of a parsed list and returns its classes.
+pub fn parse_declared(doc: &Value) -> Result<BTreeMap<String, Declared>, String> {
+    let classes = doc
+        .get("classes")
+        .and_then(Value::as_object)
+        .ok_or("classes must be an object")?;
+    let mut out = BTreeMap::new();
+    for (id, entry) in classes {
+        let survives_d2 = entry
+            .get("survives_d2")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| format!("{id}: survives_d2 must be true or false"))?;
+        let pinned_by = match entry.get("pinned_by") {
+            None => None,
+            Some(list) => {
+                let list = list
+                    .as_array()
+                    .filter(|list| !list.is_empty())
+                    .ok_or_else(|| format!("{id}: pinned_by must be a list with an entry"))?;
+                let paths: Option<Vec<String>> = list
+                    .iter()
+                    .map(|path| path.as_str().map(str::to_owned))
+                    .collect();
+                Some(
+                    paths
+                        .ok_or_else(|| format!("{id}: pinned_by holds a path that is not text"))?,
+                )
+            }
+        };
+        let unpinned = match entry.get("unpinned") {
+            None => None,
+            Some(reason) => Some(
+                reason
+                    .as_str()
+                    .filter(|reason| !reason.trim().is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("{id}: unpinned must be a reason that is not blank"))?,
+            ),
+        };
+        if pinned_by.is_some() == unpinned.is_some() {
+            return Err(format!("{id}: say pinned_by or unpinned, and not both"));
+        }
+        out.insert(
+            id.clone(),
+            Declared {
+                survives_d2,
+                pinned_by,
+                unpinned,
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// What differs between the classes that were measured and the list: one line each. An empty list
+/// of lines means that the list is true.
+pub fn disagreements(rows: &[Row], declared: &BTreeMap<String, Declared>) -> Vec<String> {
+    let mut lines = Vec::new();
+    let measured: BTreeSet<&str> = rows.iter().map(|row| row.class.id.as_str()).collect();
+    for id in declared.keys().filter(|id| !measured.contains(id.as_str())) {
+        lines.push(format!("{id} is listed and is not a class of the schemas"));
+    }
+    for row in rows {
+        let id = &row.class.id;
+        let Some(says) = declared.get(id) else {
+            lines.push(format!("{id} is a class of the schemas and is not listed"));
+            continue;
+        };
+        let d3 = row.pinned_by_d3();
+        if says.survives_d2 != row.survives_d2 {
+            lines.push(format!(
+                "{id}: the list says D2 {} with the mutant in place, and it does {}",
+                if says.survives_d2 { "passes" } else { "fails" },
+                if row.survives_d2 { "pass" } else { "fail" },
+            ));
+        }
+        if let Some(listed) = &says.pinned_by {
+            for path in listed {
+                if !d3.contains(&path.as_str()) {
+                    lines.push(format!(
+                        "{id}: the list says {path} pins it, and {path} prints the same lines with the mutant in place, or is not a case of exchange A or C"
+                    ));
+                }
+            }
+        }
+        if says.unpinned.is_some() && !d3.is_empty() {
+            lines.push(format!(
+                "{id}: the list says no case pins it, and {} do",
+                d3.join(", ")
+            ));
+        }
+    }
+    lines
+}
+
+/// The lines of the `pins` program, and whether the list is true. First a summary; then, with
+/// `classes`, each class, whether it survives D2 and the cases of exchanges A and C that pin it;
+/// then each case of exchanges A and C with the classes that it pins; then the classes that none
+/// pins with the reason that the list gives; then each way in which the list differs.
+pub fn report(
+    rows: &[Row],
+    declared: &BTreeMap<String, Declared>,
+    classes: bool,
+) -> (Vec<String>, bool) {
+    let differences = disagreements(rows, declared);
+    let pinned = rows.iter().filter(|r| !r.pinned_by_d3().is_empty()).count();
+    let survive = rows.iter().filter(|r| r.survives_d2).count();
+    let survive_pinned = rows
+        .iter()
+        .filter(|r| r.survives_d2 && !r.pinned_by_d3().is_empty())
+        .count();
+    let mut lines = vec![format!(
+        "pins: {} classes, {} of them pinned by a case of exchange A or C and {} by none; {} survive D2, and {} of those are pinned by a case of exchange A or C",
+        rows.len(),
+        pinned,
+        rows.len() - pinned,
+        survive,
+        survive_pinned
+    )];
+    if classes {
+        for row in rows {
+            lines.push(format!(
+                "class {}: D2 {}; pinned by {}",
+                row.class.id,
+                if row.survives_d2 { "passes" } else { "fails" },
+                match row.pinned_by_d3().as_slice() {
+                    [] => "no case".to_owned(),
+                    cases => cases.join(", "),
+                }
+            ));
+        }
+    }
+    let mut by_case: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for row in rows {
+        for path in row.pinned_by_d3() {
+            by_case.entry(path).or_default().push(&row.class.id);
+        }
+    }
+    for (path, ids) in &by_case {
+        lines.push(format!("case {path} pins {}", ids.join(", ")));
+    }
+    for row in rows.iter().filter(|r| r.pinned_by_d3().is_empty()) {
+        let why = declared
+            .get(&row.class.id)
+            .and_then(|says| says.unpinned.as_deref())
+            .unwrap_or("not listed");
+        lines.push(format!("unpinned {}: {why}", row.class.id));
+    }
+    lines.extend(
+        differences
+            .iter()
+            .map(|difference| format!("pins differ: {difference}")),
+    );
+    let lines = lines
+        .iter()
+        .map(|line| crate::escape_controls(line))
+        .collect();
+    (lines, differences.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{keyword_sites, mutate, parse_declared, Class, Mutation};
+    use aealp_check::Exchange;
+    use serde_json::json;
+
+    #[test]
+    fn keywords_are_found_at_every_depth_and_names_and_data_are_not() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": ["type", "pattern"]},
+                "list": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}}
+            },
+            "if": {"properties": {"k": {"const": "x"}}},
+            "$defs": {"id": {"pattern": "^a$", "format": "date-time", "minLength": 1, "default": {"type": "x"}}}
+        });
+        let mut found = Vec::new();
+        keyword_sites(&schema, "", &mut found);
+        // The order is that of the keys of each object, which serde_json keeps sorted.
+        assert_eq!(
+            found,
+            [
+                "/$defs/id/format",
+                "/$defs/id/minLength",
+                "/$defs/id/pattern",
+                "/if/properties/k/const",
+                "/properties/list/items/$ref",
+                "/properties/list/minItems",
+                "/properties/list/type",
+                "/properties/type/enum",
+                "/properties/type/type",
+                "/type",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mutation_deletes_a_keyword_or_drops_an_enum_value() {
+        let schema = json!({"properties": {"a~b": {"enum": [1, 2, 3], "type": "number"}}});
+        let delete = Class {
+            id: "A:x".to_owned(),
+            schema: Exchange::A,
+            pointer: "/properties/a~0b/type".to_owned(),
+            mutation: Mutation::Delete,
+        };
+        assert_eq!(
+            mutate(&schema, &delete).unwrap(),
+            json!({"properties": {"a~b": {"enum": [1, 2, 3]}}})
+        );
+        let drop = Class {
+            id: "A:y".to_owned(),
+            schema: Exchange::A,
+            pointer: "/properties/a~0b/enum".to_owned(),
+            mutation: Mutation::DropEnumValue(json!(2)),
+        };
+        assert_eq!(
+            mutate(&schema, &drop).unwrap(),
+            json!({"properties": {"a~b": {"enum": [1, 3], "type": "number"}}})
+        );
+        let missing = Class {
+            pointer: "/properties/none/type".to_owned(),
+            ..delete
+        };
+        assert!(mutate(&schema, &missing).is_err());
+    }
+
+    #[test]
+    fn a_list_of_classes_that_is_not_valid_is_refused() {
+        let valid = json!({"classes": {"A:/x/type": {"survives_d2": true, "pinned_by": ["p"]},
+            "B:/x/type": {"survives_d2": false, "unpinned": "why"}}});
+        assert_eq!(parse_declared(&valid).unwrap().len(), 2);
+        for bad in [
+            json!({}),
+            json!({"classes": []}),
+            json!({"classes": {"A:/x": {"pinned_by": ["p"]}}}),
+            json!({"classes": {"A:/x": {"survives_d2": true}}}),
+            json!({"classes": {"A:/x": {"survives_d2": true, "pinned_by": []}}}),
+            json!({"classes": {"A:/x": {"survives_d2": true, "pinned_by": [3]}}}),
+            json!({"classes": {"A:/x": {"survives_d2": true, "unpinned": " "}}}),
+            json!({"classes": {"A:/x": {"survives_d2": true, "pinned_by": ["p"], "unpinned": "why"}}}),
+        ] {
+            assert!(parse_declared(&bad).is_err(), "{bad}");
+        }
+    }
+}

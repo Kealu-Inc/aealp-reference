@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/delegated_scope/may_change",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A4 delegated scope: what the recipient may change",
+  "reason": "expected array"
+}

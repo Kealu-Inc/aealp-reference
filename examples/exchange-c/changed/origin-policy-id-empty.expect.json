@@ -1,0 +1,7 @@
+{
+  "base": "handoff-delegated.json",
+  "pointer": "/requirements/0/origin/policy_id",
+  "change": "replaced",
+  "verdict": "empty",
+  "item": "C origin of an inherited requirement: policy"
+}

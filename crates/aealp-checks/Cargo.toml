@@ -17,3 +17,11 @@ tempfile = "3"
 [[bin]]
 name = "d2"
 path = "src/bin/d2.rs"
+
+[[bin]]
+name = "d3"
+path = "src/bin/d3.rs"
+
+[[bin]]
+name = "pins"
+path = "src/bin/pins.rs"

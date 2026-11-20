@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/requirements/0/enforcement",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A6 individually identified requirements: enforcement",
+  "reason": "expected object"
+}

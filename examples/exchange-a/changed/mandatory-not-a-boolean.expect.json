@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/requirements/0/mandatory",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A6 individually identified requirements: whether mandatory",
+  "reason": "expected boolean"
+}

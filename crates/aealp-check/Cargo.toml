@@ -13,3 +13,6 @@ serde_json = "1"
 [[bin]]
 name = "aealp-check"
 path = "src/main.rs"
+
+[dev-dependencies]
+tempfile = "3"

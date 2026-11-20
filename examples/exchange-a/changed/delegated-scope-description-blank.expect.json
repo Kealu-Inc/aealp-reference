@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/delegated_scope/description",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A4 delegated scope: description",
+  "reason": "does not match the pattern \\S"
+}

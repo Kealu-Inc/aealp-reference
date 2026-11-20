@@ -1,12 +1,13 @@
 //! `aealp-check --exchange a|b|c <file>`
 //!
-//! Prints `accepted` and exits 0, or prints one `refused: ...` line per refused item and exits 1.
-//! A usage error, an unreadable file or a file that is not JSON prints `error: ...` to standard
-//! error and exits 2: no judgement was made.
+//! Prints `accepted` and exits 0, or prints one line per refused item and exits 1. The line is
+//! `refused: missing <item>`, `refused: missing <item> (empty)` or `refused: invalid <item>:
+//! <reason>`, with the item named as the README says. A usage error, an unreadable file or a file
+//! that is not JSON prints `error: ...` to standard error and exits 2: no judgement was made.
 
 use std::process::ExitCode;
 
-use aealp_check::{validate, Exchange};
+use aealp_check::{validate, Exchange, Names};
 
 const USAGE: &str = "usage: aealp-check --exchange a|b|c <file>";
 
@@ -60,8 +61,9 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Err(violations) => {
+            let names = Names::embedded()?;
             for violation in &violations {
-                println!("{}", violation.refusal_line());
+                println!("{}", violation.item_line(exchange, names));
             }
             Ok(ExitCode::from(1))
         }

@@ -70,16 +70,18 @@ pub struct Report {
     pub exit_code: u8,
 }
 
+/// What a check has observed: failures, and what it could not measure. D3 reads the corpus with the
+/// same functions as D2 and records its findings the same way.
 #[derive(Default)]
-struct Findings {
-    failures: Vec<String>,
-    unmeasured: Vec<String>,
+pub(crate) struct Findings {
+    pub(crate) failures: Vec<String>,
+    pub(crate) unmeasured: Vec<String>,
 }
 
 impl Findings {
     /// Records an unmeasured reason that two exchanges can share, such as a keyword of the schema
     /// of A that the schema of C takes in. It is printed once.
-    fn unmeasured_once(&mut self, reason: String) {
+    pub(crate) fn unmeasured_once(&mut self, reason: String) {
         if !self.unmeasured.contains(&reason) {
             self.unmeasured.push(reason);
         }
@@ -94,22 +96,22 @@ struct Counts {
 }
 
 #[derive(Default)]
-struct Listing {
-    examples: Vec<String>,
-    expects: Vec<String>,
+pub(crate) struct Listing {
+    pub(crate) examples: Vec<String>,
+    pub(crate) expects: Vec<String>,
 }
 
 #[derive(PartialEq)]
-enum Change {
+pub(crate) enum Change {
     Removed,
     Emptied,
 }
 
-struct Expect {
-    base: String,
-    item: String,
-    pointer: String,
-    change: Change,
+pub(crate) struct Expect {
+    pub(crate) base: String,
+    pub(crate) item: String,
+    pub(crate) pointer: String,
+    pub(crate) change: Change,
 }
 
 /// Runs D2 on the repository at `root`.
@@ -440,9 +442,9 @@ fn measure_exchange(
     ));
 }
 
-/// Which directory of an exchange is listed.
+/// Which directory of an exchange is listed. D3 lists `changed/` as it lists `refused/`.
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Accepted,
     Refused,
 }
@@ -476,7 +478,7 @@ fn classify(name: &str, kind: Kind) -> Entry {
 /// one that cannot be read is unmeasured. Every entry that is not a regular file of an allowed name
 /// is a failure, `unexpected entry`: the check would otherwise skip it without a word. A symlink is
 /// not a regular file, whether it dangles or not, and `entry.file_type()` does not follow it.
-fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) -> Option<Listing> {
+pub(crate) fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) -> Option<Listing> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Some(Listing::default()),
@@ -532,7 +534,7 @@ fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) -> Option<Lis
 }
 
 /// Why a file gave no document.
-enum Skipped {
+pub(crate) enum Skipped {
     /// It cannot be read. That is unmeasured.
     Unreadable,
     /// It is not JSON. That is a failure, already recorded.
@@ -541,7 +543,12 @@ enum Skipped {
 
 /// Reads and parses a JSON file. A file that cannot be read is unmeasured; one that is not JSON
 /// is a failure.
-fn load(path: &Path, root: &Path, what: &str, found: &mut Findings) -> Result<Value, Skipped> {
+pub(crate) fn load(
+    path: &Path,
+    root: &Path,
+    what: &str,
+    found: &mut Findings,
+) -> Result<Value, Skipped> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
@@ -562,7 +569,7 @@ fn load(path: &Path, root: &Path, what: &str, found: &mut Findings) -> Result<Va
     }
 }
 
-fn parse_expect(doc: &Value) -> Result<Expect, String> {
+pub(crate) fn parse_expect(doc: &Value) -> Result<Expect, String> {
     let text = |key: &str| {
         doc.get(key)
             .and_then(Value::as_str)
@@ -601,7 +608,7 @@ fn within(candidate: &str, ancestor: &str) -> bool {
 }
 
 /// Puts the item at `pointer` back into a copy of `refused`, taking it from `base`.
-fn restore(refused: &Value, base: &Value, pointer: &str) -> Result<Value, String> {
+pub(crate) fn restore(refused: &Value, base: &Value, pointer: &str) -> Result<Value, String> {
     let item = base
         .pointer(pointer)
         .ok_or_else(|| format!("the base has no {pointer}"))?
@@ -653,7 +660,7 @@ fn summary(violations: &[Violation]) -> String {
 }
 
 /// The path of `path` under `root`, as a line prints it: with control characters escaped.
-fn rel(root: &Path, path: &Path) -> String {
+pub(crate) fn rel(root: &Path, path: &Path) -> String {
     show_path(path.strip_prefix(root).unwrap_or(path))
 }
 

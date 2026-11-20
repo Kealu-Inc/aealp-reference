@@ -77,8 +77,9 @@ const A_REQUIRED: [&str; 26] = [
     "/task_id",
 ];
 
-const C_ADDS: [&str; 4] = [
+const C_ADDS: [&str; 5] = [
     "/derivation",
+    "/lineage/prior_evidence_refs",
     "/requirements/0/origin",
     "/requirements/0/origin/immutable_ref",
     "/requirements/0/origin/policy_id",
@@ -356,6 +357,7 @@ fn the_site_items_do_not_hold_what_this_repository_chose() {
         "/requirements/0/enforcement/control",
         "/expected_evidence/0/description",
         "/derivation",
+        "/lineage/prior_evidence_refs",
         "/requirements/0/origin",
         "/requirements/0/origin/policy_id",
         "/requirements/0/origin/immutable_ref",

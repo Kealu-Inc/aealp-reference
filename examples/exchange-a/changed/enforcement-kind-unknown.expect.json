@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/requirements/0/enforcement/kind",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A6 individually identified requirements: enforcement kind",
+  "reason": "expected one of \"narrative\", \"deterministic\""
+}

@@ -1,0 +1,8 @@
+{
+  "base": "task-original.json",
+  "pointer": "/recipient",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A4 recipient",
+  "reason": "expected object"
+}

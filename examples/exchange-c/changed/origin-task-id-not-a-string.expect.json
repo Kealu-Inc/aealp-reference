@@ -1,0 +1,8 @@
+{
+  "base": "handoff-delegated.json",
+  "pointer": "/requirements/0/origin/task_id",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "C origin of an inherited requirement: task",
+  "reason": "expected string"
+}

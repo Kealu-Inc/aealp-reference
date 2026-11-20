@@ -1,0 +1,8 @@
+{
+  "base": "handoff-derived.json",
+  "pointer": "/policy_authority/capacity",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "A3 policy owner or authorized delegator: capacity",
+  "reason": "expected one of \"owner\", \"authorized_delegator\""
+}
