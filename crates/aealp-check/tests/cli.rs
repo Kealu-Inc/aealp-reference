@@ -419,6 +419,38 @@ fn a_usage_error_exits_2_with_error_on_standard_error() {
 }
 
 #[test]
+fn an_argument_that_is_not_utf_8_exits_2_with_error_and_no_panic() {
+    use std::os::unix::ffi::OsStrExt;
+    let file = example("b", "accepted", "report-minimal.json");
+    let bad = std::ffi::OsStr::from_bytes(b"li\xffght");
+    let runs: [Vec<&std::ffi::OsStr>; 3] = [
+        vec!["--exchange".as_ref(), "b".as_ref(), bad, file.as_os_str()],
+        vec![
+            "--exchange".as_ref(),
+            "b".as_ref(),
+            "--level".as_ref(),
+            bad,
+            file.as_os_str(),
+        ],
+        vec!["--exchange".as_ref(), "b".as_ref(), bad],
+    ];
+    for args in runs {
+        let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(code(&output), 2, "{args:?}");
+        assert_eq!(stdout(&output), "", "{args:?}");
+        assert!(
+            stderr(&output).starts_with("error: an argument is not valid UTF-8: "),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(!stderr(&output).contains("panicked"), "{}", stderr(&output));
+    }
+}
+
+#[test]
 fn help_prints_the_usage_and_exits_0() {
     let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
         .arg("--help")

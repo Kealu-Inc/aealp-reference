@@ -15,7 +15,14 @@ use aealp_check::{validate_at, Exchange, Level, Names};
 const USAGE: &str = "usage: aealp-check --exchange a|b|c [--level light|detailed] <file>";
 
 fn main() -> ExitCode {
-    match run(std::env::args().skip(1).collect()) {
+    let args: Result<Vec<String>, String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|arg| format!("an argument is not valid UTF-8: {arg:?}"))
+        })
+        .collect();
+    match args.and_then(run) {
         Ok(code) => code,
         Err(message) => {
             eprintln!("error: {message}");
