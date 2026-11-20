@@ -1011,6 +1011,10 @@ mod tests {
         assert_eq!(mode & !0o400, 0, "{mode:o}");
     }
 
+    /// This test reads the umask of its own process, and under a umask of 022 or stricter
+    /// `create_dir_all` gives the same modes, so it cannot fail there. The test of the program in
+    /// tests/install.rs, `a_directory_that_the_installer_makes_is_not_writable_by_the_group_or_others_under_any_umask`,
+    /// runs it under umask 000 and does fail when `create_parents` is replaced by `create_dir_all`.
     #[test]
     fn the_directories_above_a_path_are_made_without_write_for_the_group_or_others() {
         let dir = UnitDir::new("parents");
