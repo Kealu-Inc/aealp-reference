@@ -1536,6 +1536,64 @@ fn a_manifest_below_the_second_directory_that_is_not_toml_is_unmeasured() {
 }
 
 #[test]
+fn a_second_crate_whose_only_sources_are_in_a_directory_that_cannot_be_read_is_unmeasured_and_no_failure(
+) {
+    // The stand-in has its only `.rs` file under `src`. The walk cannot list `src`, so it finds no
+    // `.rs` file because it could not look; the run says that, and does not say that none is there.
+    let dir = scratch();
+    let src = second_file(dir.path(), "src");
+    let restore = make_unreadable(&src);
+    let error = fs::read_dir(&src).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let said = format!("unmeasured: cannot read crates/aealp-second-check/src: {error}");
+    assert_eq!(run.unmeasured(), [said.as_str()], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
+    // The control: the same copy with the mode given back passes, so the two runs differ by that
+    // mode and nothing else.
+    drop(restore);
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert!(run.passed(), "{}", run.text());
+}
+
+#[test]
+fn a_second_crate_whose_only_source_is_a_link_that_cannot_be_followed_is_unmeasured_and_no_failure()
+{
+    // `src/main.rs` is a link to a file in a directory that cannot be entered: following it fails with
+    // an error that is not "not found", so the walk does not know whether it names a `.rs` file.
+    let dir = scratch();
+    let main = second_file(dir.path(), "src/main.rs");
+    let locked = dir.path().join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("main.rs"), "fn main() {}\n").unwrap();
+    fs::remove_file(&main).unwrap();
+    symlink("../../../locked/main.rs", &main).unwrap();
+    let restore = make_unreadable(&locked);
+    let error = fs::metadata(&main).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let said = format!("unmeasured: cannot read crates/aealp-second-check/src/main.rs: {error}");
+    assert_eq!(run.unmeasured(), [said.as_str()], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
+    // The control: a link to a file that is not there is a link to nothing, and the same run says
+    // that the second program is not Rust and that nothing could not be read.
+    drop(restore);
+    fs::remove_file(locked.join("main.rs")).unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 1, "{}", run.text());
+    assert_eq!(
+        run.fails(),
+        ["D5 fails: the second program is not Rust: no .rs file under crates/aealp-second-check"],
+        "{}",
+        run.text()
+    );
+    assert!(run.unmeasured().is_empty(), "{}", run.text());
+}
+
+#[test]
 fn a_directory_below_the_second_directory_that_cannot_be_read_is_unmeasured_and_never_a_pass() {
     let dir = scratch();
     let locked = second_file(dir.path(), "src/locked");

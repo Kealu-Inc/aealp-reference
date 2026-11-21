@@ -15,7 +15,8 @@ use launcher_support::{run_building, target_dir};
 
 /// The tests of the second crate: 142 in its binary and 23, 5 and 7 in `tests/command_line.rs`,
 /// `tests/corpus.rs` and `tests/records.rs`. A smaller number of tests that passed means a test or a
-/// target is no longer run.
+/// target is no longer run. The sum alone does not show that a target is empty, which
+/// `first_target_without_tests` does.
 const TESTS: u64 = 177;
 
 /// The result lines of `cargo test` for the second crate: its binary and its three integration
@@ -30,6 +31,22 @@ fn passed_counts(output: &str) -> Vec<u64> {
         .filter_map(|line| line.strip_prefix("test result: ok. "))
         .filter_map(|rest| rest.split(" passed;").next()?.parse().ok())
         .collect()
+}
+
+/// The place in `counts`, from 0, of the first target that passed no test. A target that was
+/// emptied still prints a result line, with 0 passed, and the sum of the counts still reaches
+/// `TESTS` when the tests that it lost are written in another target.
+fn first_target_without_tests(counts: &[u64]) -> Option<usize> {
+    counts.iter().position(|&passed| passed == 0)
+}
+
+#[test]
+fn a_target_that_passed_no_test_is_found_whatever_the_sum_is() {
+    // The four targets with the 7 tests of the last one written in the first: the sum is 177.
+    assert_eq!(first_target_without_tests(&[149, 23, 5, 0]), Some(3));
+    assert_eq!(first_target_without_tests(&[142, 0, 5, 7]), Some(1));
+    assert_eq!(first_target_without_tests(&[142, 23, 5, 7]), None);
+    assert_eq!(first_target_without_tests(&[]), None);
 }
 
 #[test]
@@ -60,6 +77,11 @@ fn the_tests_of_the_second_crate_pass() {
         counts.len(),
         RESULT_LINES,
         "the targets that passed, one number each: {counts:?}: {out}{err}"
+    );
+    assert_eq!(
+        first_target_without_tests(&counts),
+        None,
+        "a target passed no test, so it verifies nothing; one number each, in the order of the targets: {counts:?}: {out}{err}"
     );
     let passed: u64 = counts.iter().sum();
     assert!(
@@ -115,7 +137,8 @@ fn shared_and_differing(root: &str, second: &str) -> (usize, Vec<String>) {
 }
 
 #[test]
-fn the_locks_are_compared_by_the_versions_of_the_packages_that_both_hold() {
+fn shared_and_differing_counts_the_packages_that_both_locks_hold_and_lists_the_versions_that_differ(
+) {
     let lock = |packages: &[(&str, &str)]| {
         packages
             .iter()
