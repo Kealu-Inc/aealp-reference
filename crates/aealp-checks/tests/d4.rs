@@ -183,8 +183,8 @@ fn the_repository_passes_and_counts_every_case_of_each_level() {
     // lighter level has its own accepted reports, and reads those of the detailed level too.
     // The counts of the files, which `pass_line` also derives, are these: a case that is added or
     // lost changes them, and this test with them.
-    assert_eq!(counts(Level::Light), (8, 72));
-    assert_eq!(counts(Level::Detailed), (5, 70));
+    assert_eq!(counts(Level::Light), (10, 79));
+    assert_eq!(counts(Level::Detailed), (6, 78));
 }
 
 /// The number of lines that D4 fails with when a checker is wrong on every case: one for each case
@@ -388,14 +388,207 @@ fn who_assigned_a_status_and_the_basis_have_a_refusal_case_at_the_detailed_level
     }
 }
 
+// The later entries of a list. A pointer that is derived from a schema writes 0 for the index of a
+// list entry, so the cases at the second and at the third entry are asked for apart, at each level.
+
+#[test]
+fn the_case_at_the_second_status_cannot_be_lost() {
+    let dir = scratch();
+    remove_case(
+        dir.path(),
+        Level::Detailed,
+        "refused",
+        "missing-requirement-statuses-1-assigned-by",
+    );
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failures(&report),
+        ["D4 fails: no refusal case at the second entry for /requirement_statuses/1/assigned_by (B5 status for each requirement: assigned by) in exchange B at the detailed level"],
+        "{}",
+        text(&report)
+    );
+    assert!(!text(&report).contains("D4 passes:"));
+}
+
+#[test]
+fn a_required_item_of_a_later_entry_needs_its_case_at_the_level_that_requires_it() {
+    // The lighter level asks for the second entry of the artifacts and of the identifier and the
+    // status of a requirement, and the detailed level for the basis and the assigner as well.
+    for (level, stem, line) in [
+        (
+            Level::Light,
+            "missing-input-artifacts-1-artifact-id",
+            "no refusal case at the second entry for /input_artifacts/1/artifact_id (B4 exact input artifact identifiers or digests: artifact) in exchange B at the light level",
+        ),
+        (
+            Level::Detailed,
+            "missing-output-artifacts-1-artifact-id",
+            "no refusal case at the second entry for /output_artifacts/1/artifact_id (B4 exact output artifact identifiers or digests: artifact) in exchange B at the detailed level",
+        ),
+        (
+            Level::Light,
+            "missing-requirement-statuses-1-status",
+            "no refusal case at the second entry for /requirement_statuses/1/status (B5 status for each requirement: status) in exchange B at the light level",
+        ),
+        (
+            Level::Detailed,
+            "missing-requirement-statuses-1-basis",
+            "no refusal case at the second entry for /requirement_statuses/1/basis (B5 status for each requirement: basis) in exchange B at the detailed level",
+        ),
+    ] {
+        let dir = scratch();
+        remove_case(dir.path(), level, "refused", stem);
+        let report = run_real(dir.path());
+        assert_eq!(report.exit_code, 1, "{stem}: {}", text(&report));
+        assert_eq!(
+            failures(&report),
+            [&format!("D4 fails: {line}")],
+            "{stem}: {}",
+            text(&report)
+        );
+    }
+}
+
+#[test]
+fn the_lighter_level_has_no_case_at_the_second_basis_and_asks_for_none() {
+    let dir = scratch();
+    assert!(!level_dir(dir.path(), Level::Light, "refused")
+        .join("missing-requirement-statuses-1-basis.json")
+        .exists());
+    assert!(!level_dir(dir.path(), Level::Light, "refused")
+        .join("missing-requirement-statuses-1-assigned-by.json")
+        .exists());
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn the_case_at_the_third_entry_of_a_list_cannot_be_lost() {
+    for (level, stem, line) in [
+        (
+            Level::Detailed,
+            "missing-requirement-statuses-2-requirement-id",
+            "no refusal case at the third entry of /requirement_statuses (B5 status for each requirement) in exchange B at the detailed level",
+        ),
+        (
+            Level::Light,
+            "missing-requirement-statuses-2-requirement-id",
+            "no refusal case at the third entry of /requirement_statuses (B5 status for each requirement) in exchange B at the light level",
+        ),
+        (
+            Level::Light,
+            "missing-input-artifacts-2-artifact-id",
+            "no refusal case at the third entry of /input_artifacts (B4 exact input artifact identifiers or digests) in exchange B at the light level",
+        ),
+        (
+            Level::Detailed,
+            "missing-output-artifacts-2-artifact-id",
+            "no refusal case at the third entry of /output_artifacts (B4 exact output artifact identifiers or digests) in exchange B at the detailed level",
+        ),
+    ] {
+        let dir = scratch();
+        remove_case(dir.path(), level, "refused", stem);
+        let report = run_real(dir.path());
+        assert_eq!(report.exit_code, 1, "{stem}: {}", text(&report));
+        assert_eq!(
+            failures(&report),
+            [&format!("D4 fails: {line}")],
+            "{stem}: {}",
+            text(&report)
+        );
+    }
+}
+
+#[test]
+fn every_later_entry_needs_its_refusal_case_at_each_level() {
+    let dir = scratch();
+    for level in Level::ALL {
+        for case in cases_at(level, &["1", "2"], None) {
+            let stem = case
+                .split(" at the ")
+                .next()
+                .and_then(|path| path.rsplit('/').next())
+                .and_then(|name| name.strip_suffix(".json"))
+                .unwrap()
+                .to_owned();
+            remove_case(dir.path(), level, "refused", &stem);
+        }
+    }
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    let lists = [
+        (
+            "/input_artifacts",
+            "B4 exact input artifact identifiers or digests",
+        ),
+        (
+            "/output_artifacts",
+            "B4 exact output artifact identifiers or digests",
+        ),
+        ("/requirement_statuses", "B5 status for each requirement"),
+    ];
+    let seconds = [
+        (
+            "/input_artifacts/1/artifact_id",
+            "B4 exact input artifact identifiers or digests: artifact",
+            true,
+        ),
+        (
+            "/output_artifacts/1/artifact_id",
+            "B4 exact output artifact identifiers or digests: artifact",
+            true,
+        ),
+        (
+            "/requirement_statuses/1/requirement_id",
+            "B5 status for each requirement: requirement ID",
+            true,
+        ),
+        (
+            "/requirement_statuses/1/status",
+            "B5 status for each requirement: status",
+            true,
+        ),
+        (
+            "/requirement_statuses/1/assigned_by",
+            "B5 status for each requirement: assigned by",
+            false,
+        ),
+        (
+            "/requirement_statuses/1/basis",
+            "B5 status for each requirement: basis",
+            false,
+        ),
+    ];
+    let mut expected = BTreeSet::new();
+    for (level, every) in [(Level::Light, true), (Level::Detailed, false)] {
+        for (pointer, item, at_every_level) in seconds {
+            if at_every_level || !every {
+                expected.insert(format!(
+                    "D4 fails: no refusal case at the second entry for {pointer} ({item}) in exchange B at the {} level",
+                    level.name()
+                ));
+            }
+        }
+        for (list, item) in lists {
+            expected.insert(format!(
+                "D4 fails: no refusal case at the third entry of {list} ({item}) in exchange B at the {} level",
+                level.name()
+            ));
+        }
+    }
+    let found: BTreeSet<String> = failures(&report).into_iter().cloned().collect();
+    assert_eq!(found, expected, "{}", text(&report));
+    assert_eq!(expected.len(), (4 + 3) + (6 + 3));
+}
+
 /// Copies every report below `dir`, a directory below `root`, to the same path below `side`, with
-/// its `requirement_statuses` cut to the first entry: what a checker sees that reads the first
-/// entry of the list only.
-fn copy_with_the_first_status_only(root: &Path, dir: &Path, side: &Path) {
+/// `edit` laid over it: what a checker sees that reads a report otherwise than the schemas say.
+fn copy_edited(root: &Path, dir: &Path, side: &Path, edit: &dyn Fn(&mut Value)) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            copy_with_the_first_status_only(root, &path, side);
+            copy_edited(root, &path, side, edit);
             continue;
         }
         let name = path.to_string_lossy().into_owned();
@@ -403,42 +596,226 @@ fn copy_with_the_first_status_only(root: &Path, dir: &Path, side: &Path) {
             continue;
         }
         let mut report = read_json(&path);
-        if let Some(statuses) = report
-            .get_mut("requirement_statuses")
-            .and_then(Value::as_array_mut)
-        {
-            statuses.truncate(1);
-        }
+        edit(&mut report);
         let copy = side.join(path.strip_prefix(root).unwrap());
         fs::create_dir_all(copy.parent().unwrap()).unwrap();
         write_json(&copy, &report);
     }
 }
 
+/// A scratch directory that holds the reports of `root` edited by `edit`.
+fn edited_copy(root: &Path, edit: &dyn Fn(&mut Value)) -> tempfile::TempDir {
+    let side = tempfile::tempdir().unwrap();
+    copy_edited(root, &root.join(B), side.path(), edit);
+    side
+}
+
+/// A stand-in that starts the real checker on the copy of the case in `light` when it is started at
+/// the lighter level and in `detailed` when it is started at the detailed level, and on the case
+/// itself where a level has no copy. `$4` is the level and `$5` the case.
+fn on_the_copies(root: &Path, light: Option<&Path>, detailed: Option<&Path>) -> String {
+    let arm = |level: &str, side: Option<&Path>| match side {
+        None => format!("{level}) file=$5;;"),
+        Some(side) => format!(
+            "{level}) case \"$5\" in {root}/*) file={side}/${{5#{root}/}};; *) file=$5;; esac;;",
+            root = root.display(),
+            side = side.display()
+        ),
+    };
+    format!(
+        "case \"$4\" in\n{}\n{}\nesac\nexec {{real}} \"$1\" \"$2\" \"$3\" \"$4\" \"$file\"",
+        arm("light", light),
+        arm("detailed", detailed)
+    )
+}
+
+/// The entries of a list of `report` from the one at `from` on.
+fn later_entries<'a>(report: &'a mut Value, list: &str, from: usize) -> Vec<&'a mut Value> {
+    report
+        .get_mut(list)
+        .and_then(Value::as_array_mut)
+        .map(|entries| entries.iter_mut().skip(from).collect())
+        .unwrap_or_default()
+}
+
+/// The lists of a report that hold a required item.
+const LISTS: [&str; 3] = [
+    "requirement_statuses",
+    "input_artifacts",
+    "output_artifacts",
+];
+
+/// The report of a checker that reads the first `count` entries of each list that holds a required
+/// item and nothing after them.
+fn cut_after(count: usize) -> impl Fn(&mut Value) {
+    move |report| {
+        for list in LISTS {
+            if let Some(entries) = report.get_mut(list).and_then(Value::as_array_mut) {
+                entries.truncate(count);
+            }
+        }
+    }
+}
+
+/// The report of a checker that never demands `member` of a status past the first entry: what is
+/// not there is there.
+fn fill_status_member(member: &'static str, value: Value) -> impl Fn(&mut Value) {
+    move |report| {
+        for status in later_entries(report, "requirement_statuses", 1) {
+            if let Some(status) = status.as_object_mut() {
+                status.entry(member).or_insert_with(|| value.clone());
+            }
+        }
+    }
+}
+
+/// The refused cases of a level, each as a line shows it (`<path> at the <level> level`), whose
+/// pointer has a list index among `indices` and, when `member` is given, ends in that member.
+fn cases_at(level: Level, indices: &[&str], member: Option<&str>) -> BTreeSet<String> {
+    let dir = level_dir(&repo(), level, "refused");
+    let mut out = BTreeSet::new();
+    for entry in fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".expect.json") else {
+            continue;
+        };
+        let pointer = read_json(&path)["pointer"].as_str().unwrap().to_owned();
+        let at_index = pointer.split('/').any(|token| indices.contains(&token));
+        let at_member = member.is_none_or(|member| pointer.ends_with(&format!("/{member}")));
+        if at_index && at_member {
+            let shown = match level {
+                Level::Detailed => format!("{B}/refused/{stem}.json"),
+                Level::Light => format!("{B}/light/refused/{stem}.json"),
+            };
+            out.insert(format!("{shown} at the {} level", level.name()));
+        }
+    }
+    out
+}
+
+/// What each failure line `case <file> at the <level> level: expected ...` names.
+fn failing_cases(report: &Report) -> BTreeSet<String> {
+    failures(report)
+        .iter()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("D4 fails: case ")?;
+            rest.split_once(": expected ")
+                .map(|(case, _)| case.to_owned())
+        })
+        .collect()
+}
+
 #[test]
-fn a_checker_that_reads_the_first_status_only_fails_on_the_case_that_removes_an_item_of_the_second()
-{
+fn a_checker_that_reads_the_first_status_only_fails_on_every_case_that_removes_an_item_of_a_later_one(
+) {
     let dir = scratch();
     let side = tempfile::tempdir().unwrap();
-    copy_with_the_first_status_only(dir.path(), &dir.path().join(B), side.path());
-    // The stand-in starts the real checker on the copy of the case in `side`.
-    let body = format!(
-        "case \"$5\" in\n{root}/*) file={side}/${{5#{root}/}};;\n*) file=$5;;\nesac\nexec {{real}} \"$1\" \"$2\" \"$3\" \"$4\" \"$file\"",
-        root = dir.path().display(),
-        side = side.path().display()
+    let only_the_first = |report: &mut Value| {
+        if let Some(statuses) = report
+            .get_mut("requirement_statuses")
+            .and_then(Value::as_array_mut)
+        {
+            statuses.truncate(1);
+        }
+    };
+    copy_edited(
+        dir.path(),
+        &dir.path().join(B),
+        side.path(),
+        &only_the_first,
     );
+    let body = on_the_copies(dir.path(), Some(side.path()), Some(side.path()));
     let report = run_with(dir.path(), &body);
     assert_eq!(report.exit_code, 1, "{}", text(&report));
-    assert_eq!(
-        failures(&report),
-        ["D4 fails: case examples/exchange-b/refused/missing-requirement-statuses-1-assigned-by.json at the detailed level: expected exit 1 and output \"refused: missing B5 status for each requirement: assigned by\\n\", got exit 0 and output \"accepted\\n\""],
-        "{}",
-        text(&report)
-    );
+    // The case at the second status that the corpus held before the later entries were asked for
+    // is among them, with the cases at the second and the third status of both levels.
+    let mut expected = BTreeSet::new();
+    for level in Level::ALL {
+        for status in cases_at(level, &["1", "2"], None) {
+            if status.contains("-statuses-") {
+                expected.insert(status);
+            }
+        }
+    }
+    assert!(expected.contains(
+        "examples/exchange-b/refused/missing-requirement-statuses-1-assigned-by.json at the detailed level"
+    ));
+    assert_eq!(expected.len(), 4 + 4, "{expected:?}");
+    assert_eq!(failing_cases(&report), expected, "{}", text(&report));
     // The real checker reads every entry, and the same corpus passes.
     let report = run_real(dir.path());
     assert_eq!(report.exit_code, 0, "{}", text(&report));
     assert_eq!(report.lines, [pass_line()]);
+}
+
+#[test]
+fn a_checker_that_never_demands_a_member_of_a_status_past_the_first_entry_fails() {
+    // For each member of a status: the cases that remove it at the second and the third status, at
+    // each level that requires it. `assigned_by` and `basis` are required at the detailed level only.
+    for (member, value, (light, detailed)) in [
+        ("requirement_id", json!("x"), (2, 2)),
+        ("status", json!("met"), (1, 1)),
+        ("assigned_by", json!("x"), (0, 1)),
+        ("basis", json!("x"), (0, 1)),
+    ] {
+        let dir = scratch();
+        let side = edited_copy(dir.path(), &fill_status_member(member, value));
+        let body = on_the_copies(dir.path(), Some(side.path()), Some(side.path()));
+        let report = run_with(dir.path(), &body);
+        assert_eq!(report.exit_code, 1, "{member}: {}", text(&report));
+        let status = |level: Level| {
+            cases_at(level, &["1", "2"], Some(member))
+                .into_iter()
+                .filter(|case| case.contains("-statuses-"))
+                .collect::<BTreeSet<_>>()
+        };
+        let expected: BTreeSet<String> = status(Level::Light)
+            .union(&status(Level::Detailed))
+            .cloned()
+            .collect();
+        assert_eq!(
+            (status(Level::Light).len(), status(Level::Detailed).len()),
+            (light, detailed),
+            "{member}"
+        );
+        assert_eq!(
+            failing_cases(&report),
+            expected,
+            "{member}: {}",
+            text(&report)
+        );
+    }
+}
+
+#[test]
+fn a_checker_that_reads_two_entries_only_fails_on_the_cases_at_the_third_entry() {
+    let dir = scratch();
+    let side = edited_copy(dir.path(), &cut_after(2));
+    let body = on_the_copies(dir.path(), Some(side.path()), Some(side.path()));
+    let report = run_with(dir.path(), &body);
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    let expected: BTreeSet<String> = Level::ALL
+        .iter()
+        .flat_map(|level| cases_at(*level, &["2"], None))
+        .collect();
+    // One case for each of the three lists, at each level.
+    assert_eq!(expected.len(), 6, "{expected:?}");
+    assert_eq!(failing_cases(&report), expected, "{}", text(&report));
+    assert_eq!(failures(&report).len(), 6, "{}", text(&report));
+}
+
+#[test]
+fn a_checker_that_reads_the_first_entry_only_at_the_lighter_level_fails_at_that_level_only() {
+    let dir = scratch();
+    let side = edited_copy(dir.path(), &cut_after(1));
+    let body = on_the_copies(dir.path(), Some(side.path()), None);
+    let report = run_with(dir.path(), &body);
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    let expected = cases_at(Level::Light, &["1", "2"], None);
+    // The second entry of the artifacts and of the statuses, and the third entry of the three lists.
+    assert_eq!(expected.len(), 4 + 3, "{expected:?}");
+    assert_eq!(failing_cases(&report), expected, "{}", text(&report));
 }
 
 #[test]
@@ -460,7 +837,10 @@ fn a_lighter_schema_that_asks_for_more_needs_more_cases() {
     assert_eq!(report.exit_code, 1, "{}", text(&report));
     assert_eq!(
         failures(&report),
-        ["D4 fails: no refusal case for /requirement_statuses/0/assigned_by (B5 status for each requirement: assigned by) in exchange B at the light level"],
+        [
+            "D4 fails: no refusal case for /requirement_statuses/0/assigned_by (B5 status for each requirement: assigned by) in exchange B at the light level",
+            "D4 fails: no refusal case at the second entry for /requirement_statuses/1/assigned_by (B5 status for each requirement: assigned by) in exchange B at the light level",
+        ],
         "{}",
         text(&report)
     );
@@ -502,7 +882,7 @@ fn every_required_item_of_each_level_needs_its_refusal_case() {
         failures(&report)
             .iter()
             .filter(|line| line.ends_with(&format!("at the {word} level")))
-            .filter(|line| line.contains("no refusal case"))
+            .filter(|line| line.contains("no refusal case for "))
             .count()
     };
     assert_eq!((count("light"), count("detailed")), (26, 28));

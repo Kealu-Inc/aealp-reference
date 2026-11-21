@@ -1,0 +1,6 @@
+{
+  "base": "handoff-three-entries.json",
+  "item": "A7 expected evidence: description",
+  "pointer": "/expected_evidence/1/description",
+  "change": "removed"
+}

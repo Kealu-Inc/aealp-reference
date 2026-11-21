@@ -1,0 +1,76 @@
+{
+  "record_id": "rec-b-0004",
+  "task_id": "task-0005",
+  "run_id": "run-0004",
+  "attempt_id": "attempt-1",
+  "policy_addressed": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "issuer": {
+    "party_id": "agent-writer-1",
+    "relationship": "performer"
+  },
+  "input_artifacts": [
+    {
+      "artifact_id": "artifact-input-1",
+      "digest": "sha256:f7218970d1a5858b1d37bd7f2935222ceb12c787fc91ee5e9ebf03584d5b2a02"
+    },
+    {
+      "artifact_id": "artifact-input-2",
+      "digest": "sha256:c7eecf410e5f1762cd663f0095b8fd5afb11343a08218ab27a83085228d07e54"
+    },
+    {
+      "artifact_id": "artifact-input-3",
+      "digest": "sha256:0e94dabee9c86bbcbaec775789d3a64c8689c5ae5876fa4d6ccd3143db5dd74f"
+    }
+  ],
+  "output_artifacts": [
+    {
+      "artifact_id": "artifact-output-1",
+      "digest": "sha256:6caa1c4e2813bdc354829b0bef56d2abaa7ab037db7af85eb39d9ae350d2135c"
+    },
+    {
+      "artifact_id": "artifact-output-2",
+      "digest": "sha256:9dccc0eb88cc1073007590a3ef4828e1852085808d2d37008c83f9b529110e4c"
+    },
+    {
+      "artifact_id": "artifact-output-3",
+      "digest": "sha256:aea9d0cedf9501aa1cad06b00cdc850b6ca0078f9c9f897e1d0cce4112862c54"
+    }
+  ],
+  "requirement_statuses": [
+    {
+      "requirement_id": "req-1",
+      "status": "met",
+      "assigned_by": "agent-writer-1",
+      "basis": "Each merged pull request has one entry in the changelog."
+    },
+    {
+      "requirement_id": "req-2",
+      "status": "met",
+      "assigned_by": "agent-writer-1",
+      "basis": "Each entry names a merged pull request."
+    },
+    {
+      "requirement_id": "req-3",
+      "status": "not_evaluated",
+      "assigned_by": "agent-writer-1",
+      "basis": "The links were not read."
+    }
+  ],
+  "method": "The merged pull requests were listed and each was entered in the changelog.",
+  "supporting_record_refs": [
+    "rec-support-0001"
+  ],
+  "timestamps": {
+    "started_at": "2026-11-19T09:00:00Z",
+    "completed_at": "2026-11-19T09:20:00Z",
+    "issued_at": "2026-11-19T09:21:00Z"
+  },
+  "exceptions_and_limitations": [
+    "Pull requests merged after 09:00Z were not considered."
+  ],
+  "parent_evidence_refs": [],
+  "input_evidence_refs": []
+}

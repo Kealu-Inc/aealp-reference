@@ -1,0 +1,6 @@
+{
+  "base": "handoff-three-entries.json",
+  "item": "A6 individually identified requirements: expected verification or evidence",
+  "pointer": "/requirements/1/verification",
+  "change": "removed"
+}

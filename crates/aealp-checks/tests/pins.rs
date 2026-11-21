@@ -441,17 +441,17 @@ fn cases_are_read_from_the_three_directories_of_each_exchange() {
             })
             .count()
     };
-    assert_eq!(in_dir("a", "accepted"), 2);
-    assert_eq!(in_dir("a", "refused"), 35);
-    assert_eq!(in_dir("b", "refused"), 31);
-    assert_eq!(in_dir("c", "refused"), 40);
+    assert_eq!(in_dir("a", "accepted"), 3);
+    assert_eq!(in_dir("a", "refused"), 46);
+    assert_eq!(in_dir("b", "refused"), 39);
+    assert_eq!(in_dir("c", "refused"), 54);
     // Floors, which the changed cases of A and C may grow past: the files that pin a class are
     // added with the keyword that it is about. The counts of the other directories are exact.
     assert!(in_dir("a", "changed") > 30 && in_dir("c", "changed") > 5);
     assert_eq!(in_dir("b", "changed"), 41);
     // The lighter level of a report has its own three directories.
-    assert_eq!(in_dir("b", "light/accepted"), 2 + 1);
-    assert_eq!(in_dir("b", "light/refused"), 26);
+    assert_eq!(in_dir("b", "light/accepted"), 3 + 1);
+    assert_eq!(in_dir("b", "light/refused"), 33);
     assert_eq!(in_dir("b", "light/changed"), 50);
     // A refused case carries the pointer of its expect file, and the others do not.
     let refused = cases
@@ -519,7 +519,7 @@ fn a_report_is_read_at_the_level_that_d4_reads_it_at() {
         .iter()
         .filter(|case| case.dir == Dir::LightRefused)
         .collect();
-    assert_eq!(light_refused.len(), 26);
+    assert_eq!(light_refused.len(), 33);
     assert!(light_refused
         .iter()
         .all(|case| case.expect_pointer.is_some()));

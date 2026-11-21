@@ -1,0 +1,6 @@
+{
+  "base": "report-three-entries.json",
+  "item": "B5 status for each requirement: requirement ID",
+  "pointer": "/requirement_statuses/2/requirement_id",
+  "change": "removed"
+}

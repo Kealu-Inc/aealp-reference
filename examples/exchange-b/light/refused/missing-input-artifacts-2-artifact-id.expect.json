@@ -1,0 +1,6 @@
+{
+  "base": "report-three-statuses.json",
+  "item": "B4 exact input artifact identifiers or digests: artifact",
+  "pointer": "/input_artifacts/2/artifact_id",
+  "change": "removed"
+}

@@ -1,0 +1,6 @@
+{
+  "base": "task-three-entries.json",
+  "item": "A7 expected evidence: description",
+  "pointer": "/expected_evidence/2/description",
+  "change": "removed"
+}
