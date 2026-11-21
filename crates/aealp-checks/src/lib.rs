@@ -58,8 +58,10 @@ fn utf8_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String
 /// `text` with every control character written out, and a backslash doubled, so that what a check
 /// prints of a file name cannot start a line of its own or be read as another line. A newline is
 /// `\n`, a carriage return `\r`, another control character `\xNN` (two lower-case hexadecimal
-/// digits) and a backslash `\\`. The doubled backslash keeps the output unambiguous: a name that
-/// holds the two characters `\n` is written `\\n`.
+/// digits) and a backslash `\\`. U+2028 and U+2029 are not control characters, but a reader that
+/// splits lines splits them too, so they are written `\u{2028}` and `\u{2029}`. The doubled
+/// backslash keeps the output unambiguous: a name that holds the two characters `\n` is written
+/// `\\n`.
 pub fn escape_name(text: &str) -> String {
     escape(text, true)
 }
@@ -86,6 +88,9 @@ fn escape(text: &str, backslash: bool) -> String {
             c if c.is_control() => {
                 // `write!` to a `String` cannot fail.
                 let _ = write!(out, "\\x{:02x}", u32::from(c));
+            }
+            c @ ('\u{2028}' | '\u{2029}') => {
+                let _ = write!(out, "\\u{{{:04x}}}", u32::from(c));
             }
             c => out.push(c),
         }
@@ -131,6 +136,17 @@ mod tests {
         );
         assert_eq!(escape_name("a\\nb"), "a\\\\nb");
         assert_eq!(escape_name("a\\b"), "a\\\\b");
+    }
+
+    #[test]
+    fn the_line_and_paragraph_separators_are_written_out_too() {
+        assert_eq!(escape_name("a\u{2028}b\u{2029}c"), "a\\u{2028}b\\u{2029}c");
+        assert_eq!(
+            escape_controls("a\u{2028}b\u{2029}c"),
+            "a\\u{2028}b\\u{2029}c"
+        );
+        // The characters next to them in the table of Unicode are left as they are.
+        assert_eq!(escape_name("a\u{2027}b\u{202a}c"), "a\u{2027}b\u{202a}c");
     }
 
     #[test]

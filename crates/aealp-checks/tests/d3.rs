@@ -14,7 +14,7 @@ use aealp_checks::required::required_pointers;
 use serde_json::{json, Value};
 
 mod common;
-use common::{copy_tree, read_json, repo, write_json};
+use common::{copy_tree, plant_strays, read_json, repo, write_json, STRAY_PLACES};
 
 /// The binary of the checker, built once from this workspace.
 fn real_cli() -> PathBuf {
@@ -1702,6 +1702,40 @@ fn a_repository_whose_own_name_has_control_characters_is_printed_escaped() {
     );
     assert_eq!(report.exit_code, 2, "{}", text(&report));
     assert_lines_are_safe(&report);
+}
+
+/// What stands around the directories that hold cases is read too. D3 reads `examples/` and the
+/// directories of exchanges A and C: each holds directories of allowed names and nothing else.
+#[test]
+fn a_stray_entry_of_examples_or_of_an_exchange_directory_is_an_unexpected_entry() {
+    for place in [STRAY_PLACES[0], STRAY_PLACES[1], STRAY_PLACES[3]] {
+        let dir = scratch();
+        let planted = plant_strays(dir.path(), place);
+        let report = run_real(dir.path());
+        assert_eq!(report.exit_code, 1, "{place}: {}", text(&report));
+        let expected: Vec<String> = planted
+            .iter()
+            .map(|path| format!("D3 fails: unexpected entry {path}"))
+            .collect();
+        assert_eq!(report.lines, expected, "{place}");
+    }
+}
+
+#[test]
+fn a_link_with_the_name_of_a_directory_of_an_exchange_is_an_unexpected_entry() {
+    let dir = scratch();
+    let exchange = dir.path().join("examples/exchange-c");
+    fs::rename(exchange.join("refused"), dir.path().join("refused-moved")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("refused-moved"), exchange.join("refused")).unwrap();
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert!(
+        report
+            .lines
+            .contains(&"D3 fails: unexpected entry examples/exchange-c/refused".to_owned()),
+        "{}",
+        text(&report)
+    );
 }
 
 // Entries that D3 would otherwise skip without a word.

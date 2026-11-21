@@ -27,6 +27,10 @@
 //! changed case has them; D4 reads those keys and ignores any other. A report of `light/accepted/` has an expect file when
 //! it is read at the detailed level too.
 //!
+//! The same listing rules as D2 apply to the directories of exchange B, and an entry of `examples/`,
+//! of `examples/exchange-b/` or of `examples/exchange-b/light/` that is not a directory of an
+//! allowed name is an `unexpected entry`.
+//!
 //! The bare-followed pair is also checked on its own, apart from the comparison of the cases: the
 //! report must be the complete per-requirement report of `light/accepted/report-statuses.json`
 //! with its `requirement_statuses` replaced by `followed: true`, and the binary must print
@@ -60,7 +64,10 @@ use serde_json::Value;
 
 use crate::chosen;
 pub use crate::corpus::Report;
-use crate::corpus::{load, rel, Findings, Kind, Skipped};
+use crate::corpus::{
+    check_examples_directory, check_exchange_directory, check_light_directory, load, rel, Findings,
+    Kind, Skipped,
+};
 pub use crate::d3::Cli;
 use crate::d3::{
     compare_cases, directories_exist, measure_corpus, mismatch, observe, resolve_binary,
@@ -131,6 +138,9 @@ pub(crate) fn measure_reports(
     tallies: &mut BTreeMap<&'static str, Tally>,
     cases: &mut Vec<Case>,
 ) -> Option<Measured> {
+    check_examples_directory(root, found);
+    check_exchange_directory(root, Exchange::B, found);
+    check_light_directory(root, found);
     let mut light = None;
     for level in LEVELS {
         let tally = tallies.entry(level.name()).or_default();

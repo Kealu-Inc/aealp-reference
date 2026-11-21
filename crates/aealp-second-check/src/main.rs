@@ -6,6 +6,7 @@
 
 mod check;
 mod cli;
+mod escape;
 mod exchange;
 mod format;
 mod interpret;
@@ -77,8 +78,9 @@ fn print_result(finished: &Finished) -> ExitCode {
 }
 
 /// Reports a failure on standard error and leaves standard output empty, as the specification requires.
+/// The message is one line, whatever name it holds.
 fn fail(message: &str) -> ExitCode {
     // When standard error is closed there is nowhere left to report, and the exit code still says what happened.
-    let _ = writeln!(std::io::stderr(), "error: {message}");
+    let _ = writeln!(std::io::stderr(), "error: {}", escape::on_one_line(message));
     ExitCode::from(2)
 }

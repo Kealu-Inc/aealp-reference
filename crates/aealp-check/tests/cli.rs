@@ -413,6 +413,91 @@ fn an_option_with_a_newline_cannot_start_a_line_of_its_own() {
     );
 }
 
+/// Each character that `shown` writes out, with the text that stands for it inside the quotes. A
+/// line splits at a newline, and a reader that splits lines splits at U+2028 and U+2029 and at
+/// U+0085 as well; the others are control characters that a terminal acts on.
+const WRITTEN_OUT: [(char, &str); 8] = [
+    ('\n', "\\n"),
+    ('\r', "\\r"),
+    ('\t', "\\t"),
+    ('\u{1b}', "\\u{1b}"),
+    ('\u{7f}', "\\u{7f}"),
+    ('\u{85}', "\\u{85}"),
+    ('\u{2028}', "\\u{2028}"),
+    ('\u{2029}', "\\u{2029}"),
+];
+
+/// Asserts that the message is one line and holds no control character and no line separator.
+fn assert_one_line(message: &str) {
+    let line = message.strip_suffix('\n').unwrap_or(message);
+    assert!(
+        !line
+            .chars()
+            .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}'),
+        "{message:?}"
+    );
+}
+
+#[test]
+fn an_option_with_any_control_character_or_line_separator_is_written_out() {
+    for (c, written) in WRITTEN_OUT {
+        let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
+            .arg(format!("-x{c}error: forged"))
+            .output()
+            .unwrap();
+        assert_eq!(code(&output), 2, "{c:?}");
+        assert_eq!(stdout(&output), "", "{c:?}");
+        let message = stderr(&output);
+        assert_eq!(
+            message,
+            format!("error: unknown option \"-x{written}error: forged\". {USAGE}\n"),
+            "{c:?}"
+        );
+        assert_one_line(&message);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_with_any_control_character_or_line_separator_is_written_out() {
+    for (c, written) in WRITTEN_OUT {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = dir.path().join(format!("a{c}error: accepted.json"));
+        std::fs::write(&broken, "{not json").unwrap();
+        let output = check("a", &broken);
+        assert_eq!(code(&output), 2, "{c:?}");
+        assert_eq!(stdout(&output), "", "{c:?}");
+        let message = stderr(&output);
+        assert!(
+            message.contains(&format!(
+                "a{written}error: accepted.json\" is not valid JSON: "
+            )),
+            "{c:?}: {message}"
+        );
+        assert_one_line(&message);
+
+        let missing = dir.path().join(format!("b{c}error: none.json"));
+        let message = stderr(&check("a", &missing));
+        assert!(
+            message.contains(&format!("b{written}error: none.json\": ")),
+            "{c:?}: {message}"
+        );
+        assert_one_line(&message);
+    }
+}
+
+#[test]
+fn a_name_with_no_control_character_is_shown_as_it_is() {
+    let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
+        .arg("-x\u{2027}\u{202a}ü日 \\y")
+        .output()
+        .unwrap();
+    assert_eq!(
+        stderr(&output),
+        format!("error: unknown option -x\u{2027}\u{202a}ü日 \\y. {USAGE}\n")
+    );
+}
+
 #[test]
 fn an_argument_that_is_not_utf_8_exits_2_with_error_and_no_panic() {
     use std::os::unix::ffi::OsStrExt;

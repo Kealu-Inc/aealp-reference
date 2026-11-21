@@ -23,7 +23,10 @@
 //! when an expect file is missing, orphaned or untrue, or when `accepted/` or `refused/` holds an
 //! entry that is not a regular file of the names above (`accepted/` holds `<name>.json` only,
 //! `refused/` holds `<name>.json` and `<name>.expect.json`; another extension or case, a
-//! directory and a symlink are `unexpected entry`).
+//! directory and a symlink are `unexpected entry`). So is an entry of `examples/` that is not the
+//! directory of an exchange, and an entry of an exchange directory that is not `accepted/`,
+//! `refused/`, `changed/` or, for exchange B, `light/`: a file, a directory of another name and a
+//! symlink, even one named like an allowed directory.
 //!
 //! The required items of each exchange are derived from its schema
 //! ([`crate::required::required_pointers`]). The check fails when such an item is named by no
@@ -61,7 +64,10 @@ use serde_json::Value;
 
 use crate::chosen::{self, ChosenItems};
 pub use crate::corpus::Report;
-use crate::corpus::{list, load, parse_expect, rel, restore, Change, Findings, Kind, Skipped};
+use crate::corpus::{
+    check_examples_directory, check_exchange_directory, list, load, parse_expect, rel, restore,
+    Change, Findings, Kind, Skipped,
+};
 use crate::pointer::within;
 use crate::required::{required_pointers, Error as RequiredError};
 use crate::site::{self, SiteItems};
@@ -146,7 +152,9 @@ fn measure(root: &Path, found: &mut Findings, counts: &mut Counts) {
         site: site.as_ref(),
         chosen: chosen.as_ref(),
     };
+    check_examples_directory(root, found);
     for exchange in Exchange::ALL {
+        check_exchange_directory(root, exchange, found);
         measure_exchange(root, &checker, &lists, exchange, found, counts);
     }
 }
