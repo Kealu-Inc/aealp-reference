@@ -666,7 +666,13 @@ fn rust_reading(manifest: &Manifest<'_>, root: &Path, dir: &Path, tree: &Tree) -
             manifest.shown
         ));
     }
-    if tree.sources.is_empty() {
+    // A file that a target names outside `dir` is in the tree, and is no Rust under `dir`. Its path
+    // is `dir` followed by `..` segments, which the files that the walk found never have.
+    let inside = |path: &PathBuf| {
+        path.strip_prefix(dir)
+            .is_ok_and(|rest| !rest.components().any(|part| part == Component::ParentDir))
+    };
+    if !tree.sources.iter().any(inside) {
         return Some(format!(
             "the second program is not Rust: no .rs file under {}",
             under(root, dir)

@@ -269,7 +269,9 @@ fn a_second_directory_that_is_a_link_to_the_first_crate_exits_1_through_cargo() 
         "{out}"
     );
     assert!(
-        out.contains("unmeasured: cannot build the second program: cargo build exited 101: error: failed to parse manifest at"),
+        // What follows `exited 101: ` is what cargo prints, and it depends on the directories above the
+        // clone, so only the text of this program is read.
+        out.contains("unmeasured: cannot build the second program: cargo build exited 101: "),
         "{out}"
     );
 }
