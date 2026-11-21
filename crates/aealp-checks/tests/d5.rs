@@ -652,6 +652,56 @@ fn a_second_crate_whose_only_rust_file_is_one_that_a_target_names_outside_it_is_
     );
 }
 
+#[test]
+fn a_file_that_a_target_reaches_through_a_link_to_a_directory_outside_is_no_rust_under_the_second()
+{
+    // The file of the test above, spelled with `..` and spelled through a symbolic link to a
+    // directory that leads out of the second directory: the walk does not follow the link, so neither
+    // is a file under the second directory, and no build starts.
+    for (how, path) in [
+        ("with ..", "../../tools/x.rs"),
+        ("through a link", "linked/x.rs"),
+    ] {
+        let tools = tempfile::tempdir().unwrap();
+        let (cargo, calls) = logging_cargo(tools.path());
+        let dir = scratch();
+        fs::remove_file(second_file(dir.path(), "src/main.rs")).unwrap();
+        fs::create_dir_all(dir.path().join("tools")).unwrap();
+        fs::write(dir.path().join("tools/x.rs"), "fn main() {}\n").unwrap();
+        symlink("../../tools", second_file(dir.path(), "linked")).unwrap();
+        replace(
+            &second_file(dir.path(), "Cargo.toml"),
+            "path = \"src/main.rs\"",
+            &format!("path = \"{path}\""),
+        );
+        let run = run_with_cargo(dir.path(), &cargo);
+        let line =
+            "D5 fails: the second program is not Rust: no .rs file under crates/aealp-second-check";
+        assert_fails_with(&run, line);
+        assert_eq!(run.lines[0], line, "{how}: {}", run.text());
+        assert!(!calls.exists(), "{how}: D5 started a build");
+    }
+}
+
+#[test]
+fn a_file_that_a_target_reaches_through_a_link_to_a_directory_inside_is_rust_under_the_second() {
+    // The needle of the test above: the same spelling, with the link leading to a directory below
+    // the second directory. The walk finds the file there, and the reading passes.
+    let dir = scratch();
+    fs::remove_file(second_file(dir.path(), "src/main.rs")).unwrap();
+    fs::create_dir_all(second_file(dir.path(), "inside")).unwrap();
+    fs::write(second_file(dir.path(), "inside/x.rs"), "fn main() {}\n").unwrap();
+    symlink("inside", second_file(dir.path(), "linked")).unwrap();
+    replace(
+        &second_file(dir.path(), "Cargo.toml"),
+        "path = \"src/main.rs\"",
+        "path = \"linked/x.rs\"",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert_eq!(run.lines, [pass_line()], "{}", run.text());
+}
+
 // The second crate is not separate from the first.
 
 #[test]
@@ -1124,6 +1174,31 @@ fn a_workspace_manifest_that_is_not_toml_is_not_read_when_nothing_is_taken_over(
     assert_eq!(run.lines, [pass_line()], "{}", run.text());
 }
 
+#[test]
+fn a_workspace_manifest_that_cannot_be_read_is_unmeasured_when_the_second_manifest_takes_over_from_it(
+) {
+    // Mode 000, and bytes that are not UTF-8: the manifest of the root exists, and the dependency
+    // that the second manifest takes over from it cannot be judged without its text.
+    for how in ["mode 000", "not UTF-8"] {
+        let (dir, _) = scratch_in_workspace(
+            "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nfirst = { package = \"aealp-check\", path = \"crates/aealp-check\" }\n",
+            "[dependencies]\nfirst.workspace = true\n",
+        );
+        let workspace = dir.path().join("Cargo.toml");
+        if how == "not UTF-8" {
+            fs::write(&workspace, [0xff]).unwrap();
+        }
+        let _restore = (how == "mode 000").then(|| make_unreadable(&workspace));
+        let error = fs::read_to_string(&workspace).unwrap_err();
+        let run = run_prebuilt(dir.path());
+        assert_eq!(run.code, 2, "{how}: {}", run.text());
+        assert!(run.fails().is_empty(), "{how}: {}", run.text());
+        let said = format!("unmeasured: cannot read Cargo.toml: {error}");
+        assert_eq!(run.unmeasured(), [said.as_str()], "{how}: {}", run.text());
+        assert!(!run.passed(), "{how}: {}", run.text());
+    }
+}
+
 // The second manifest depends on a crate outside its own directory, and the other manifests under
 // the second directory are read as its own is.
 
@@ -1315,6 +1390,86 @@ fn a_helper_inside_the_second_directory_that_is_clean_passes() {
     assert_eq!(run.lines, [pass_line()], "{}", run.text());
 }
 
+/// A package `name` below the second directory, whose manifest holds `tables` after its `[package]`.
+/// Returns the manifest.
+fn package_below_the_second(root: &Path, name: &str, tables: &str) -> PathBuf {
+    fs::create_dir_all(second_file(root, &format!("{name}/src"))).unwrap();
+    fs::write(second_file(root, &format!("{name}/src/lib.rs")), "// x\n").unwrap();
+    let manifest = second_file(root, &format!("{name}/Cargo.toml"));
+    fs::write(
+        &manifest,
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{tables}"),
+    )
+    .unwrap();
+    manifest
+}
+
+/// The packages `a` and `b` below the second directory, with the tables given for each. `b` is made
+/// first, so that the order in which the files are made is not the order of their paths. Returns the
+/// scratch copy and the manifests of `a` and `b`.
+fn first_of_two_below(tables_a: &str, tables_b: &str) -> (tempfile::TempDir, Vec<PathBuf>) {
+    let dir = scratch();
+    let b = package_below_the_second(dir.path(), "b", tables_b);
+    let a = package_below_the_second(dir.path(), "a", tables_a);
+    (dir, vec![a, b])
+}
+
+const DEPENDS_ON_FIRST: &str = "[dependencies]\nfirst = { path = \"../../aealp-check\" }\n";
+const TARGET_IN_FIRST: &str = "[lib]\npath = \"../../aealp-check/src/lib.rs\"\n";
+
+#[test]
+fn a_dependency_in_the_second_manifest_is_named_before_one_in_a_manifest_below_it() {
+    let dir = scratch();
+    let own = second_file(dir.path(), "Cargo.toml");
+    append(
+        &own,
+        "\n[dependencies]\nfirst = { path = \"../aealp-check\" }\n",
+    );
+    package_below_the_second(dir.path(), "helper", DEPENDS_ON_FIRST);
+    let line = line_of_text(&own, "first = { path = \"../aealp-check\" }");
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/Cargo.toml:{line}: [dependencies] key first has the path \"../aealp-check\", which is inside the package aealp-check"),
+    );
+}
+
+#[test]
+fn a_dependency_in_a_manifest_below_the_second_is_named_in_the_order_of_the_paths() {
+    let (dir, manifests) = first_of_two_below(DEPENDS_ON_FIRST, DEPENDS_ON_FIRST);
+    let line = line_of_text(&manifests[0], "first = { path = \"../../aealp-check\" }");
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/a/Cargo.toml:{line}: [dependencies] key first has the path \"../../aealp-check\", which is inside the package aealp-check"),
+    );
+}
+
+#[test]
+fn a_target_in_the_second_manifest_is_named_before_one_in_a_manifest_below_it() {
+    let dir = scratch();
+    let own = second_file(dir.path(), "Cargo.toml");
+    append(&own, "\n[lib]\npath = \"../aealp-check/src/lib.rs\"\n");
+    package_below_the_second(dir.path(), "helper", TARGET_IN_FIRST);
+    let line = line_of_text(&own, "path = \"../aealp-check/src/lib.rs\"");
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/Cargo.toml:{line}: [lib] path \"../aealp-check/src/lib.rs\" is inside the package aealp-check"),
+    );
+}
+
+#[test]
+fn a_target_in_a_manifest_below_the_second_is_named_in_the_order_of_the_paths() {
+    let (dir, manifests) = first_of_two_below(TARGET_IN_FIRST, TARGET_IN_FIRST);
+    let line = line_of_text(&manifests[0], "path = \"../../aealp-check/src/lib.rs\"");
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/a/Cargo.toml:{line}: [lib] path \"../../aealp-check/src/lib.rs\" is inside the package aealp-check"),
+    );
+}
+
 #[test]
 fn a_source_file_that_a_manifest_below_the_second_directory_names_is_read() {
     // The library of the package inside the second directory is a file outside it that names the
@@ -1420,6 +1575,124 @@ fn a_manifest_below_the_second_directory_that_cannot_be_read_is_unmeasured_and_n
         assert_eq!(run.unmeasured(), [said.as_str()], "{how}: {}", run.text());
         assert!(!run.passed(), "{how}: {}", run.text());
     }
+}
+
+#[test]
+fn the_manifest_of_the_second_crate_that_cannot_be_read_is_unmeasured_and_never_a_pass() {
+    // The manifest exists and its text cannot be read, which is not the same as a second crate
+    // without a manifest. With no manifest read, no reading finds a reference, so the line is all
+    // that keeps the run from passing.
+    for how in ["mode 000", "not UTF-8"] {
+        let dir = scratch();
+        let manifest = second_file(dir.path(), "Cargo.toml");
+        if how == "not UTF-8" {
+            fs::write(&manifest, [0xff]).unwrap();
+        }
+        let _restore = (how == "mode 000").then(|| make_unreadable(&manifest));
+        let error = fs::read_to_string(&manifest).unwrap_err();
+        let run = run_prebuilt(dir.path());
+        assert_eq!(run.code, 2, "{how}: {}", run.text());
+        assert!(run.fails().is_empty(), "{how}: {}", run.text());
+        let said = format!("unmeasured: cannot read crates/aealp-second-check/Cargo.toml: {error}");
+        assert_eq!(run.unmeasured(), [said.as_str()], "{how}: {}", run.text());
+        assert!(!run.passed(), "{how}: {}", run.text());
+    }
+}
+
+#[test]
+fn a_manifest_of_the_repository_without_a_package_name_is_unmeasured_and_never_a_pass() {
+    // The manifest of either protected package, read as TOML, has no name to protect, and the
+    // readings cannot be made without one.
+    for manifest in [
+        "crates/aealp-check/Cargo.toml",
+        "crates/aealp-checks/Cargo.toml",
+    ] {
+        let dir = scratch();
+        fs::write(dir.path().join(manifest), "[dependencies]\n").unwrap();
+        let run = run_prebuilt(dir.path());
+        assert_eq!(run.code, 2, "{manifest}: {}", run.text());
+        assert!(run.fails().is_empty(), "{manifest}: {}", run.text());
+        let said = format!("unmeasured: {manifest} has no [package] name");
+        assert_eq!(
+            run.unmeasured(),
+            [said.as_str()],
+            "{manifest}: {}",
+            run.text()
+        );
+        assert!(!run.passed(), "{manifest}: {}", run.text());
+    }
+}
+
+#[test]
+fn a_manifest_of_the_repository_that_is_not_toml_is_unmeasured_and_never_a_pass() {
+    for manifest in [
+        "crates/aealp-check/Cargo.toml",
+        "crates/aealp-checks/Cargo.toml",
+    ] {
+        let dir = scratch();
+        fs::write(dir.path().join(manifest), "[dependencies\n").unwrap();
+        let run = run_prebuilt(dir.path());
+        assert_eq!(run.code, 2, "{manifest}: {}", run.text());
+        assert!(run.fails().is_empty(), "{manifest}: {}", run.text());
+        let unmeasured = run.unmeasured();
+        assert_eq!(unmeasured.len(), 1, "{manifest}: {}", run.text());
+        assert!(
+            unmeasured[0].starts_with(&format!("unmeasured: {manifest} is not valid TOML: "))
+                && unmeasured[0].ends_with("(line 1)"),
+            "{manifest}: {}",
+            run.text()
+        );
+        assert!(!run.passed(), "{manifest}: {}", run.text());
+    }
+}
+
+#[test]
+fn a_file_of_the_first_crate_that_cannot_be_read_is_unmeasured_and_never_a_pass() {
+    // D5 reads every `.rs` file of the first crate toward the second, and a file that it cannot
+    // read is not a file that names nothing.
+    let dir = scratch();
+    let file = dir.path().join("crates/aealp-check/src/lib.rs");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "// first\n").unwrap();
+    let _restore = make_unreadable(&file);
+    let error = fs::read(&file).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let said = format!("unmeasured: cannot read crates/aealp-check/src/lib.rs: {error}");
+    assert_eq!(run.unmeasured(), [said.as_str()], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
+}
+
+#[test]
+fn a_directory_of_the_first_crate_that_cannot_be_read_is_unmeasured_and_never_a_pass() {
+    let dir = scratch();
+    let locked = dir.path().join("crates/aealp-check/src/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("x.rs"), "// x\n").unwrap();
+    let _restore = make_unreadable(&locked);
+    let error = fs::read_dir(&locked).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let said = format!("unmeasured: cannot read crates/aealp-check/src/locked: {error}");
+    assert_eq!(run.unmeasured(), [said.as_str()], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
+}
+
+#[test]
+fn a_file_of_the_second_crate_that_cannot_be_read_is_unmeasured_and_never_a_pass() {
+    // The walk lists the file, and the reading of the sources cannot read its text.
+    let dir = scratch();
+    let file = second_file(dir.path(), "src/main.rs");
+    let _restore = make_unreadable(&file);
+    let error = fs::read(&file).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let said = format!("unmeasured: cannot read crates/aealp-second-check/src/main.rs: {error}");
+    assert_eq!(run.unmeasured(), [said.as_str()], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
 }
 
 // The source files refer to the first crate.

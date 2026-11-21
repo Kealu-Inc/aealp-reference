@@ -10,6 +10,16 @@ mod launcher_support;
 use common::repo;
 use launcher_support::{run_building, target_dir};
 
+/// The tests of the second crate: 142 in its binary and 23, 5 and 7 in `tests/command_line.rs`,
+/// `tests/corpus.rs` and `tests/records.rs`. A smaller number of tests that passed means a test or a
+/// target is no longer run.
+const TESTS: u64 = 177;
+
+/// The result lines of `cargo test` for the second crate: its binary and its three integration
+/// targets. The crate has no library, so there is no line for a library and none for documentation
+/// tests; a library would add two.
+const RESULT_LINES: usize = 4;
+
 /// The numbers `N` of the lines `test result: ok. N passed;` of the output of `cargo test`.
 fn passed_counts(output: &str) -> Vec<u64> {
     output
@@ -42,6 +52,15 @@ fn the_tests_of_the_second_crate_pass() {
         String::from_utf8_lossy(&output.stderr),
     );
     assert_eq!(output.status.code(), Some(0), "{out}{err}");
-    let passed: u64 = passed_counts(&out).iter().sum();
-    assert!(passed > 0, "no test passed: {out}{err}");
+    let counts = passed_counts(&out);
+    assert_eq!(
+        counts.len(),
+        RESULT_LINES,
+        "the targets that passed, one number each: {counts:?}: {out}{err}"
+    );
+    let passed: u64 = counts.iter().sum();
+    assert!(
+        passed >= TESTS,
+        "{passed} tests passed, where {TESTS} are expected: {out}{err}"
+    );
 }

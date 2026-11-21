@@ -54,9 +54,10 @@
 //! when the two programs do not do the same, and its line says what each printed.
 //!
 //! The program is unmeasured when a program cannot be built or started, when a case, a schema or a
-//! manifest of the repository cannot be read, when a file of the second crate cannot be read, and
-//! when a `Cargo.toml` under the second directory other than its own is not TOML. An unmeasured
-//! reason and no failure exits 2, and a pass is printed only when neither was observed.
+//! manifest of the repository cannot be read, when a file of the second crate or a file or directory
+//! of the first crate cannot be read, and when a `Cargo.toml` under the second directory other than
+//! its own is not TOML. An unmeasured reason and no failure exits 2, and a pass is printed only when
+//! neither was observed.
 //!
 //! Every name and text that a line holds is written with its control characters escaped, so that a
 //! file name or an output of a program cannot make a line of its own.
@@ -177,6 +178,9 @@ struct Tree {
     links: Vec<PathBuf>,
     /// The files named `Cargo.toml`, symbolic links to files among them.
     manifests: Vec<PathBuf>,
+    /// The `.rs` files that a manifest names outside the second directory. The walk did not find
+    /// them, so they are read with `sources` and are no Rust under the second directory.
+    named: Vec<PathBuf>,
 }
 
 /// Runs D5 on the repository at `root`.
@@ -424,9 +428,10 @@ fn missing_reading(root: &Path, dir: &Path) -> String {
     format!("the second crate is missing: {} {what}", under(root, dir))
 }
 
-/// Adds to `tree` the `.rs` files that the manifest names outside the second directory `dir`, so that
-/// they are read with the files of the tree. A file inside either protected package is not added:
-/// the reading of the targets names its path.
+/// Adds to `tree.named` the `.rs` files that the manifest names outside the second directory `dir`, so
+/// that they are read with the files of the tree. A file that the walk found, or that another manifest
+/// named, is not added again, and neither is a file inside either protected package: the reading of
+/// the targets names its path.
 fn add_named_sources(
     manifest: &Manifest<'_>,
     dir: &Path,
@@ -442,8 +447,9 @@ fn add_named_sources(
             && !resolve(&path).starts_with(&second)
             && holding(protected, &path).is_none()
             && !tree.sources.contains(&path)
+            && !tree.named.contains(&path)
         {
-            tree.sources.push(path);
+            tree.named.push(path);
         }
     }
 }
@@ -612,6 +618,7 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings, skip: Op
     for entry in entries {
         match entry {
             Ok(entry) => paths.push(entry.path()),
+            // No test makes the system fail on one entry of a directory that it lists.
             Err(e) => found
                 .unmeasured
                 .push(format!("cannot read {}: {e}", under(root, dir))),
@@ -621,6 +628,7 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings, skip: Op
     for path in paths {
         let kind = match fs::symlink_metadata(&path) {
             Ok(meta) => meta.file_type(),
+            // No test removes an entry between its listing and this call.
             Err(e) => {
                 found
                     .unmeasured
@@ -666,13 +674,10 @@ fn rust_reading(manifest: &Manifest<'_>, root: &Path, dir: &Path, tree: &Tree) -
             manifest.shown
         ));
     }
-    // A file that a target names outside `dir` is in the tree, and is no Rust under `dir`. Its path
-    // is `dir` followed by `..` segments, which the files that the walk found never have.
-    let inside = |path: &PathBuf| {
-        path.strip_prefix(dir)
-            .is_ok_and(|rest| !rest.components().any(|part| part == Component::ParentDir))
-    };
-    if !tree.sources.iter().any(inside) {
+    // Only the files that the walk found count: a file that a target names outside `dir` is in
+    // `tree.named`, however its path is spelled, with `..` segments or through a symbolic link to a
+    // directory.
+    if tree.sources.is_empty() {
         return Some(format!(
             "the second program is not Rust: no .rs file under {}",
             under(root, dir)
@@ -1271,7 +1276,7 @@ fn source_reading(
             }
         }
     }
-    for file in &tree.sources {
+    for file in tree.sources.iter().chain(&tree.named) {
         let bytes = match fs::read(file) {
             Ok(bytes) => bytes,
             Err(e) => {
