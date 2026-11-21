@@ -19,8 +19,9 @@
 //!    have the same `PATH`: a directory first that holds the checker as the file `aealp-check`, then
 //!    `/usr/bin` and `/bin`, whatever the `PATH` of this program is. The two differ in the skill
 //!    folder and in nothing else. `claude` is started as the file that the `PATH` of this program names.
-//! 5. The count of `sk-ant-` in what every `claude` process of the run printed, and in every regular
-//!    file below the folder of each trial once its agent has ended.
+//! 5. The count of `sk-ant-` in what every `claude` process of the run printed, in what the checker
+//!    printed on each task, and in every regular file below the folder of each trial once its agent
+//!    has ended.
 //! 6. The verdict: any trial with the skill that was not accepted fails; a run without the skill in
 //!    which the checker refused no task (all three accepted, or a task missing where it did not
 //!    accept) does not measure the skill and is unmeasured; otherwise D6 passes.
@@ -42,7 +43,8 @@
 //! failure that is reported even when something else could not be measured.
 //!
 //! Every line is written with its control characters escaped ([`crate::escape_controls`]), and no
-//! line holds what a `claude` process printed.
+//! line holds what a `claude` process printed. The one line that holds what the checker printed is
+//! the reason of a refusal, and it is left out when it holds the prefix of a token.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -59,7 +61,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::d3::build_cli;
-use crate::d6::{self, Report};
+use crate::d6::{self, Report, STEPS};
 use crate::{escape_controls, sha256, show_path};
 
 /// The number of prompts, and of trials with the skill and without it.
@@ -644,7 +646,8 @@ impl Run<'_> {
         self.lines.push(escape_controls(line.as_ref()));
     }
 
-    /// Starts a `claude` process, and counts the prefixes of a token in what it printed.
+    /// Starts a process of the run, `claude` or the checker, and counts the prefixes of a token in
+    /// what it printed.
     fn spawn(&mut self, command: &mut Command, limit: Duration) -> io::Result<Ran> {
         let ran = run_limited(command, limit)?;
         self.tokens += count_token_prefixes(&ran.stdout) + count_token_prefixes(&ran.stderr);
@@ -888,7 +891,7 @@ impl Run<'_> {
         command
             .args(["--exchange", "a", "task.json"])
             .current_dir(folder);
-        let ran = match run_limited(&mut command, self.options.checker_limit) {
+        let ran = match self.spawn(&mut command, self.options.checker_limit) {
             Ok(ran) => ran,
             Err(e) => return unmeasured(format!("cannot run the checker: {e}")),
         };
@@ -907,6 +910,10 @@ impl Run<'_> {
     fn report_trial(&mut self, arm: Arm, n: usize, verdict: &Verdict) {
         let what = match verdict {
             Verdict::Accepted => "accepted".to_owned(),
+            // The reason is what the checker printed about a file that an agent wrote.
+            Verdict::Refused(reason) if count_token_prefixes(reason.as_bytes()) > 0 => {
+                "refused: the reason is not printed, it holds a token prefix".to_owned()
+            }
             Verdict::Refused(reason) => format!("refused: {reason}"),
             Verdict::NoTask(reason) => reason.clone(),
         };
@@ -919,8 +926,8 @@ impl Run<'_> {
     /// The trials. Returns the numbers that the checker accepted with the skill, and accepted and
     /// refused without it.
     fn trials(&mut self, root: &Path) -> Result<Counts, Stop> {
-        let prompts = self.prompts(root)?;
         let wrote = self.skill(root)?;
+        let prompts = self.prompts(root)?;
         let tools = self.tools(root)?;
         let mut folders = Vec::new();
         for n in 1..=TRIALS {
@@ -1014,7 +1021,7 @@ impl Run<'_> {
                     2
                 } else {
                     self.say(format!(
-                        "D6 passes: installer steps 4 of 4, skill file sha256 equal in {TRIALS} of {TRIALS} folders, with the skill {with} of {TRIALS} accepted, without the skill {without} of {TRIALS} accepted, token prefix count 0"
+                        "D6 passes: installer steps {STEPS} of {STEPS}, skill file sha256 equal in {TRIALS} of {TRIALS} folders, with the skill {with} of {TRIALS} accepted, without the skill {without} of {TRIALS} accepted, token prefix count 0"
                     ));
                     0
                 }
