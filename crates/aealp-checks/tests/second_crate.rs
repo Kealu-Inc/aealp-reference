@@ -13,11 +13,11 @@ mod launcher_support;
 use common::repo;
 use launcher_support::{run_building, target_dir};
 
-/// The tests of the second crate: 142 in its binary and 23, 5 and 7 in `tests/command_line.rs`,
+/// The tests of the second crate: 146 in its binary and 26, 5 and 7 in `tests/command_line.rs`,
 /// `tests/corpus.rs` and `tests/records.rs`. A smaller number of tests that passed means a test or a
 /// target is no longer run. The sum alone does not show that a target is empty, which
 /// `first_target_without_tests` does.
-const TESTS: u64 = 177;
+const TESTS: u64 = 184;
 
 /// The result lines of `cargo test` for the second crate: its binary and its three integration
 /// targets. The crate has no library, so there is no line for a library and none for documentation
@@ -42,10 +42,10 @@ fn first_target_without_tests(counts: &[u64]) -> Option<usize> {
 
 #[test]
 fn a_target_that_passed_no_test_is_found_whatever_the_sum_is() {
-    // The four targets with the 7 tests of the last one written in the first: the sum is 177.
-    assert_eq!(first_target_without_tests(&[149, 23, 5, 0]), Some(3));
-    assert_eq!(first_target_without_tests(&[142, 0, 5, 7]), Some(1));
-    assert_eq!(first_target_without_tests(&[142, 23, 5, 7]), None);
+    // The four targets with the 7 tests of the last one written in the first: the sum is 184.
+    assert_eq!(first_target_without_tests(&[153, 26, 5, 0]), Some(3));
+    assert_eq!(first_target_without_tests(&[146, 0, 5, 7]), Some(1));
+    assert_eq!(first_target_without_tests(&[146, 26, 5, 7]), None);
     assert_eq!(first_target_without_tests(&[]), None);
 }
 
