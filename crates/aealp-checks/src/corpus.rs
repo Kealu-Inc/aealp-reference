@@ -9,9 +9,10 @@
 //! [`check_light_directory`]: an entry there that is not a directory of an allowed name is an
 //! `unexpected entry` too.
 
+use std::ffi::OsString;
 use std::fs;
-use std::io::ErrorKind;
-use std::path::Path;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
 
 use aealp_check::Exchange;
 use serde_json::Value;
@@ -123,52 +124,85 @@ fn classify(name: &str, kind: Kind) -> Entry {
     }
 }
 
+/// An entry of a directory as the listings read it. Its kind is read when the entry is taken from
+/// the directory, so that a failure to read it comes out of the iteration like a failure to read
+/// the next entry.
+struct Seen {
+    path: PathBuf,
+    name: OsString,
+    is_file: bool,
+    is_dir: bool,
+}
+
+/// An entry, or the path of what could not be read and why.
+type Taken = Result<Seen, (PathBuf, io::Error)>;
+
+/// The entries of `dir`, or why the directory cannot be read.
+fn entries_of(dir: &Path) -> io::Result<impl Iterator<Item = Taken>> {
+    let dir = dir.to_path_buf();
+    Ok(fs::read_dir(&dir)?.map(move |entry| {
+        let entry = entry.map_err(|why| (dir.clone(), why))?;
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) => Ok(Seen {
+                path,
+                name: entry.file_name(),
+                is_file: kind.is_file(),
+                is_dir: kind.is_dir(),
+            }),
+            Err(why) => Err((path, why)),
+        }
+    }))
+}
+
 /// Lists the examples and expect files of `dir`. A directory that does not exist lists as empty;
 /// one that cannot be read is unmeasured. Every entry that is not a regular file of an allowed name
 /// is a failure, `unexpected entry`: the check would otherwise skip it without a word. A symlink is
-/// not a regular file, whether it dangles or not, and `entry.file_type()` does not follow it.
+/// not a regular file, whether it dangles or not, and `entry.file_type()` does not follow it. An
+/// entry that cannot be read ends the listing as unmeasured, and the failures of the entries before
+/// it stay: a failure that was observed is exit 1 whatever else could not be measured.
 pub(crate) fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) -> Option<Listing> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Some(Listing::default()),
+    match entries_of(dir) {
+        Ok(entries) => list_entries(entries, root, kind, found),
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(Listing::default()),
         Err(e) => {
             found
                 .unmeasured
                 .push(format!("cannot read {}: {e}", rel(root, dir)));
-            return None;
+            None
         }
-    };
+    }
+}
+
+fn list_entries(
+    entries: impl Iterator<Item = Taken>,
+    root: &Path,
+    kind: Kind,
+    found: &mut Findings,
+) -> Option<Listing> {
     let mut listing = Listing::default();
     let mut unexpected = Vec::new();
+    let mut readable = true;
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
-            Err(e) => {
+            Err((path, why)) => {
                 found
                     .unmeasured
-                    .push(format!("cannot read {}: {e}", rel(root, dir)));
-                return None;
+                    .push(format!("cannot read {}: {why}", rel(root, &path)));
+                readable = false;
+                break;
             }
         };
-        let regular = match entry.file_type() {
-            Ok(file_type) => file_type.is_file(),
-            Err(e) => {
-                found
-                    .unmeasured
-                    .push(format!("cannot read {}: {e}", rel(root, &entry.path())));
-                return None;
-            }
-        };
-        let file_name = entry.file_name();
-        let kind_of = match file_name.to_str() {
-            Some(name) if regular => classify(name, kind),
+        let kind_of = match entry.name.to_str() {
+            Some(name) if entry.is_file => classify(name, kind),
             _ => Entry::Unexpected,
         };
-        let name = file_name.to_string_lossy().into_owned();
+        let name = entry.name.to_string_lossy().into_owned();
         match kind_of {
             Entry::Example => listing.examples.push(name),
             Entry::Expect => listing.expects.push(name),
-            Entry::Unexpected => unexpected.push(rel(root, &entry.path())),
+            Entry::Unexpected => unexpected.push(rel(root, &entry.path)),
         }
     }
     unexpected.sort();
@@ -177,6 +211,9 @@ pub(crate) fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) ->
             .into_iter()
             .map(|path| format!("unexpected entry {path}")),
     );
+    if !readable {
+        return None;
+    }
     listing.examples.sort();
     listing.expects.sort();
     Some(listing)
@@ -190,41 +227,44 @@ const EXCHANGE_DIRECTORIES: [&str; 3] = ["accepted", "refused", "changed"];
 /// directory or not (`entry.file_type()` does not follow it). `list` reads the files of the
 /// directories that hold cases, and this reads what stands around them, which would otherwise be
 /// skipped without a word. A directory that does not exist has no entry, and one that cannot be
-/// read is unmeasured.
+/// read is unmeasured. An entry that cannot be read ends the reading as unmeasured, and the
+/// failures of the entries before it stay.
 fn only_directories(dir: &Path, root: &Path, allowed: &[&str], found: &mut Findings) {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return,
+    match entries_of(dir) {
+        Ok(entries) => only_directories_in(entries, root, allowed, found),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => {
             found
                 .unmeasured
                 .push(format!("cannot read {}: {e}", rel(root, dir)));
-            return;
         }
-    };
+    }
+}
+
+fn only_directories_in(
+    entries: impl Iterator<Item = Taken>,
+    root: &Path,
+    allowed: &[&str],
+    found: &mut Findings,
+) {
     let mut unexpected = Vec::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
-            Err(e) => {
+            Err((path, why)) => {
                 found
                     .unmeasured
-                    .push(format!("cannot read {}: {e}", rel(root, dir)));
-                return;
+                    .push(format!("cannot read {}: {why}", rel(root, &path)));
+                break;
             }
         };
-        let is_directory = match entry.file_type() {
-            Ok(file_type) => file_type.is_dir(),
-            Err(e) => {
-                found
-                    .unmeasured
-                    .push(format!("cannot read {}: {e}", rel(root, &entry.path())));
-                return;
-            }
-        };
-        let name = entry.file_name();
-        if !(is_directory && name.to_str().is_some_and(|name| allowed.contains(&name))) {
-            unexpected.push(rel(root, &entry.path()));
+        if !(entry.is_dir
+            && entry
+                .name
+                .to_str()
+                .is_some_and(|name| allowed.contains(&name)))
+        {
+            unexpected.push(rel(root, &entry.path));
         }
     }
     unexpected.sort();
@@ -371,7 +411,8 @@ pub(crate) fn rel(root: &Path, path: &Path) -> String {
 mod tests {
     use super::{
         check_examples_directory, check_exchange_directory, check_light_directory, classify, list,
-        parse_expect, restore, Entry, Findings, Kind,
+        list_entries, only_directories_in, parse_expect, restore, Entry, Findings, Kind, Seen,
+        Taken,
     };
     use aealp_check::Exchange;
     use serde_json::{json, Value};
@@ -532,7 +573,7 @@ mod tests {
         let found = stray_entries(
             "exchange-b/light",
             &["stray.txt"],
-            &["accepted", "refused", "changed", "detailed"],
+            &["accepted", "refused", "changed", "detailed", "light"],
             &[],
             check_light_directory,
         );
@@ -540,8 +581,57 @@ mod tests {
             found.failures,
             [
                 "unexpected entry examples/exchange-b/light/detailed",
+                "unexpected entry examples/exchange-b/light/light",
                 "unexpected entry examples/exchange-b/light/stray.txt",
             ]
+        );
+    }
+
+    /// A stray file of `examples/` that was taken, and then an entry that cannot be read: what
+    /// `read_dir` gives when a later entry fails, which no input of a test makes it give.
+    fn a_stray_file_and_then_an_entry_that_cannot_be_read() -> Vec<Taken> {
+        let root = std::path::Path::new("/corpus");
+        vec![
+            Ok(Seen {
+                path: root.join("examples/stray.txt"),
+                name: "stray.txt".into(),
+                is_file: true,
+                is_dir: false,
+            }),
+            Err((
+                root.join("examples"),
+                std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            )),
+        ]
+    }
+
+    #[test]
+    fn a_stray_entry_seen_before_one_that_cannot_be_read_is_still_a_failure() {
+        let root = std::path::Path::new("/corpus");
+        let mut found = Findings::default();
+        let listing = list_entries(
+            a_stray_file_and_then_an_entry_that_cannot_be_read().into_iter(),
+            root,
+            Kind::Accepted,
+            &mut found,
+        );
+        assert!(listing.is_none());
+        assert_eq!(found.failures, ["unexpected entry examples/stray.txt"]);
+        assert_eq!(
+            found.unmeasured,
+            ["cannot read examples: permission denied"]
+        );
+        let mut found = Findings::default();
+        only_directories_in(
+            a_stray_file_and_then_an_entry_that_cannot_be_read().into_iter(),
+            root,
+            &["exchange-a"],
+            &mut found,
+        );
+        assert_eq!(found.failures, ["unexpected entry examples/stray.txt"]);
+        assert_eq!(
+            found.unmeasured,
+            ["cannot read examples: permission denied"]
         );
     }
 
