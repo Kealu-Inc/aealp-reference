@@ -646,7 +646,8 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings, skip: Op
     for path in paths {
         let kind = match fs::symlink_metadata(&path) {
             Ok(meta) => meta.file_type(),
-            // No test removes an entry between its listing and this call.
+            // A directory that can be listed and not searched, mode 444, fails here for each of its
+            // entries.
             Err(e) => {
                 tree.could_not_read(found, root, &path, &e);
                 continue;
