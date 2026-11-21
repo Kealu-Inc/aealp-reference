@@ -24,7 +24,9 @@
 //!    folder and in nothing else. `claude` is started as the file that the `PATH` of this program names.
 //! 6. The count of `sk-ant-` in what every `claude` process of the run printed, in what the checker
 //!    printed on each task, and in every regular file below the folder of each trial once its agent
-//!    has ended.
+//!    has ended. A count of 0 is reported only when every pipe was read to its end: when a read failed,
+//!    or a pipe was still open `GRACE` after its process ended, the run is unmeasured. A count above 0
+//!    is a failure whatever else was not read.
 //! 7. The verdict: any trial with the skill that was not accepted fails; a run without the skill in
 //!    which the checker refused no task (all three accepted, or a task missing where it did not
 //!    accept) does not measure the skill and is unmeasured; otherwise D6 passes.
@@ -33,7 +35,9 @@
 //! of the run does not inherit `CLAUDE_CONFIG_DIR`, `AWS_BEARER_TOKEN_BEDROCK`, `CLAUDE_EFFORT`, or a
 //! variable that begins `ANTHROPIC_` or `CLAUDE_CODE_` ([`is_removed`]). The
 //! program never reads the credential file or the keychain of the login, and passes no token in the
-//! environment, an argument or a file.
+//! environment, an argument or a file. `tests/d6_trials.rs` plants a credential file with a token
+//! prefix in the home of every case and checks that the run does not print it, copy it or change it.
+//! No test covers the keychain.
 //!
 //! The arguments of a trial are `-p <prompt> --output-format json --setting-sources project
 //! --max-turns 12 --allowedTools Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*)
@@ -343,18 +347,45 @@ enum How {
     Lost,
 }
 
-/// What a process printed, and how it ended.
+/// How the reading of a pipe stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// The pipe reached its end, so everything that was written to it was read.
+    Ended,
+    /// A read failed, or there was no pipe to read, so what was written after that was not read.
+    Failed,
+    /// The pipe was still open when `GRACE` passed, so what is written to it later is not read.
+    Open,
+}
+
+impl Reading {
+    /// Why the bytes that were read are not all that the process printed, or `None` when they are.
+    fn why_not_all(self) -> Option<&'static str> {
+        match self {
+            Reading::Ended => None,
+            Reading::Failed => Some("a read of the output of a process failed"),
+            Reading::Open => {
+                Some("the output of a process was still open when the time to read it ran out")
+            }
+        }
+    }
+}
+
+/// What a process printed, how each pipe was read, and how the process ended.
 #[derive(Debug)]
 struct Ran {
     how: How,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    stdout_read: Reading,
+    stderr_read: Reading,
 }
 
-/// A thread that reads a pipe to its end into a buffer that can be read at any time.
+/// A thread that reads a pipe to its end into a buffer that can be read at any time, and says how its
+/// reading stopped.
 struct Reader {
     buffer: Arc<Mutex<Vec<u8>>>,
-    thread: JoinHandle<()>,
+    thread: JoinHandle<Reading>,
 }
 
 fn lock(buffer: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
@@ -370,10 +401,10 @@ fn read_pipe(mut pipe: impl Read + Send + 'static) -> Reader {
         let mut chunk = [0u8; 8192];
         loop {
             match pipe.read(&mut chunk) {
-                Ok(0) => break,
+                Ok(0) => return Reading::Ended,
                 Ok(n) => lock(&sink).extend_from_slice(&chunk[..n]),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
+                Err(_) => return Reading::Failed,
             }
         }
     });
@@ -381,15 +412,22 @@ fn read_pipe(mut pipe: impl Read + Send + 'static) -> Reader {
 }
 
 impl Reader {
-    /// What was read, once the pipe is at its end or `GRACE` has passed. A process that was started by
-    /// the one that ended can hold the pipe open: the thread is then left to end by itself.
-    fn finish(self) -> Vec<u8> {
+    /// What was read, and how the reading stopped, once the pipe is at its end, a read has failed or
+    /// `GRACE` has passed. A process that was started by the one that ended can hold the pipe open: the
+    /// thread is then left to end by itself, and the reading is `Open`.
+    fn finish(self) -> (Vec<u8>, Reading) {
         let end = Instant::now() + GRACE;
         while !self.thread.is_finished() && Instant::now() < end {
             thread::sleep(POLL);
         }
+        let reading = if self.thread.is_finished() {
+            // A thread that panicked read nothing more.
+            self.thread.join().unwrap_or(Reading::Failed)
+        } else {
+            Reading::Open
+        };
         let bytes = lock(&self.buffer).clone();
-        bytes
+        (bytes, reading)
     }
 }
 
@@ -421,11 +459,21 @@ fn run_limited(command: &mut Command, limit: Duration) -> io::Result<Ran> {
             }
         }
     };
+    let (stdout, stdout_read) = finished(stdout);
+    let (stderr, stderr_read) = finished(stderr);
     Ok(Ran {
         how,
-        stdout: stdout.map(Reader::finish).unwrap_or_default(),
-        stderr: stderr.map(Reader::finish).unwrap_or_default(),
+        stdout,
+        stderr,
+        stdout_read,
+        stderr_read,
     })
+}
+
+/// What `reader` read, and how. A pipe that was not taken from the process is not a pipe that was read
+/// to its end.
+fn finished(reader: Option<Reader>) -> (Vec<u8>, Reading) {
+    reader.map_or((Vec::new(), Reading::Failed), Reader::finish)
 }
 
 /// The `loggedIn` of the JSON that `claude auth status` printed, or `None` when it printed no JSON
@@ -646,6 +694,9 @@ struct Run<'a> {
     options: &'a Options,
     lines: Vec<String>,
     tokens: usize,
+    /// Why the output of a process was not read to its end, for the first process of which that is
+    /// so. `tokens` then counts what was read and not what was printed.
+    unread: Option<&'static str>,
 }
 
 /// What a line that holds the prefix of a token is printed as.
@@ -660,6 +711,17 @@ pub fn argument_error_line(reason: &str) -> String {
         line
     } else {
         WITHHELD_LINE.to_owned()
+    }
+}
+
+impl<'a> Run<'a> {
+    fn new(options: &'a Options) -> Run<'a> {
+        Run {
+            options,
+            lines: Vec::new(),
+            tokens: 0,
+            unread: None,
+        }
     }
 }
 
@@ -682,10 +744,17 @@ impl Run<'_> {
     }
 
     /// Starts a process of the run, `claude` or the checker, and counts the prefixes of a token in
-    /// what it printed.
+    /// what it printed. A process of which the program did not read all that it printed is noted, so
+    /// that the run does not report a count of 0 for it.
     fn spawn(&mut self, command: &mut Command, limit: Duration) -> io::Result<Ran> {
         let ran = run_limited(command, limit)?;
         self.tokens += count_token_prefixes(&ran.stdout) + count_token_prefixes(&ran.stderr);
+        if self.unread.is_none() {
+            self.unread = ran
+                .stdout_read
+                .why_not_all()
+                .or_else(|| ran.stderr_read.why_not_all());
+        }
         Ok(ran)
     }
 
@@ -1062,6 +1131,12 @@ impl Run<'_> {
                 if self.tokens > 0 {
                     return self.token_failure();
                 }
+                if let Some(why) = self.unread {
+                    self.say(format!(
+                        "unmeasured: {why}, so the token prefix count of the run is not known"
+                    ));
+                    return 2;
+                }
                 self.say("token prefix count: 0");
                 if with < TRIALS {
                     self.say(format!(
@@ -1092,11 +1167,7 @@ impl Run<'_> {
 /// Runs D6 trials on the repository at `root`.
 pub fn run(root: &Path, options: &Options) -> Report {
     let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
-    let mut run = Run {
-        options,
-        lines: Vec::new(),
-        tokens: 0,
-    };
+    let mut run = Run::new(options);
     let exit_code = run.measure(&root);
     Report {
         lines: run.lines,
@@ -1338,6 +1409,10 @@ mod tests {
         assert!(matches!(ran.how, How::Exited(status) if status.code() == Some(3)));
         assert_eq!(ran.stdout, b"out\n");
         assert_eq!(ran.stderr, b"err\n");
+        assert_eq!(
+            (ran.stdout_read, ran.stderr_read),
+            (Reading::Ended, Reading::Ended)
+        );
     }
 
     #[test]
@@ -1350,6 +1425,10 @@ mod tests {
         let ran = run_limited(&mut command, Duration::from_secs(60)).unwrap();
         assert!(matches!(ran.how, How::Exited(status) if status.success()));
         assert_eq!((ran.stdout.len(), ran.stderr.len()), (3_000_000, 3_000_000));
+        assert_eq!(
+            (ran.stdout_read, ran.stderr_read),
+            (Reading::Ended, Reading::Ended)
+        );
     }
 
     #[test]
@@ -1380,8 +1459,110 @@ mod tests {
             ran.how
         );
         assert_eq!(ran.stdout, b"started\n");
+        // Neither pipe reached its end, and the reading says so.
+        assert_eq!(
+            (ran.stdout_read, ran.stderr_read),
+            (Reading::Open, Reading::Open)
+        );
         assert!(took >= Duration::from_secs(3), "{took:?}");
         assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+
+    /// A pipe that gives each of `steps` in turn and then ends, or fails when `fails` is set.
+    struct Scripted {
+        steps: Vec<io::Result<&'static [u8]>>,
+        fails: bool,
+    }
+
+    impl Read for Scripted {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.steps.is_empty() {
+                return if self.fails {
+                    Err(io::Error::other("planted"))
+                } else {
+                    Ok(0)
+                };
+            }
+            self.steps.remove(0).map(|bytes| {
+                buf[..bytes.len()].copy_from_slice(bytes);
+                bytes.len()
+            })
+        }
+    }
+
+    #[test]
+    fn a_read_that_fails_is_reported_as_failed_with_what_was_read_before_it() {
+        let pipe = Scripted {
+            steps: vec![Ok(b"ab"), Ok(b"c")],
+            fails: true,
+        };
+        let (bytes, reading) = read_pipe(pipe).finish();
+        assert_eq!(bytes, b"abc");
+        assert_eq!(reading, Reading::Failed);
+    }
+
+    #[test]
+    fn a_read_that_fails_at_once_is_reported_as_failed_with_nothing() {
+        let pipe = Scripted {
+            steps: Vec::new(),
+            fails: true,
+        };
+        assert_eq!(read_pipe(pipe).finish(), (Vec::new(), Reading::Failed));
+    }
+
+    #[test]
+    fn an_interrupted_read_is_tried_again_and_the_pipe_ends() {
+        let pipe = Scripted {
+            steps: vec![
+                Ok(b"ab"),
+                Err(io::Error::from(io::ErrorKind::Interrupted)),
+                Ok(b"c"),
+            ],
+            fails: false,
+        };
+        let (bytes, reading) = read_pipe(pipe).finish();
+        assert_eq!(bytes, b"abc");
+        assert_eq!(reading, Reading::Ended);
+    }
+
+    #[test]
+    fn a_pipe_that_was_not_taken_is_not_a_pipe_that_was_read_to_its_end() {
+        assert_eq!(finished(None), (Vec::new(), Reading::Failed));
+    }
+
+    #[test]
+    fn only_a_pipe_that_ended_has_all_that_the_process_printed() {
+        assert_eq!(Reading::Ended.why_not_all(), None);
+        assert_eq!(
+            Reading::Failed.why_not_all(),
+            Some("a read of the output of a process failed")
+        );
+        assert_eq!(
+            Reading::Open.why_not_all(),
+            Some("the output of a process was still open when the time to read it ran out")
+        );
+    }
+
+    #[test]
+    fn a_run_notes_the_first_process_of_which_it_did_not_read_all() {
+        let options = options("claude");
+        let mut run = Run::new(&options);
+        let mut ended = Command::new("sh");
+        ended.args(["-c", "echo out"]);
+        run.spawn(&mut ended, Duration::from_secs(30)).unwrap();
+        assert_eq!(run.unread, None);
+        // The subshell holds standard output for 4 seconds and has no standard error, so one pipe is
+        // read for the grace and the other reaches its end.
+        let mut held = Command::new("sh");
+        held.args(["-c", "(sleep 4) 2>/dev/null & exit 0"]);
+        let ran = run.spawn(&mut held, Duration::from_secs(30)).unwrap();
+        assert_eq!(ran.stdout_read, Reading::Open);
+        assert_eq!(ran.stderr_read, Reading::Ended);
+        let open = "the output of a process was still open when the time to read it ran out";
+        assert_eq!(run.unread, Some(open));
+        // A later process that ended does not clear it.
+        run.spawn(&mut ended, Duration::from_secs(30)).unwrap();
+        assert_eq!(run.unread, Some(open));
     }
 
     #[test]
@@ -1646,11 +1827,7 @@ mod tests {
         }
         let checker = script(scratch.path(), "checker", body);
         let options = options("claude");
-        let mut run = Run {
-            options: &options,
-            lines: Vec::new(),
-            tokens: 0,
-        };
+        let mut run = Run::new(&options);
         let verdict = run.judge(Arm::Without, 2, &folder, &checker);
         (verdict, scratch)
     }
@@ -1730,11 +1907,7 @@ mod tests {
         let checker = script(scratch.path(), "checker", "exec sleep 30");
         let mut options = options("claude");
         options.checker_limit = Duration::from_millis(500);
-        let mut run = Run {
-            options: &options,
-            lines: Vec::new(),
-            tokens: 0,
-        };
+        let mut run = Run::new(&options);
         let started = Instant::now();
         let Err(Stop::Unmeasured(reason)) = run.judge(Arm::With, 3, &folder, &checker) else {
             panic!("a checker that does not end is unmeasured");
@@ -1754,11 +1927,7 @@ mod tests {
         );
         let mut options = options(claude.to_str().unwrap());
         options.login_limit = Duration::from_secs(1);
-        let mut run = Run {
-            options: &options,
-            lines: Vec::new(),
-            tokens: 0,
-        };
+        let mut run = Run::new(&options);
         let started = Instant::now();
         let Err(Stop::Unmeasured(reason)) = run.login() else {
             panic!("a login that does not end is unmeasured");
@@ -1813,11 +1982,7 @@ mod tests {
             .unwrap();
         let checker = script(scratch.path(), "checker", "echo accepted");
         let options = options("claude");
-        let mut run = Run {
-            options: &options,
-            lines: Vec::new(),
-            tokens: 0,
-        };
+        let mut run = Run::new(&options);
         assert_eq!(
             run.judge(Arm::With, 1, &folder, &checker).unwrap(),
             Verdict::NoTask("task.json is not a regular file".to_owned())
@@ -1864,11 +2029,7 @@ mod tests {
         let folder = scratch.path().join("folder");
         file(&folder.join("task.json"), "{}");
         let options = options("claude");
-        let mut run = Run {
-            options: &options,
-            lines: Vec::new(),
-            tokens: 0,
-        };
+        let mut run = Run::new(&options);
         let Err(Stop::Unmeasured(reason)) =
             run.judge(Arm::With, 1, &folder, &scratch.path().join("none"))
         else {
@@ -1886,11 +2047,7 @@ mod tests {
             _scratch: Scratch::new().unwrap(),
         };
         let options = options("/nonexistent/d6-trials-claude");
-        let mut run = Run {
-            options: &options,
-            lines: Vec::new(),
-            tokens: 0,
-        };
+        let mut run = Run::new(&options);
         for (arm, word) in [(Arm::With, "with"), (Arm::Without, "without")] {
             let Err(Stop::Unmeasured(reason)) =
                 run.trial(arm, 2, "prompt", scratch.path(), &tools, &[])

@@ -83,3 +83,14 @@ pub fn plant_strays(root: &Path, place: &str) -> Vec<String> {
         .map(|name| format!("{place}/{name}"))
         .collect()
 }
+
+/// The directory that a toolchain variable names in the environment of the test: `CARGO_HOME` or
+/// `RUSTUP_HOME` as it is set, or the directory below the `HOME` of the test that it defaults to. A
+/// test that starts a program under a `HOME` of its own passes both on, because `cargo` takes both
+/// from `HOME` when they are not set.
+pub fn toolchain(variable: &str, default: &str) -> PathBuf {
+    match std::env::var_os(variable).filter(|v| !v.is_empty()) {
+        Some(value) => PathBuf::from(value),
+        None => PathBuf::from(std::env::var_os("HOME").expect("HOME is not set")).join(default),
+    }
+}

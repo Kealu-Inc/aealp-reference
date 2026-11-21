@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 
 mod common;
 mod launcher_support;
-use common::{copy_tree, repo};
+use common::{copy_tree, repo, toolchain};
 use launcher_support::{first_program, run_building, target_dir};
 
 /// Copies the clone, without `target/` and `.git/`, to `dir`: everything that the program needs to
@@ -102,12 +102,18 @@ fn stand_in() -> (tempfile::TempDir, PathBuf) {
 }
 
 /// Starts the launcher of the copy `root` from the directory `cwd` with the real `cargo`, and `args`
-/// after it, with the environment variables `env`.
+/// after it, with the environment variables `env`. The program runs under a `HOME` of its own, which
+/// is empty: the `HOME` of the machine can hold a copy of the skill that `install.sh` wrote, and the
+/// program stops on it. The toolchain stays where the machine has it.
 fn run_launcher_in(root: &Path, cwd: &Path, args: &[&Path], env: &[(&str, &str)]) -> Output {
+    let home = tempfile::tempdir().unwrap();
     let mut command = Command::new(root.join("checks/d6"));
     command
         .args(args)
         .current_dir(cwd)
+        .env("HOME", home.path())
+        .env("CARGO_HOME", toolchain("CARGO_HOME", ".cargo"))
+        .env("RUSTUP_HOME", toolchain("RUSTUP_HOME", ".rustup"))
         .env("CARGO_TARGET_DIR", target_dir());
     for (name, value) in env {
         command.env(name, value);

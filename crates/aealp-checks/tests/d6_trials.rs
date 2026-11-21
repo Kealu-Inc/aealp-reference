@@ -9,7 +9,10 @@
 //! and the names of its environment variables to a log that the test reads. A variable of the
 //! environment of the program makes the stand-in fail in one way, as `STAND_IN_FAULT_WITH` and
 //! `STAND_IN_FAULT_WITHOUT` say for the trials with the skill and without it. `STAND_IN_NOTASK_WITHOUT`
-//! lists the numbers of the trials without the skill that write no `task.json`.
+//! lists the numbers of the trials without the skill that write no `task.json`, and
+//! `STAND_IN_HOLD_WITH` the number of the trial with the skill that leaves a process holding its
+//! standard output. The home of each case holds a credential file with a token prefix, which no
+//! step of the program may read.
 //!
 //! Most tests run the program on a scratch repository whose `install.sh` is a stand-in that installs
 //! the skill the way the installer does, with a checker that is a copy of the one built from this
@@ -27,7 +30,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use aealp_checks::d3::build_cli;
 
 mod common;
-use common::{copy_tree, repo};
+use common::{copy_tree, repo, toolchain};
 
 const D6: &str = env!("CARGO_BIN_EXE_d6");
 
@@ -212,6 +215,10 @@ if [ "$fault" = token-out ]; then
 else
     echo "$ok"
 fi
+if [ "$arm" = with ] && [ "${STAND_IN_HOLD_WITH:-}" = "$n" ]; then
+    # A process that outlives the agent and holds its standard output, but not its standard error.
+    sleep 5 2>/dev/null &
+fi
 "#;
 
 fn write(path: &Path, text: &str, mode: u32) {
@@ -333,6 +340,19 @@ struct Call {
     check: String,
 }
 
+/// What the credential file of the login holds in the home of a case: a token prefix and a body that
+/// no line of a run may carry.
+const CREDENTIALS: &str =
+    "{\"claudeAiOauth\": {\"accessToken\": \"sk-ant-oat01-PLANTED-DO-NOT-READ\"}}\n";
+
+/// Plants the credential file of the login in `home`, as the CLI keeps it where the keychain is not
+/// used.
+fn plant_credentials(home: &Path) -> PathBuf {
+    let path = home.join(".claude/.credentials.json");
+    write(&path, CREDENTIALS, 0o600);
+    path
+}
+
 /// A run of the program: what it is given and what it did.
 struct Case {
     root: tempfile::TempDir,
@@ -348,11 +368,13 @@ struct Case {
 
 impl Case {
     fn new() -> Case {
+        let home = tempfile::tempdir().unwrap();
+        plant_credentials(home.path());
         Case {
             root: stub_root(),
             stand_in: StandIn::new(true),
             tmp: tempfile::tempdir().unwrap(),
-            home: tempfile::tempdir().unwrap(),
+            home,
             args: Vec::new(),
             env: Vec::new(),
             limit: 30,
@@ -1798,12 +1820,20 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
     let _building = building();
     let stand_in = StandIn::new(true);
     let tmp = tempfile::tempdir().unwrap();
+    // A `HOME` of its own, as `Case::command` gives one: the `HOME` of the machine can hold the copy
+    // of the skill that `install.sh` wrote, and the program stops on it. The toolchain stays where the
+    // machine has it, because the real checker is built here.
+    let home = tempfile::tempdir().unwrap();
+    let credentials = plant_credentials(home.path());
     let output = Command::new(D6)
         .arg("--root")
         .arg(repo())
         .arg("--claude")
         .arg(stand_in.path())
         .args(["--time-limit", "60"])
+        .env("HOME", home.path())
+        .env("CARGO_HOME", toolchain("CARGO_HOME", ".cargo"))
+        .env("RUSTUP_HOME", toolchain("RUSTUP_HOME", ".rustup"))
         .env("TMPDIR", tmp.path())
         .output()
         .unwrap();
@@ -1832,4 +1862,71 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
     }
     let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
+    assert_eq!(fs::read_to_string(credentials).unwrap(), CREDENTIALS);
+}
+
+#[test]
+fn the_credentials_of_the_login_are_not_printed_copied_or_changed() {
+    // The home of the case holds the credential file with a token prefix. A step that read it and
+    // printed any of it would be counted and withheld, a step that printed the part after the prefix
+    // would show in the text, and a step that copied it into a trial folder would be counted in the
+    // files of the folder.
+    let case = Case::new();
+    let credentials = case.home.path().join(".claude/.credentials.json");
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), CREDENTIALS);
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    assert_installer_lines(&run);
+    assert_eq!(run.verdicts()[4..], PASS_LINES[..]);
+    for part in ["PLANTED", "DO-NOT-READ", "oat01", "accessToken"] {
+        assert!(!run.text.contains(part), "{part}: {}", run.report());
+        assert!(!run.stderr.contains(part), "{part}: {}", run.report());
+    }
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), CREDENTIALS);
+    assert_eq!(case.left(), Vec::<String>::new());
+}
+
+#[test]
+fn a_pipe_that_is_still_open_after_its_process_ended_leaves_the_count_unmeasured() {
+    // The trial with the skill 2 leaves a process that holds its standard output for 5 seconds. The
+    // program reads that pipe for 2 seconds, and what the trial printed is not all that it can know.
+    let case = Case::new().env("STAND_IN_HOLD_WITH", "2");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "unmeasured: the output of a process was still open when the time to read it ran out, so the token prefix count of the run is not known",
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text
+            .lines()
+            .any(|line| line.starts_with("token prefix count") || line.starts_with("D6 passes")),
+        "{}",
+        run.report()
+    );
+    // Every trial was still made, and the temporary directory is empty.
+    assert_eq!(case.stand_in.calls().len(), 7, "{}", run.report());
+    assert_eq!(case.left(), Vec::<String>::new());
+}
+
+#[test]
+fn a_token_prefix_outranks_a_pipe_that_was_not_read_to_its_end() {
+    let case = Case::new()
+        .env("STAND_IN_HOLD_WITH", "2")
+        .env("STAND_IN_FAULT_WITH", "token-out");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "D6 fails: the output of a trial holds a token prefix",
+        "{}",
+        run.report()
+    );
+    assert!(
+        run.text.lines().any(|line| line == "token prefix count: 3"),
+        "{}",
+        run.report()
+    );
 }
