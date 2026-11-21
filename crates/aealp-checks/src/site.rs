@@ -53,11 +53,25 @@ pub fn read(root: &Path) -> Result<SiteItems, String> {
 
 /// Checks the shape of a parsed list and returns its items.
 pub fn parse(doc: &Value) -> Result<SiteItems, String> {
+    let lists = parse_lists(doc, |_| Ok(()))?;
+    Ok(lists
+        .into_iter()
+        .map(|(letter, list)| (letter, list.into_iter().map(|(item, ())| item).collect()))
+        .collect())
+}
+
+/// Checks the shape that `checks/site-items.json` and `checks/chosen-items.json` share, and
+/// returns the entries of each exchange: the item and the pointer, and what `extra` reads of the
+/// entry beside them. An error of `extra` is the reason that the entry is not valid.
+pub(crate) fn parse_lists<T>(
+    doc: &Value,
+    extra: impl Fn(&Value) -> Result<T, String>,
+) -> Result<BTreeMap<char, Vec<(SiteItem, T)>>, String> {
     let exchanges = doc
         .get("exchanges")
         .and_then(Value::as_object)
         .ok_or("exchanges must be an object")?;
-    let mut out = SiteItems::new();
+    let mut out = BTreeMap::new();
     for (letter, list) in exchanges {
         let letter = match letter.as_str() {
             "A" => 'A',
@@ -89,7 +103,9 @@ pub fn parse(doc: &Value) -> Result<SiteItems, String> {
                     "entry {index} of exchange {letter}: pointer must start with /"
                 ));
             }
-            items.push(SiteItem { item, pointer });
+            let more =
+                extra(entry).map_err(|why| format!("entry {index} of exchange {letter}: {why}"))?;
+            items.push((SiteItem { item, pointer }, more));
         }
         out.insert(letter, items);
     }

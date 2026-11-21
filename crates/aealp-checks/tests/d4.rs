@@ -46,7 +46,7 @@ fn checker_being_built() -> RwLockWriteGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// A scratch copy of `schemas/` and `examples/`: what D4 reads.
+/// A scratch copy of `schemas/`, `examples/` and the two lists of `checks/`: what D4 reads.
 fn scratch() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fill_scratch(dir.path());
@@ -56,6 +56,14 @@ fn scratch() -> tempfile::TempDir {
 fn fill_scratch(root: &Path) {
     for part in ["schemas", "examples"] {
         copy_tree(&repo().join(part), &root.join(part));
+    }
+    fs::create_dir(root.join("checks")).unwrap();
+    for list in ["site-items.json", "chosen-items.json"] {
+        fs::copy(
+            repo().join("checks").join(list),
+            root.join("checks").join(list),
+        )
+        .unwrap();
     }
 }
 
@@ -189,8 +197,14 @@ fn every_case_and_the_pair() -> usize {
 
 #[test]
 fn a_scratch_copy_passes_too_without_the_other_files_of_the_repository() {
+    // Of `checks/` D4 reads the two lists and nothing else: not the launchers and not the pins.
     let dir = scratch();
-    assert!(!dir.path().join("checks").exists());
+    let mut kept: Vec<_> = fs::read_dir(dir.path().join("checks"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, ["chosen-items.json", "site-items.json"]);
     let report = run_real(dir.path());
     assert_eq!(report.exit_code, 0, "{}", text(&report));
     assert_eq!(report.lines, [pass_line()]);
@@ -520,6 +534,154 @@ fn a_required_item_added_to_the_schema_of_a_level_needs_a_refusal_case_at_that_l
         );
         assert!(!text(&report).contains(other), "{}", text(&report));
     }
+}
+
+/// Takes `item` out of the `required` of the schema node at `parent` of a schema file, a JSON
+/// pointer in the file (`""` for the root).
+fn drop_required(root: &Path, file: &str, parent: &str, item: &str) {
+    let path = root.join("schemas").join(file);
+    let mut schema = read_json(&path);
+    schema.pointer_mut(parent).unwrap()["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry != item);
+    write_json(&path, &schema);
+}
+
+const LIGHT_SCHEMA: &str = "exchange-b-report-light.schema.json";
+
+// The lists of `checks/`: the lighter schema requires what the site states and what the chosen list
+// says the lighter level requires. D2 makes the same demand of the schemas that it reads.
+
+#[test]
+fn a_site_item_that_the_lighter_schema_stops_requiring_fails_though_its_case_is_deleted() {
+    let dir = scratch();
+    drop_required(dir.path(), LIGHT_SCHEMA, "", "method");
+    remove_case(dir.path(), Level::Light, "refused", "missing-method");
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failures(&report),
+        ["D4 fails: site item B6 method (/method) is not required by the exchange B schema at the light level"],
+        "{}",
+        text(&report)
+    );
+    assert!(!text(&report).contains("D4 passes:"));
+}
+
+#[test]
+fn a_chosen_item_that_the_lighter_schema_stops_requiring_fails_though_its_case_is_deleted() {
+    let dir = scratch();
+    drop_required(
+        dir.path(),
+        LIGHT_SCHEMA,
+        "/properties/timestamps",
+        "started_at",
+    );
+    remove_case(
+        dir.path(),
+        Level::Light,
+        "refused",
+        "missing-timestamps-started-at",
+    );
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failures(&report),
+        ["D4 fails: chosen item B7 timestamps: started (/timestamps/started_at) is not required by the exchange B schema at the light level"],
+        "{}",
+        text(&report)
+    );
+}
+
+#[test]
+fn the_detailed_schema_is_measured_against_the_lists_by_d2_and_not_by_d4() {
+    // The detailed schema stops requiring a site item and its cases go. D4 derives what is required
+    // from the schema that it reads and finds nothing missing; D2 fails for it.
+    let dir = scratch();
+    drop_required(dir.path(), "exchange-b-report.schema.json", "", "method");
+    remove_case(dir.path(), Level::Detailed, "refused", "missing-method");
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn who_assigned_a_status_and_the_basis_are_not_demanded_of_the_lighter_schema() {
+    // The chosen list marks both for the detailed level, so the lighter schema leaves them optional
+    // and the repository passes. A list that marks one for every level demands it there.
+    let list: Value = read_json(&repo().join("checks/chosen-items.json"));
+    for field in ["assigned_by", "basis"] {
+        let pointer = format!("/requirement_statuses/0/{field}");
+        let entry = list["exchanges"]["B"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["pointer"] == pointer.as_str())
+            .unwrap();
+        assert_eq!(entry["required"], "detailed", "{field}");
+    }
+    let dir = scratch();
+    let path = dir.path().join("checks/chosen-items.json");
+    let mut list = read_json(&path);
+    for entry in list["exchanges"]["B"].as_array_mut().unwrap() {
+        if entry["pointer"] == "/requirement_statuses/0/assigned_by" {
+            entry["required"] = json!(true);
+        }
+    }
+    write_json(&path, &list);
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failures(&report),
+        ["D4 fails: chosen item B5 status for each requirement: assigned by (/requirement_statuses/0/assigned_by) is not required by the exchange B schema at the light level"],
+        "{}",
+        text(&report)
+    );
+}
+
+/// The list of `checks/` to damage, the line that D4 prints for it, and what to do to the file.
+type Damage = (&'static str, &'static str, Box<dyn Fn(&Path)>);
+
+#[test]
+fn a_missing_or_invalid_list_of_checks_is_unmeasured_and_never_a_pass() {
+    let cases: [Damage; 4] = [
+        (
+            "site-items.json",
+            "unmeasured: cannot read checks/site-items.json: ",
+            Box::new(|file| fs::remove_file(file).unwrap()),
+        ),
+        (
+            "site-items.json",
+            "unmeasured: checks/site-items.json is not a valid list of site items: ",
+            Box::new(|file| fs::write(file, "{}").unwrap()),
+        ),
+        (
+            "chosen-items.json",
+            "unmeasured: cannot read checks/chosen-items.json: ",
+            Box::new(|file| fs::remove_file(file).unwrap()),
+        ),
+        (
+            "chosen-items.json",
+            "unmeasured: checks/chosen-items.json is not a valid list of chosen items: ",
+            Box::new(|file| fs::write(file, "{}").unwrap()),
+        ),
+    ];
+    for (name, line, damage) in cases {
+        let dir = scratch();
+        damage(&dir.path().join("checks").join(name));
+        let report = run_real(dir.path());
+        assert_eq!(report.exit_code, 2, "{line}: {}", text(&report));
+        assert_eq!(report.lines.len(), 1, "{line}: {}", text(&report));
+        assert!(report.lines[0].starts_with(line), "{}", text(&report));
+    }
+    // A failure decides the exit code over a list that cannot be read.
+    let dir = scratch();
+    fs::remove_file(dir.path().join("checks/chosen-items.json")).unwrap();
+    remove_case(dir.path(), Level::Detailed, "refused", "missing-task-id");
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert!(text(&report).contains("D4 fails: no refusal case for /task_id"));
+    assert!(text(&report).contains("unmeasured: cannot read checks/chosen-items.json: "));
 }
 
 // The coverage is read from the case files. A verifier deleted the refusal pair of an item, copied

@@ -3,12 +3,15 @@
 //! itself calls. The list of items that the site states, `checks/site-items.json`, agrees with the
 //! lists of required items below, and equals the lists of site labels and pointers that this file
 //! pins: D2 reads that list and cannot check its own input, so a pointer taken out of it, or put
-//! into it, or a label changed in it, is caught here.
+//! into it, or a label changed in it, is caught here. The same holds for the fields that
+//! `checks/chosen-items.json` marks as required, which D2 and D4 read: the site items and those
+//! fields are together every item that a schema requires.
 
 use std::collections::BTreeSet;
 use std::fs;
 
 use aealp_check::{Exchange, Level};
+use aealp_checks::chosen::{self, RequiredAt};
 use aealp_checks::required::{required_pointers, required_pointers_at};
 use aealp_checks::site;
 use serde_json::{json, Value};
@@ -488,6 +491,169 @@ fn the_site_items_are_items_that_the_schemas_require() {
         outside.is_empty(),
         "site items that the lighter level does not require: {outside:?}"
     );
+}
+
+fn chosen_items() -> chosen::ChosenItems {
+    chosen::read(&repo()).expect("checks/chosen-items.json is a valid list")
+}
+
+/// The label and the pointer of each chosen field that the schemas of A and C require, in the order
+/// of `checks/chosen-items.json`. D2 and D4 demand that a schema requires each pointer. The file is
+/// what they read and nothing in them checks it, so this list pins it, the flag of each entry
+/// included: a flag taken off an entry stops the demand for that field.
+const CHOSEN_A: [(&str, &str); 6] = [
+    (
+        "A4 delegated scope: what the recipient may change",
+        "/delegated_scope/may_change",
+    ),
+    (
+        "A3 policy owner or authorized delegator: capacity",
+        "/policy_authority/capacity",
+    ),
+    (
+        "A6 individually identified requirements: requirement text",
+        "/requirements/0/text",
+    ),
+    (
+        "A6 individually identified requirements: enforcement kind",
+        "/requirements/0/enforcement/kind",
+    ),
+    (
+        "A6 individually identified requirements: implementing control of a deterministic obligation",
+        "/requirements/0/enforcement/control",
+    ),
+    (
+        "A7 expected evidence: description",
+        "/expected_evidence/0/description",
+    ),
+];
+
+/// The chosen fields that C requires beside those of A.
+const CHOSEN_C_ADDS: [(&str, &str); 5] = [
+    (
+        "A8 parent-task or prior-evidence references: prior evidence references",
+        "/lineage/prior_evidence_refs",
+    ),
+    (
+        "C derivation: a handoff is derived or delegated work",
+        "/derivation",
+    ),
+    (
+        "C origin of an inherited requirement",
+        "/requirements/0/origin",
+    ),
+    (
+        "C origin of an inherited requirement: policy",
+        "/requirements/0/origin/policy_id",
+    ),
+    (
+        "C origin of an inherited requirement: immutable version reference or digest",
+        "/requirements/0/origin/immutable_ref",
+    ),
+];
+
+/// The chosen fields that B requires, with the levels that require them: the lighter level leaves
+/// who assigned a status and the basis optional.
+const CHOSEN_B: [(&str, &str, RequiredAt); 5] = [
+    (
+        "B7 timestamps: started",
+        "/timestamps/started_at",
+        RequiredAt::Every,
+    ),
+    (
+        "B7 timestamps: completed",
+        "/timestamps/completed_at",
+        RequiredAt::Every,
+    ),
+    (
+        "B7 timestamps: issued",
+        "/timestamps/issued_at",
+        RequiredAt::Every,
+    ),
+    (
+        "B5 status for each requirement: assigned by",
+        "/requirement_statuses/0/assigned_by",
+        RequiredAt::Detailed,
+    ),
+    (
+        "B5 status for each requirement: basis",
+        "/requirement_statuses/0/basis",
+        RequiredAt::Detailed,
+    ),
+];
+
+/// The label, the pointer and the levels of each chosen field of one exchange that the list marks
+/// as required, in the order of the file.
+fn chosen_triples(
+    items: &chosen::ChosenItems,
+    exchange: Exchange,
+) -> Vec<(String, String, RequiredAt)> {
+    items[&exchange.letter()]
+        .iter()
+        .map(|item| (item.item.clone(), item.pointer.clone(), item.at))
+        .collect()
+}
+
+#[test]
+fn the_chosen_items_that_are_required_are_the_pinned_lists() {
+    let items = chosen_items();
+    let every = |list: &[(&str, &str)]| {
+        list.iter()
+            .map(|(label, pointer)| {
+                (
+                    (*label).to_owned(),
+                    (*pointer).to_owned(),
+                    RequiredAt::Every,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(chosen_triples(&items, Exchange::A), every(&CHOSEN_A));
+    assert_eq!(
+        chosen_triples(&items, Exchange::B),
+        CHOSEN_B
+            .iter()
+            .map(|(label, pointer, at)| ((*label).to_owned(), (*pointer).to_owned(), *at))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        chosen_triples(&items, Exchange::C),
+        every(&[CHOSEN_A.as_slice(), CHOSEN_C_ADDS.as_slice()].concat())
+    );
+}
+
+/// The pointers of the chosen fields of one exchange that the list marks as required at `level`.
+fn chosen_pointers(
+    items: &chosen::ChosenItems,
+    exchange: Exchange,
+    level: Level,
+) -> BTreeSet<String> {
+    items[&exchange.letter()]
+        .iter()
+        .filter(|item| item.at.holds_at(level))
+        .map(|item| item.pointer.clone())
+        .collect()
+}
+
+#[test]
+fn the_site_items_and_the_chosen_items_that_are_required_are_every_required_item() {
+    // Nothing that a schema requires is outside both lists, so a schema cannot lose an item that no
+    // check demands, and no field is in both.
+    let site = site_items();
+    let chosen = chosen_items();
+    for exchange in Exchange::ALL {
+        let site_here = site_pointers(&site, exchange);
+        let chosen_here = chosen_pointers(&chosen, exchange, Level::Detailed);
+        assert!(site_here.is_disjoint(&chosen_here), "{}", exchange.letter());
+        let union: BTreeSet<String> = site_here.union(&chosen_here).cloned().collect();
+        assert_eq!(union, required_of(exchange), "{}", exchange.letter());
+    }
+    // The lighter level: the site items and the chosen fields that it requires.
+    let union: BTreeSet<String> = site_pointers(&site, Exchange::B)
+        .union(&chosen_pointers(&chosen, Exchange::B, Level::Light))
+        .cloned()
+        .collect();
+    assert_eq!(union, required_of_light());
 }
 
 #[test]

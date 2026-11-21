@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 mod common;
 use common::{fill_scratch, read_json, repo, write_json};
 
-/// A scratch copy of `schemas/`, `examples/` and the site list of `checks/`.
+/// A scratch copy of `schemas/`, `examples/` and the two lists of `checks/`.
 fn scratch() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fill_scratch(dir.path());
@@ -592,6 +592,18 @@ fn drop_required(dir: &Path, schema: &str, item: &str) {
     write_json(&path, &doc);
 }
 
+/// Takes `item` out of the `required` of the schema node at `parent`, a JSON pointer in the schema
+/// file.
+fn drop_required_below(dir: &Path, schema: &str, parent: &str, item: &str) {
+    let path = dir.join("schemas").join(schema);
+    let mut doc = read_json(&path);
+    doc.pointer_mut(parent).unwrap()["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| entry != item);
+    write_json(&path, &doc);
+}
+
 // Items that the site states: a schema that stops requiring one fails, with its examples gone too.
 
 #[test]
@@ -652,15 +664,211 @@ fn a_site_item_of_exchange_b_that_the_schema_stops_requiring_fails() {
     );
 }
 
+// Fields that this repository chose and requires: the same demand as for the items of the site.
+
 #[test]
-fn an_item_that_the_repository_chose_may_leave_the_schema_with_its_examples() {
-    // `derivation` is required in C by this repository's choice. It is not a site item, so
-    // D2 asks nothing of it once the schema and its example are both gone.
+fn what_the_recipient_may_change_is_required_by_the_schemas_of_a_and_of_c() {
+    // The schema of A stops requiring `may_change` and its refused examples go with it, in A and in
+    // C, which takes the schema of A in. The emptied examples stay and still name the pointer.
+    let dir = scratch();
+    drop_required_below(
+        dir.path(),
+        "exchange-a-task.schema.json",
+        "/properties/delegated_scope",
+        "may_change",
+    );
+    remove_example(
+        dir.path(),
+        "exchange-a",
+        "missing-delegated-scope-may-change",
+    );
+    remove_example(
+        dir.path(),
+        "exchange-c",
+        "missing-delegated-scope-may-change",
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: chosen item A4 delegated scope: what the recipient may change (/delegated_scope/may_change) is not required by the exchange A schema".to_owned(),
+            "D2 fails: chosen item A4 delegated scope: what the recipient may change (/delegated_scope/may_change) is not required by the exchange C schema".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn who_assigned_a_status_and_the_basis_are_required_by_the_detailed_schema() {
+    // The detailed schema stops requiring both and the three examples that remove them go with it,
+    // the one at the second status included.
+    let dir = scratch();
+    for field in ["assigned_by", "basis"] {
+        drop_required_below(
+            dir.path(),
+            "exchange-b-report.schema.json",
+            "/properties/requirement_statuses/items",
+            field,
+        );
+    }
+    for stem in [
+        "missing-requirement-statuses-0-assigned-by",
+        "missing-requirement-statuses-0-basis",
+        "missing-requirement-statuses-1-assigned-by",
+    ] {
+        remove_example(dir.path(), "exchange-b", stem);
+    }
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: chosen item B5 status for each requirement: assigned by (/requirement_statuses/0/assigned_by) is not required by the exchange B schema".to_owned(),
+            "D2 fails: chosen item B5 status for each requirement: basis (/requirement_statuses/0/basis) is not required by the exchange B schema".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_chosen_field_that_is_optional_is_not_demanded() {
+    // `delegated_scope.description` is in the chosen list without a flag: the schema does not
+    // require it, and a schema that did would need a refused example and a flag.
+    let list: Value = read_json(&repo().join("checks/chosen-items.json"));
+    let flagged = |letter: &str, pointer: &str| {
+        list["exchanges"][letter]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["pointer"] == pointer && entry.get("required").is_some())
+    };
+    assert!(!flagged("A", "/delegated_scope/description"));
+    assert!(flagged("A", "/delegated_scope/may_change"));
+    assert!(flagged("B", "/timestamps/started_at"));
+    assert!(flagged("B", "/requirement_statuses/0/assigned_by"));
+    assert!(!flagged("B", "/followed"));
+}
+
+#[test]
+fn a_chosen_item_that_names_no_required_pointer_fails() {
+    let dir = scratch();
+    let path = dir.path().join("checks/chosen-items.json");
+    let mut list = read_json(&path);
+    list["exchanges"]["B"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"item": "B note", "pointer": "/note", "required": true}));
+    write_json(&path, &list);
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: chosen item B note (/note) is not required by the exchange B schema"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn a_chosen_item_that_the_detailed_level_requires_is_demanded_of_the_detailed_schema() {
+    // The flag `detailed` holds at the level that D2 reads. A flag that says every level holds there
+    // too, and D4 reads the other level.
+    let dir = scratch();
+    let path = dir.path().join("checks/chosen-items.json");
+    let mut list = read_json(&path);
+    list["exchanges"]["B"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"item": "B note", "pointer": "/note", "required": "detailed"}));
+    write_json(&path, &list);
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: chosen item B note (/note) is not required by the exchange B schema"
+                .to_owned()
+        ]
+    );
+}
+
+#[test]
+fn a_missing_or_invalid_chosen_list_is_unmeasured() {
+    let path = "checks/chosen-items.json";
+    let cases: [Case; 5] = [
+        (
+            "unmeasured: cannot read checks/chosen-items.json: ",
+            Box::new(|file| fs::remove_file(file).unwrap()),
+        ),
+        (
+            "unmeasured: checks/chosen-items.json is not valid JSON: ",
+            Box::new(|file| fs::write(file, "{").unwrap()),
+        ),
+        (
+            "unmeasured: checks/chosen-items.json is not a valid list of chosen items: ",
+            Box::new(|file| fs::write(file, "{}").unwrap()),
+        ),
+        (
+            "unmeasured: checks/chosen-items.json is not a valid list of chosen items: exchange C has no items",
+            Box::new(|file| {
+                let mut list = read_json(file);
+                list["exchanges"].as_object_mut().unwrap().remove("C");
+                write_json(file, &list);
+            }),
+        ),
+        (
+            "unmeasured: checks/chosen-items.json is not a valid list of chosen items: entry 0 of exchange A: required must be true or \"detailed\"",
+            Box::new(|file| {
+                let mut list = read_json(file);
+                list["exchanges"]["A"][0]["required"] = json!(false);
+                write_json(file, &list);
+            }),
+        ),
+    ];
+    for (line, damage) in cases {
+        let dir = scratch();
+        damage(&dir.path().join(path));
+        let report = run(dir.path());
+        let out = text(&report);
+        assert_eq!(report.exit_code, 2, "{out}");
+        assert_eq!(report.lines.len(), 1, "{out}");
+        assert!(report.lines[0].starts_with(line), "{out}");
+    }
+}
+
+#[test]
+fn a_failure_decides_the_exit_code_over_an_unreadable_chosen_list() {
+    let dir = scratch();
+    fs::remove_file(dir.path().join("checks/chosen-items.json")).unwrap();
+    remove_example(dir.path(), "exchange-a", "missing-task-id");
+    let report = run(dir.path());
+    let out = text(&report);
+    assert_eq!(report.exit_code, 1, "{out}");
+    assert!(
+        out.contains("D2 fails: no refused example for /task_id in exchange A"),
+        "{out}"
+    );
+    assert!(
+        out.contains("unmeasured: cannot read checks/chosen-items.json: "),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_chosen_item_that_the_schema_stops_requiring_fails_though_its_example_is_deleted() {
+    // `derivation` is required in C by this repository's choice, and `checks/chosen-items.json`
+    // says so. The schema and its example can both be gone, and D2 still names the item.
     let dir = scratch();
     drop_required(dir.path(), "exchange-c-handoff.schema.json", "derivation");
     remove_example(dir.path(), "exchange-c", "missing-derivation");
     let report = run(dir.path());
-    assert_eq!(report.exit_code, 0, "{}", text(&report));
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: chosen item C derivation: a handoff is derived or delegated work (/derivation) is not required by the exchange C schema".to_owned()
+        ]
+    );
 }
 
 // The prior evidence of the lineage of a handoff: required in C by this repository's reading, and
@@ -710,26 +918,35 @@ fn the_prior_evidence_of_a_handoff_needs_a_refused_example_in_which_it_is_remove
 
 #[test]
 fn a_schema_of_c_that_stops_requiring_the_prior_evidence_fails_for_the_example_that_removes_it() {
+    // The example is accepted, and the chosen list says that C requires the item.
     let dir = scratch();
     stop_requiring_prior_evidence(dir.path());
     let report = run(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));
     assert_eq!(
         report.lines,
-        vec![format!(
-            "D2 fails: refused example examples/exchange-c/refused/{PRIOR_EVIDENCE_EXAMPLE}.json is accepted, but it lacks /lineage/prior_evidence_refs (A8 parent-task or prior-evidence references: prior evidence references)"
-        )]
+        vec![
+            format!("D2 fails: refused example examples/exchange-c/refused/{PRIOR_EVIDENCE_EXAMPLE}.json is accepted, but it lacks /lineage/prior_evidence_refs (A8 parent-task or prior-evidence references: prior evidence references)"),
+            "D2 fails: chosen item A8 parent-task or prior-evidence references: prior evidence references (/lineage/prior_evidence_refs) is not required by the exchange C schema".to_owned(),
+        ]
     );
 }
 
 #[test]
-fn the_prior_evidence_of_a_handoff_may_leave_the_schema_with_its_example() {
-    // It is not a site item: the site's item 8 is the lineage, which stays required.
+fn the_prior_evidence_of_a_handoff_may_not_leave_the_schema_with_its_example() {
+    // It is not a site item, and the chosen list requires it in C: the schema stops requiring it
+    // and its example is gone, and D2 fails for the item.
     let dir = scratch();
     stop_requiring_prior_evidence(dir.path());
     remove_example(dir.path(), "exchange-c", PRIOR_EVIDENCE_EXAMPLE);
     let report = run(dir.path());
-    assert_eq!(report.exit_code, 0, "{}", text(&report));
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec![
+            "D2 fails: chosen item A8 parent-task or prior-evidence references: prior evidence references (/lineage/prior_evidence_refs) is not required by the exchange C schema".to_owned()
+        ]
+    );
 }
 
 #[test]
