@@ -2390,6 +2390,42 @@ fn a_file_that_a_target_names_and_cannot_be_looked_at_does_not_hide_a_failure_th
 }
 
 #[test]
+fn a_file_that_a_target_names_and_cannot_be_looked_at_is_said_beside_a_reference_found_in_an_earlier_source(
+) {
+    // `src/main.rs` names the first crate, and the reading of the sources stops at it, before the
+    // file in `locked/` would be read. The file is unmeasured all the same, and is said beside the
+    // failure: that a later read would have said it is not what says it.
+    let dir = scratch();
+    let locked = locked_source(dir.path());
+    append(
+        &second_file(dir.path(), "src/main.rs"),
+        "\nuse aealp_check::validate;\n",
+    );
+    let _restore = make_unreadable(&locked);
+    let error = fs::metadata(locked.join("x.rs")).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 1, "{}", run.text());
+    let fails = run.fails();
+    assert_eq!(fails.len(), 1, "{}", run.text());
+    assert!(
+        fails[0].starts_with(
+            "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/src/main.rs:"
+        ) && fails[0].ends_with(": names aealp_check"),
+        "{}",
+        run.text()
+    );
+    assert_eq!(
+        run.unmeasured(),
+        [format!(
+            "unmeasured: cannot read crates/aealp-second-check/../../locked/x.rs: {error}"
+        )],
+        "{}",
+        run.text()
+    );
+    assert!(!run.passed(), "{}", run.text());
+}
+
+#[test]
 fn a_second_directory_below_a_directory_that_cannot_be_searched_is_unmeasured_and_not_missing() {
     let dir = scratch();
     let locked = dir.path().join("locked");
