@@ -521,6 +521,106 @@ fn without_a_login_it_exits_2_and_starts_no_agent() {
     assert_eq!(case.left(), Vec::<String>::new());
 }
 
+const PERSONAL_COPY: &str = "unmeasured: the configuration directory of the login holds a copy of the skill at $HOME/.claude/skills/aealp, so a trial without it cannot be measured";
+
+/// What the run prints and starts when it stops before any trial: the four installer lines and one
+/// line of its own, and no call of `claude` but `auth status`.
+fn assert_stopped_before_the_trials(case: &Case, run: &Run, last: &str, how: &str) {
+    assert_eq!(run.code, 2, "{how}: {}", run.report());
+    assert_installer_lines(run);
+    assert_eq!(run.verdicts().len(), 5, "{how}: {}", run.report());
+    assert_eq!(run.last(), last, "{how}: {}", run.report());
+    let calls = case.stand_in.calls();
+    assert_eq!(calls.len(), 1, "{how}: {calls:?}");
+    assert_eq!(calls[0].args, ["auth", "status"], "{how}");
+    assert_eq!(case.left(), Vec::<String>::new(), "{how}");
+}
+
+#[test]
+fn a_copy_of_the_skill_in_the_configuration_directory_of_the_login_is_unmeasured_and_starts_no_trial(
+) {
+    // A trial without the skill runs under this directory. A directory, as `install.sh` leaves it, a
+    // file, and a link that leads nowhere each are a copy.
+    for how in ["directory", "file", "dangling link"] {
+        let case = Case::new();
+        let copy = case.home.path().join(".claude/skills/aealp");
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        match how {
+            "directory" => {
+                fs::create_dir(&copy).unwrap();
+                fs::write(copy.join("SKILL.md"), "# skill\n").unwrap();
+            }
+            "file" => fs::write(&copy, "skill\n").unwrap(),
+            _ => std::os::unix::fs::symlink(case.home.path().join("nowhere"), &copy).unwrap(),
+        }
+        let run = case.run();
+        assert_stopped_before_the_trials(&case, &run, PERSONAL_COPY, how);
+    }
+}
+
+#[test]
+fn a_skill_of_another_name_in_the_configuration_directory_of_the_login_does_not_stop_the_run() {
+    let case = Case::new();
+    for place in [
+        ".claude/skills/other",
+        ".claude/skills/aealp-two",
+        ".claude/skills/aeal",
+        ".claude/aealp",
+    ] {
+        fs::create_dir_all(case.home.path().join(place)).unwrap();
+    }
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    assert!(run.last().starts_with("D6 passes: "), "{}", run.report());
+}
+
+#[test]
+fn a_place_for_a_copy_of_the_skill_that_cannot_be_read_is_unmeasured_and_starts_no_trial() {
+    // A process that may read any directory reads this one too, and nothing is denied.
+    let root = Command::new("id").arg("-u").output().unwrap();
+    if root.stdout == b"0\n" {
+        eprintln!("skipped: the user is root, for whom mode 000 denies nothing");
+        return;
+    }
+    struct Restore(PathBuf);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+    let case = Case::new();
+    let skills = case.home.path().join(".claude/skills");
+    fs::create_dir_all(&skills).unwrap();
+    fs::set_permissions(&skills, fs::Permissions::from_mode(0o000)).unwrap();
+    let _restore = Restore(skills.clone());
+    let error = fs::symlink_metadata(skills.join("aealp")).unwrap_err();
+    let run = case.run();
+    let said = format!(
+        "unmeasured: cannot read $HOME/.claude/skills/aealp, the place of a copy of the skill: {error}"
+    );
+    assert_stopped_before_the_trials(&case, &run, &said, "mode 000");
+}
+
+#[test]
+fn a_run_without_a_home_is_unmeasured_and_starts_no_trial() {
+    for how in ["unset", "empty"] {
+        let case = Case::new();
+        let mut command = case.command();
+        if how == "unset" {
+            command.env_remove("HOME");
+        } else {
+            command.env("HOME", "");
+        }
+        let run = Run::of(command.output().unwrap());
+        assert_stopped_before_the_trials(
+            &case,
+            &run,
+            "unmeasured: HOME is not set, so the configuration directory of the login cannot be searched for a copy of the skill",
+            how,
+        );
+    }
+}
+
 #[test]
 fn a_claude_that_cannot_be_started_exits_2_with_the_error_of_the_system() {
     let mut case = Case::new();
@@ -1534,6 +1634,37 @@ fn an_unknown_argument_is_unmeasured_and_the_date_line_comes_first() {
         run.lines[1]
     );
     assert!(case.stand_in.calls().is_empty());
+}
+
+#[test]
+fn an_argument_that_holds_a_token_prefix_is_not_printed_and_one_that_does_not_is() {
+    // The line is made before any run exists, and the argument is the caller's own. It is withheld
+    // like every other line, and the near miss on the separator is printed.
+    for (argument, withheld) in [
+        ("--sk-ant-planted-on-the-command-line", true),
+        ("--sk_ant_planted-on-the-command-line", false),
+    ] {
+        let case = Case::new().arg(argument);
+        let run = case.run();
+        assert_eq!(run.code, 2, "{argument}: {}", run.report());
+        assert_eq!(run.lines.len(), 2, "{argument}: {}", run.report());
+        assert!(run.lines[0].ends_with('Z'), "{}", run.lines[0]);
+        if withheld {
+            assert_eq!(run.lines[1], WITHHELD, "{}", run.report());
+        } else {
+            assert!(
+                run.lines[1].starts_with(&format!("unmeasured: unknown argument \"{argument}\"; ")),
+                "{}",
+                run.report()
+            );
+        }
+        assert!(
+            !run.text.contains("sk-ant-") && !run.stderr.contains("sk-ant-"),
+            "{argument}: {}",
+            run.report()
+        );
+        assert!(case.stand_in.calls().is_empty(), "{argument}");
+    }
 }
 
 #[test]

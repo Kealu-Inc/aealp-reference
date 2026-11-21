@@ -7,7 +7,6 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::OnceLock;
 
 use aealp_checks::d3::build_cli;
 use serde_json::Value;
@@ -15,15 +14,30 @@ use serde_json::Value;
 mod common;
 use common::{read_json, repo};
 
+// The tests start the checker as the copy that `first_program` makes. The lock and the target
+// directory of the module are the launchers' and are not used here.
+#[allow(dead_code)]
+mod launcher_support;
+use launcher_support::{building, first_program};
+
 fn skill() -> String {
     fs::read_to_string(repo().join("skill/aealp/SKILL.md")).unwrap()
 }
 
-/// The binary of the checker, built once from this workspace.
+/// The checker, built once from this workspace and copied to a file of its own. No `cargo build` of
+/// another test binary replaces the copy while a test here starts it, which a lock held inside this
+/// binary cannot order.
 fn checker() -> PathBuf {
-    static CLI: OnceLock<PathBuf> = OnceLock::new();
-    CLI.get_or_init(|| build_cli(&repo()).expect("the checker builds"))
-        .clone()
+    first_program("skill")
+}
+
+#[test]
+fn the_checker_that_the_tests_start_is_a_copy_and_not_the_built_file() {
+    let copy = checker();
+    let _building = building();
+    let built = build_cli(&repo()).expect("the checker builds");
+    assert_ne!(copy, built, "the copy is the built file itself");
+    assert!(copy.is_file(), "{}", copy.display());
 }
 
 /// What the checker prints for `file` as a record of `exchange`, and its exit code.

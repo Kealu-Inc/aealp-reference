@@ -4,31 +4,34 @@
 //!
 //! The run stops at the first thing that does not hold or cannot be measured, in this order:
 //!
-//! 1. The four steps of D6 install ([`crate::d6::run`]), whose lines are printed as they are. A step
-//!    that fails is `D6 fails: installer step <n> did not pass`.
+//! 1. The four steps of D6 install ([`crate::d6::run`]), whose lines go through the same step as every
+//!    other line. A step that fails is `D6 fails: installer step <n> did not pass`.
 //! 2. The login: `claude auth status` prints JSON, and its `loggedIn` is true. The JSON holds an
 //!    e-mail address and organisation ids, and is neither printed nor stored.
-//! 3. The skill: `install.sh` runs with a `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that
+//! 3. The configuration directory of the login holds no copy of the skill: `$HOME/.claude/skills/aealp`
+//!    does not exist, not even as a symbolic link. A trial without the skill runs under that directory,
+//!    and a copy there is a skill that it was meant to leave out. Only the existence is read.
+//! 4. The skill: `install.sh` runs with a `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that
 //!    are fresh directories, and every file of `$CLAUDE_CONFIG_DIR/skills/aealp` is read. Each trial
 //!    folder with the skill gets a copy of those files under `.claude/skills/aealp/`, and the sha256 of
 //!    each copy is compared with the sha256 of the file that `install.sh` wrote. A trial folder is
 //!    compared again when its trial has ended, since the agent could write there.
-//! 4. The trials: for each prompt, an agent with the skill, and then, after all three, an agent
+//! 5. The trials: for each prompt, an agent with the skill, and then, after all three, an agent
 //!    without it. Each trial has a fresh folder below the temporary directory, which is its current
 //!    directory and is removed when the trial is done. A trial with the skill and a trial without it
 //!    have the same `PATH`: a directory first that holds the checker as the file `aealp-check`, then
 //!    `/usr/bin` and `/bin`, whatever the `PATH` of this program is. The two differ in the skill
 //!    folder and in nothing else. `claude` is started as the file that the `PATH` of this program names.
-//! 5. The count of `sk-ant-` in what every `claude` process of the run printed, in what the checker
+//! 6. The count of `sk-ant-` in what every `claude` process of the run printed, in what the checker
 //!    printed on each task, and in every regular file below the folder of each trial once its agent
 //!    has ended.
-//! 6. The verdict: any trial with the skill that was not accepted fails; a run without the skill in
+//! 7. The verdict: any trial with the skill that was not accepted fails; a run without the skill in
 //!    which the checker refused no task (all three accepted, or a task missing where it did not
 //!    accept) does not measure the skill and is unmeasured; otherwise D6 passes.
 //!
 //! The agent runs on the stored login, under the default configuration directory. A `claude` process
-//! of the run does not inherit `CLAUDE_CONFIG_DIR`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-//! `CLAUDE_CODE_OAUTH_TOKEN`, any variable that begins `CLAUDE_CODE_`, or `CLAUDE_EFFORT`. The
+//! of the run does not inherit `CLAUDE_CONFIG_DIR`, `AWS_BEARER_TOKEN_BEDROCK`, `CLAUDE_EFFORT`, or a
+//! variable that begins `ANTHROPIC_` or `CLAUDE_CODE_` ([`is_removed`]). The
 //! program never reads the credential file or the keychain of the login, and passes no token in the
 //! environment, an argument or a file.
 //!
@@ -37,14 +40,18 @@
 //! --disallowedTools WebFetch,WebSearch`. The prompt is the text of the file, and no permission mode
 //! is passed.
 //!
-//! Exit 0: passes. Exit 1: fails. Exit 2: unmeasured: not logged in, `claude` cannot be run, a trial
-//! did not complete, the checker gave no judgement on a task, the checker refused no task of the run
-//! without the skill, or something else could not be read, started or made. A token prefix is a
+//! Exit 0: passes. Exit 1: fails. Exit 2: unmeasured: not logged in, `claude` cannot be run, the
+//! configuration directory of the login holds a copy of the skill, a trial did not complete, the
+//! checker gave no judgement on a task, the checker refused no task of the run without the skill, or
+//! something else could not be read, started or made. A token prefix is a
 //! failure that is reported even when something else could not be measured.
 //!
-//! Every line is written with its control characters escaped ([`crate::escape_controls`]), and no
-//! line holds what a `claude` process printed. The one line that holds what the checker printed is
-//! the reason of a refusal, and it is left out when it holds the prefix of a token.
+//! Every line is written with its control characters escaped ([`crate::escape_controls`]) and goes
+//! through `Run::push`, which counts the prefixes of a token in it and prints a line that holds one as
+//! `a line that holds a token prefix is not printed`. No line holds what a `claude` process printed.
+//! The one line that holds what the checker printed is the reason of a refusal, which is left out
+//! when it holds the prefix. The line for an argument that the program does not take is made before
+//! a run exists ([`argument_error_line`]) and is withheld in the same way.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -644,6 +651,18 @@ struct Run<'a> {
 /// What a line that holds the prefix of a token is printed as.
 const WITHHELD_LINE: &str = "a line that holds a token prefix is not printed";
 
+/// The line that the program prints for an argument it does not take, before any run exists:
+/// `unmeasured: <reason>`, or [`WITHHELD_LINE`] when the reason, which quotes the argument, holds the
+/// prefix of a token. Nothing is counted, because nothing was started.
+pub fn argument_error_line(reason: &str) -> String {
+    let line = escape_controls(&format!("unmeasured: {reason}"));
+    if count_token_prefixes(line.as_bytes()) == 0 {
+        line
+    } else {
+        WITHHELD_LINE.to_owned()
+    }
+}
+
 impl Run<'_> {
     /// Adds `line` to what the run prints. Every line goes through here, so that one that holds the
     /// prefix of a token is counted and not printed, whatever it was made from: the name of a file
@@ -699,6 +718,27 @@ impl Run<'_> {
             Some(true) => Ok(()),
             Some(false) => unmeasured("not logged in"),
             None => unmeasured("cannot run claude: auth status printed no JSON"),
+        }
+    }
+
+    /// A trial without the skill runs under the configuration directory of the login, which is where
+    /// `install.sh` puts the skill. A copy there is a skill that the trial was meant to leave out, so
+    /// the contrast is not measured. Only the existence of the directory is read.
+    fn personal_skill(&mut self) -> Result<(), Stop> {
+        let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
+            return unmeasured(
+                "HOME is not set, so the configuration directory of the login cannot be searched for a copy of the skill",
+            );
+        };
+        let copy = skill_dir(Path::new(&home));
+        match fs::symlink_metadata(&copy) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => unmeasured(format!(
+                "cannot read $HOME/.claude/skills/aealp, the place of a copy of the skill: {e}"
+            )),
+            Ok(_) => unmeasured(
+                "the configuration directory of the login holds a copy of the skill at $HOME/.claude/skills/aealp, so a trial without it cannot be measured",
+            ),
         }
     }
 
@@ -992,6 +1032,7 @@ impl Run<'_> {
         let done = self
             .install_steps(root)
             .and_then(|()| self.login())
+            .and_then(|()| self.personal_skill())
             .and_then(|()| self.trials(root));
         match done {
             Err(stop) => {
