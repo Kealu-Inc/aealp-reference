@@ -24,7 +24,7 @@ use std::process::{Command, Output};
 mod common;
 mod launcher_support;
 mod second_stand_in;
-use common::{copy_sources, copy_tree, repo};
+use common::{copy_tree, repo};
 use launcher_support::{first_program, run_building, target_dir};
 
 const SECOND: &str = "crates/aealp-second-check";
@@ -46,8 +46,7 @@ fn scratch_clone() -> tempfile::TempDir {
     for file in ["Cargo.toml", "Cargo.lock"] {
         fs::copy(repo().join(file), dir.path().join(file)).unwrap();
     }
-    copy_sources(&repo().join("crates"), &dir.path().join("crates"));
-    for part in ["checks", "schemas", "examples"] {
+    for part in ["crates", "checks", "schemas", "examples"] {
         copy_tree(&repo().join(part), &dir.path().join(part));
     }
     let manifest = fs::read_to_string(dir.path().join("Cargo.toml")).unwrap();
