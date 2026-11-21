@@ -686,7 +686,7 @@ fn the_json_of_the_login_is_never_printed() {
 /// A trial that does not complete, with the line that says why.
 const INCOMPLETE: [(&str, &str); 4] = [
     ("error", "agent error"),
-    ("exit", "exit status"),
+    ("exit", "exit status other than 0"),
     ("nojson", "no JSON"),
     ("sleep", "time limit"),
 ];
@@ -704,7 +704,7 @@ fn a_trial_with_the_skill_that_does_not_complete_exits_2_and_says_why() {
         assert_eq!(run.code, 2, "{fault}: {}", run.report());
         assert_eq!(
             run.last(),
-            format!("unmeasured: trial with 1 did not complete: {reason}"),
+            format!("unmeasured: trial with the skill 1 of 3 did not complete: {reason}"),
             "{fault}"
         );
         // The run stops at the first trial, and never prints what the agent printed.
@@ -732,7 +732,7 @@ fn a_trial_without_the_skill_that_does_not_complete_exits_2_and_says_why() {
         assert_eq!(run.code, 2, "{fault}: {}", run.report());
         assert_eq!(
             run.last(),
-            format!("unmeasured: trial without 1 did not complete: {reason}"),
+            format!("unmeasured: trial without the skill 1 of 3 did not complete: {reason}"),
             "{fault}"
         );
         assert!(
@@ -942,7 +942,7 @@ fn a_token_prefix_in_what_claude_printed_exits_1_and_the_output_is_not_printed()
             lines[lines.len() - 2..],
             [
                 "token prefix count: 6",
-                "D6 fails: the output of a trial holds a token prefix"
+                "D6 fails: the output or the files of the run hold a token prefix"
             ],
             "{fault}: {}",
             run.report()
@@ -1014,7 +1014,7 @@ fn a_token_prefix_in_what_the_checker_printed_exits_1_and_the_reason_is_not_prin
             lines[lines.len() - 2..],
             [
                 format!("token prefix count: {count}"),
-                "D6 fails: the output of a trial holds a token prefix".to_owned()
+                "D6 fails: the output or the files of the run hold a token prefix".to_owned()
             ],
             "{label}: {}",
             run.report()
@@ -1047,7 +1047,9 @@ fn a_file_of_a_trial_folder_that_cannot_be_read_is_unmeasured() {
     assert_eq!(run.code, 2, "{}", run.report());
     let last = run.last();
     assert!(
-        last.starts_with("unmeasured: cannot read the files of the folder of trial with 1: "),
+        last.starts_with(
+            "unmeasured: cannot read the files of the folder of trial with the skill 1 of 3: "
+        ),
         "{}",
         run.report()
     );
@@ -1066,7 +1068,7 @@ fn a_token_prefix_in_the_output_of_the_login_is_counted() {
         lines[lines.len() - 2..],
         [
             "token prefix count: 1",
-            "D6 fails: the output of a trial holds a token prefix"
+            "D6 fails: the output or the files of the run hold a token prefix"
         ],
         "{}",
         run.report()
@@ -1085,9 +1087,9 @@ fn a_token_prefix_is_a_failure_even_when_a_trial_after_it_does_not_complete() {
     assert_eq!(
         lines[lines.len() - 3..],
         [
-            "unmeasured: trial without 1 did not complete: no JSON",
+            "unmeasured: trial without the skill 1 of 3 did not complete: no JSON",
             "token prefix count: 3",
-            "D6 fails: the output of a trial holds a token prefix"
+            "D6 fails: the output or the files of the run hold a token prefix"
         ],
         "{}",
         run.report()
@@ -1119,7 +1121,7 @@ fn the_name_of_a_file_that_an_agent_chose_is_counted_and_not_printed() {
             [
                 WITHHELD.to_owned(),
                 format!("token prefix count: {count}"),
-                "D6 fails: the output of a trial holds a token prefix".to_owned()
+                "D6 fails: the output or the files of the run hold a token prefix".to_owned()
             ],
             "{label}: {}",
             run.report()
@@ -1176,7 +1178,7 @@ fn a_line_of_the_installer_steps_that_holds_a_token_prefix_is_counted_and_not_pr
         [
             "D6 fails: installer step 1 did not pass",
             "token prefix count: 2",
-            "D6 fails: the output of a trial holds a token prefix"
+            "D6 fails: the output or the files of the run hold a token prefix"
         ],
         "{}",
         run.report()
@@ -1799,7 +1801,7 @@ fn a_checker_that_gives_no_judgement_is_unmeasured_in_either_arm_and_the_run_nev
         assert_eq!(run.code, 2, "{label}: {}", run.report());
         assert_eq!(
             run.last(),
-            format!("unmeasured: the checker gave no verdict on the task of trial {arm} 1: {why}"),
+            format!("unmeasured: the checker gave no verdict on the task of trial {arm} the skill 1 of 3: {why}"),
             "{label}"
         );
         assert!(
@@ -1866,11 +1868,11 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
 }
 
 #[test]
-fn the_credentials_of_the_login_are_not_printed_copied_or_changed() {
+fn the_credentials_of_the_login_are_not_printed_changed_or_left_in_a_copy() {
     // The home of the case holds the credential file with a token prefix. A step that read it and
     // printed any of it would be counted and withheld, a step that printed the part after the prefix
-    // would show in the text, and a step that copied it into a trial folder would be counted in the
-    // files of the folder.
+    // would show in the text, and a step that left a copy in a trial folder would be counted in the
+    // files of the folder. A copy that a step made and removed within the run is not seen.
     let case = Case::new();
     let credentials = case.home.path().join(".claude/.credentials.json");
     assert_eq!(fs::read_to_string(&credentials).unwrap(), CREDENTIALS);
@@ -1912,6 +1914,35 @@ fn a_pipe_that_is_still_open_after_its_process_ended_leaves_the_count_unmeasured
 }
 
 #[test]
+fn a_trial_that_was_refused_outranks_a_pipe_that_was_not_read_to_its_end() {
+    // The trial with the skill 2 leaves a process that holds its standard output, and the checker
+    // refuses the task of the trial with the skill 3. A failure was observed, so the run tells it,
+    // then that the count of token prefixes is not known, and exits 1.
+    let case = Case::new()
+        .env("STAND_IN_HOLD_WITH", "2")
+        .env("STAND_IN_REFUSE_WITH", "3");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines: Vec<&str> = run.text.lines().collect();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "D6 fails: with the skill 2 of 3 accepted",
+            "unmeasured: the output of a process was still open when the time to read it ran out, so the token prefix count of the run is not known"
+        ],
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text
+            .lines()
+            .any(|line| line.starts_with("token prefix count") || line.starts_with("D6 passes")),
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
 fn a_token_prefix_outranks_a_pipe_that_was_not_read_to_its_end() {
     let case = Case::new()
         .env("STAND_IN_HOLD_WITH", "2")
@@ -1920,7 +1951,7 @@ fn a_token_prefix_outranks_a_pipe_that_was_not_read_to_its_end() {
     assert_eq!(run.code, 1, "{}", run.report());
     assert_eq!(
         run.last(),
-        "D6 fails: the output of a trial holds a token prefix",
+        "D6 fails: the output or the files of the run hold a token prefix",
         "{}",
         run.report()
     );
