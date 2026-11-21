@@ -71,7 +71,8 @@ pub const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(300);
 /// The time that `claude auth status` and the checker may take.
 const SHORT_LIMIT: Duration = Duration::from_secs(60);
 
-/// How long a process that has ended is waited for to close what it printed to.
+/// How long a process that has ended is waited for to close each pipe that it printed to. The pipes
+/// are waited for one after the other, so a process that holds both costs up to twice this.
 const GRACE: Duration = Duration::from_secs(2);
 
 /// How often a running process is looked at.
@@ -1298,10 +1299,12 @@ mod tests {
 
     #[test]
     fn a_process_that_leaves_a_child_holding_its_pipes_is_read_for_the_grace_and_no_longer() {
-        // The shell ends at once, and the `sleep` that it started holds the write end of both pipes for
-        // 15 seconds, so neither reader sees the end of its pipe. Each `finish` waits `GRACE`.
+        // The shell ends at once, and the subshell that it started writes after a second and then holds
+        // the write end of both pipes for 15 seconds, so neither reader sees the end of its pipe. Each
+        // `finish` waits `GRACE` for its pipe, one pipe after the other, so the run takes 4 seconds with
+        // a `GRACE` of 2 seconds. The bounds are literals, so that a shorter `GRACE` fails the test.
         let mut command = Command::new("sh");
-        command.args(["-c", "sleep 15 & echo started"]);
+        command.args(["-c", "(sleep 1; echo started; sleep 15) & exit 0"]);
         let began = Instant::now();
         let ran = run_limited(&mut command, Duration::from_secs(60)).unwrap();
         let took = began.elapsed();
@@ -1311,7 +1314,7 @@ mod tests {
             ran.how
         );
         assert_eq!(ran.stdout, b"started\n");
-        assert!(took >= GRACE, "{took:?}");
+        assert!(took >= Duration::from_secs(3), "{took:?}");
         assert!(took < Duration::from_secs(10), "{took:?}");
     }
 
