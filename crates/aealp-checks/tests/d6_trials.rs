@@ -833,8 +833,8 @@ fn a_token_prefix_in_what_claude_printed_exits_1_and_the_output_is_not_printed()
 fn a_token_prefix_in_what_the_checker_printed_exits_1_and_the_reason_is_not_printed() {
     // The checker is asked about the task of each of the three trials of an arm, and what it prints
     // in that arm is counted for each: the count is the number of prefixes of all three, so a
-    // reason or a stream that holds two of them adds two for each trial. The stand-in judges the
-    // other arm as the real checker does.
+    // reason or a stream that holds two of them adds two for each trial, and the count is the total
+    // over both streams. The stand-in judges the other arm as the real checker does.
     for (arm, body, reason_withheld, count) in [
         ("with", "echo accepted; echo sk-ant-x >&2; exit 0", false, 3),
         ("without", "echo 'refused: bad sk-ant-x'; exit 1", true, 3),
@@ -849,6 +849,12 @@ fn a_token_prefix_in_what_the_checker_printed_exits_1_and_the_reason_is_not_prin
             "echo 'refused: bad sk-ant-x'; echo sk-ant-y >&2; exit 1",
             true,
             6,
+        ),
+        (
+            "without",
+            "echo 'refused: bad sk-ant-x'; echo 'sk-ant-y sk-ant-z' >&2; exit 1",
+            true,
+            9,
         ),
         (
             "without",
