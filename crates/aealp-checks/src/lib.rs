@@ -10,6 +10,7 @@
 //! file, the findings and the report) is in the private module `corpus`, and `d2::Report`,
 //! `d3::Report`, `d4::Report` and `d5::Report` are its one report type.
 
+pub mod chosen;
 mod corpus;
 pub mod d2;
 pub mod d3;

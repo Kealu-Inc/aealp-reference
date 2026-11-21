@@ -38,11 +38,16 @@
 //! item of the schema of a level (derived with [`crate::required::required_pointers_at`]) has no
 //! refusal case at that level in which it is removed, when a level has no accepted case or no
 //! refused case, when a case, an expect file or the bare-followed pair is not valid, and when
-//! `accepted/`, `refused/` or `changed/` holds an entry that the rules of D2 do not allow.
+//! `accepted/`, `refused/` or `changed/` holds an entry that the rules of D2 do not allow. It fails
+//! too when the schema of the lighter level does not require an item that the site states
+//! (`checks/site-items.json`, [`crate::site`]) or a chosen field that the lighter level requires
+//! (`checks/chosen-items.json`, [`crate::chosen`]): D2 makes that demand of the schemas that it
+//! reads and does not read this one.
 //!
-//! It is unmeasured when the binary cannot be built or started, when a case or a schema cannot be
-//! read, and where D3 is unmeasured for the same reasons. An unmeasured reason and no failure exits
-//! 2, and a pass is printed only when neither was observed and the pair was run.
+//! It is unmeasured when the binary cannot be built or started, when a case, a schema or one of the
+//! two lists cannot be read, and where D3 is unmeasured for the same reasons. An unmeasured reason
+//! and no failure exits 2, and a pass is printed only when neither was observed and the pair was
+//! run.
 //!
 //! Every name and text that a line holds is written with its control characters escaped, so that a
 //! file name or an output of the binary cannot make a line of its own.
@@ -53,6 +58,7 @@ use std::path::{Path, PathBuf};
 use aealp_check::{Exchange, Level, Names};
 use serde_json::Value;
 
+use crate::chosen;
 pub use crate::corpus::Report;
 use crate::corpus::{load, rel, Findings, Kind, Skipped};
 pub use crate::d3::Cli;
@@ -60,6 +66,8 @@ use crate::d3::{
     compare_cases, directories_exist, measure_corpus, mismatch, observe, resolve_binary,
     verdict_expected, Case, Corpus, Expected, Measured, Tally,
 };
+use crate::required::required_pointers_at;
+use crate::site;
 use crate::{escape_controls, show_path};
 
 /// The bare-followed report, a file of `light/accepted/`.
@@ -147,6 +155,7 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
     // Without the directories there is nothing to run the checker on, and it is not built for it.
     if directories_exist(root, &mut found) {
         let light = measure_reports(root, &mut found, &mut tallies, &mut cases);
+        check_light_schema(root, &mut found);
         if let Some(binary) = resolve_binary(cli, &mut found) {
             if compare_cases(&binary, &cases, &mut found) {
                 if let Some(measured) = &light {
@@ -184,6 +193,46 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
     };
     let lines = lines.iter().map(|line| escape_controls(line)).collect();
     Report { lines, exit_code }
+}
+
+/// The schema of the lighter level requires each item that the site states and each chosen field
+/// that the lighter level requires. D2 makes the same demand of the schemas that it reads. A schema
+/// that cannot be walked is unmeasured where the coverage of the level reads it, and is not said
+/// again here.
+fn check_light_schema(root: &Path, found: &mut Findings) {
+    let site = found.unmeasured_unless(site::read(root));
+    let chosen = found.unmeasured_unless(chosen::read(root));
+    let Ok(required) = required_pointers_at(&root.join("schemas"), Exchange::B, Level::Light)
+    else {
+        return;
+    };
+    let letter = Exchange::B.letter();
+    let at = format!(
+        "exchange {letter} schema at the {} level",
+        Level::Light.name()
+    );
+    if let Some(items) = site.as_ref().and_then(|site| site.get(&letter)) {
+        for item in items
+            .iter()
+            .filter(|item| !required.contains(&item.pointer))
+        {
+            found.failures.push(format!(
+                "site item {} ({}) is not required by the {at}",
+                item.item, item.pointer
+            ));
+        }
+    }
+    if let Some(items) = chosen.as_ref().and_then(|chosen| chosen.get(&letter)) {
+        for item in items
+            .iter()
+            .filter(|item| item.at.holds_at(Level::Light) && !required.contains(&item.pointer))
+        {
+            found.failures.push(format!(
+                "chosen item {} ({}) is not required by the {at}",
+                item.item, item.pointer
+            ));
+        }
+    }
 }
 
 /// The line of a pass: the cases of each level that were run, counted as accepted and refused.

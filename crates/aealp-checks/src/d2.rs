@@ -33,15 +33,17 @@
 //! The items that the site states are read from `checks/site-items.json` ([`crate::site`]). The
 //! check fails when the schema of an exchange does not require one of them, which is what a schema
 //! that quietly stops requiring an item, and loses that item's refused examples with it, looks like.
+//! The fields that this repository chose and requires are read from `checks/chosen-items.json`
+//! ([`crate::chosen`]) and held to the same demand.
 //!
 //! The control restores the named item from the base into each refused example and expects
-//! acceptance. A control that is refused, a repository that cannot be read, a site list that is
-//! missing or invalid, a schema keyword that carries `required` and is not followed (also through
-//! a `$ref`), a `$dynamicRef` or `$recursiveRef`, a `$ref` that cannot be resolved or that D2
-//! cannot be sure to resolve to the node that the validator reaches (a percent-encoded fragment, a
-//! `$id` below the root), and an expect file that cannot be read are unmeasured. An expect file
-//! that cannot be read leaves the coverage of its exchange unmeasured: the check then does not say
-//! that an item has no refused example.
+//! acceptance. A control that is refused, a repository that cannot be read, a site list or a
+//! chosen list that is missing or invalid, a schema keyword that carries `required` and is not
+//! followed (also through a `$ref`), a `$dynamicRef` or `$recursiveRef`, a `$ref` that cannot be
+//! resolved or that D2 cannot be sure to resolve to the node that the validator reaches (a
+//! percent-encoded fragment, a `$id` below the root), and an expect file that cannot be read are
+//! unmeasured. An expect file that cannot be read leaves the coverage of its exchange unmeasured:
+//! the check then does not say that an item has no refused example.
 //!
 //! Every file name and path that a line holds is written with its control characters escaped
 //! ([`crate::escape_name`]), and so is any other control character in a line
@@ -54,9 +56,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use aealp_check::{Checker, Exchange, Violation};
+use aealp_check::{Checker, Exchange, Level, Violation};
 use serde_json::Value;
 
+use crate::chosen::{self, ChosenItems};
 pub use crate::corpus::Report;
 use crate::corpus::{list, load, parse_expect, rel, restore, Change, Findings, Kind, Skipped};
 use crate::pointer::within;
@@ -137,22 +140,28 @@ fn measure(root: &Path, found: &mut Findings, counts: &mut Counts) {
             return;
         }
     };
-    let site = match site::read(root) {
-        Ok(site) => Some(site),
-        Err(reason) => {
-            found.unmeasured.push(reason);
-            None
-        }
+    let site = found.unmeasured_unless(site::read(root));
+    let chosen = found.unmeasured_unless(chosen::read(root));
+    let lists = Lists {
+        site: site.as_ref(),
+        chosen: chosen.as_ref(),
     };
     for exchange in Exchange::ALL {
-        measure_exchange(root, &checker, site.as_ref(), exchange, found, counts);
+        measure_exchange(root, &checker, &lists, exchange, found, counts);
     }
+}
+
+/// The two lists that the schemas are measured against. A list that could not be read is `None`,
+/// and has been recorded as unmeasured.
+struct Lists<'a> {
+    site: Option<&'a SiteItems>,
+    chosen: Option<&'a ChosenItems>,
 }
 
 fn measure_exchange(
     root: &Path,
     checker: &Checker,
-    site: Option<&SiteItems>,
+    lists: &Lists<'_>,
     exchange: Exchange,
     found: &mut Findings,
     counts: &mut Counts,
@@ -384,14 +393,25 @@ fn measure_exchange(
                     }
                 }
             }
-            // Every item the site states is required by the schema.
-            if let Some(items) = site.and_then(|site| site.get(&letter)) {
+            // Every item the site states, and every field that this repository chose and
+            // requires, is required by the schema.
+            if let Some(items) = lists.site.and_then(|site| site.get(&letter)) {
                 for item in items
                     .iter()
                     .filter(|item| !required.contains(&item.pointer))
                 {
                     found.failures.push(format!(
                         "site item {} ({}) is not required by the exchange {letter} schema",
+                        item.item, item.pointer
+                    ));
+                }
+            }
+            if let Some(items) = lists.chosen.and_then(|chosen| chosen.get(&letter)) {
+                for item in items.iter().filter(|item| {
+                    item.at.holds_at(Level::Detailed) && !required.contains(&item.pointer)
+                }) {
+                    found.failures.push(format!(
+                        "chosen item {} ({}) is not required by the exchange {letter} schema",
                         item.item, item.pointer
                     ));
                 }

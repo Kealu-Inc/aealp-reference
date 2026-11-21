@@ -28,18 +28,20 @@ pub fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// Copies `schemas/`, `examples/` and the site list of `checks/` into the directory `root`, which
+/// Copies `schemas/`, `examples/` and the two lists of `checks/` into the directory `root`, which
 /// exists: what D2 reads.
 pub fn fill_scratch(root: &Path) {
     for part in ["schemas", "examples"] {
         copy_tree(&repo().join(part), &root.join(part));
     }
     fs::create_dir(root.join("checks")).unwrap();
-    fs::copy(
-        repo().join("checks/site-items.json"),
-        root.join("checks/site-items.json"),
-    )
-    .unwrap();
+    for list in ["site-items.json", "chosen-items.json"] {
+        fs::copy(
+            repo().join("checks").join(list),
+            root.join("checks").join(list),
+        )
+        .unwrap();
+    }
 }
 
 /// The JSON document in `path`. A file that cannot be read or is not JSON panics with its path.

@@ -32,6 +32,12 @@ pub(crate) struct Findings {
 }
 
 impl Findings {
+    /// The value of a read that can fail. An error is the reason, ready for an `unmeasured:` line:
+    /// it is recorded, and the result is `None`.
+    pub(crate) fn unmeasured_unless<T>(&mut self, read: Result<T, String>) -> Option<T> {
+        read.map_err(|reason| self.unmeasured.push(reason)).ok()
+    }
+
     /// Records an unmeasured reason that two exchanges can share, such as a keyword of the schema
     /// of A that the schema of C takes in. It is printed once.
     pub(crate) fn unmeasured_once(&mut self, reason: String) {
