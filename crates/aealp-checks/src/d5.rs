@@ -338,7 +338,7 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> (Readings, Opti
         return (readings, package);
     }
     let mut tree = Tree::default();
-    walk(dir, root, &mut tree, found);
+    walk(dir, root, &mut tree, found, Some(&dir.join("target")));
     let path = dir.join("Cargo.toml");
     let file = under(root, &path);
     let text = match fs::read_to_string(&path) {
@@ -595,8 +595,10 @@ fn holding<'p>(protected: &'p [Protected], path: &Path) -> Option<&'p Protected>
 }
 
 /// Every file of the tree of `dir`: the `.rs` files, the files named `Cargo.toml` and the symbolic
-/// links, in the order of their paths. A symbolic link to a directory is not followed.
-fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings) {
+/// links, in the order of their paths. A symbolic link to a directory is not followed. The directory
+/// `skip`, when there is one, is not entered: the second crate is built where it stands, so its build
+/// output is the `target` directly under it, and a dependency's build script writes `.rs` files there.
+fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings, skip: Option<&Path>) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
@@ -638,7 +640,9 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings) {
                 tree.sources.push(path);
             }
         } else if kind.is_dir() {
-            walk(&path, root, tree, found);
+            if skip != Some(path.as_path()) {
+                walk(&path, root, tree, found, skip);
+            }
         } else if kind.is_file() {
             if is_manifest {
                 tree.manifests.push(path.clone());
@@ -767,7 +771,7 @@ fn first_toward_second(
         }
     }
     let mut tree = Tree::default();
-    walk(&first.dir, root, &mut tree, found);
+    walk(&first.dir, root, &mut tree, found, None);
     for link in &tree.links {
         if inside(link) {
             return Some(format!(

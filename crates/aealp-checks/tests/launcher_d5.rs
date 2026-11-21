@@ -255,8 +255,21 @@ fn a_second_directory_that_is_a_link_to_the_first_crate_exits_1_through_cargo() 
         &["D5 fails: the second program is not a separate crate: crates/aealp-second-check/Cargo.toml is the manifest of the first crate"],
         false,
     );
+    // The link makes the second directory the first crate, so its own source names the first crate.
+    // The line number is the first crate's, and moves with it, so the line is read by its ends.
+    let found = fails(&out);
+    assert_eq!(found.len(), 2, "{out}");
     assert!(
-        fails(&out)[0].contains("is the manifest of the first crate"),
+        found[0].ends_with("is the manifest of the first crate"),
+        "{out}"
+    );
+    assert!(
+        found[1].starts_with("D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/src/lib.rs:")
+            && found[1].ends_with(": names aealp-check"),
+        "{out}"
+    );
+    assert!(
+        out.contains("unmeasured: cannot build the second program: cargo build exited 101: error: failed to parse manifest at"),
         "{out}"
     );
 }

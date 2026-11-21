@@ -515,6 +515,58 @@ fn a_second_crate_without_a_rust_file_is_not_rust() {
     );
 }
 
+/// Writes a file under the second crate, with the directories above it. The second crate is built
+/// where it stands, so a build leaves its output in `target` directly under it, and a dependency's
+/// build script writes `.rs` files there.
+fn plant(root: &Path, file: &str, text: &str) {
+    let path = second_file(root, file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn a_rust_file_in_the_target_directory_of_the_second_crate_is_not_read() {
+    let dir = scratch();
+    plant(
+        dir.path(),
+        "target/debug/build/gen-0/out/private.rs",
+        "use aealp_check::check;\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert!(run.passed(), "{}", run.text());
+}
+
+#[test]
+fn a_directory_named_target_that_is_not_directly_under_the_second_directory_is_read() {
+    let dir = scratch();
+    plant(
+        dir.path(),
+        "src/target/private.rs",
+        "use aealp_check::check;\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/src/target/private.rs:1: names aealp_check",
+    );
+}
+
+#[test]
+fn a_second_crate_whose_only_rust_file_is_build_output_is_not_rust() {
+    let dir = scratch();
+    fs::remove_file(second_file(dir.path(), "src/main.rs")).unwrap();
+    plant(
+        dir.path(),
+        "target/debug/build/gen-0/out/private.rs",
+        "fn main() {}\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        "D5 fails: the second program is not Rust: no .rs file under crates/aealp-second-check",
+    );
+}
+
 /// A `cargo` in a directory of its own that appends its arguments to the file `calls` and exits 1.
 fn logging_cargo(tools: &Path) -> (PathBuf, PathBuf) {
     let calls = tools.join("calls");
