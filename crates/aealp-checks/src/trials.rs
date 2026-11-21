@@ -48,7 +48,10 @@
 //! configuration directory of the login holds a copy of the skill, a trial did not complete, the
 //! checker gave no judgement on a task, the checker refused no task of the run without the skill, or
 //! something else could not be read, started or made. A token prefix is a
-//! failure that is reported even when something else could not be measured.
+//! failure that is reported even when something else could not be measured. So is a trial with the
+//! skill that the checker did not accept, when what could not be measured is only the count of token
+//! prefixes because the output of a process was not read to its end: the run tells the failure and
+//! then the `unmeasured:` line, and exits 1.
 //!
 //! Every line is written with its control characters escaped ([`crate::escape_controls`]) and goes
 //! through `Run::push`, which counts the prefixes of a token in it and prints a line that holds one as
@@ -345,6 +348,17 @@ enum How {
     TimeLimit,
     /// The status of the process could not be read.
     Lost,
+}
+
+/// Why a process that was started did not end well, as a trial line says it, or `None` when it
+/// exited with status 0. The three ways each have a reason of their own.
+fn bad_end(how: &How) -> Option<&'static str> {
+    match how {
+        How::TimeLimit => Some("time limit"),
+        How::Lost => Some("no exit status"),
+        How::Exited(status) if !status.success() => Some("exit status other than 0"),
+        How::Exited(_) => None,
+    }
 }
 
 /// How the reading of a pipe stopped.
@@ -654,6 +668,11 @@ impl Arm {
     }
 }
 
+/// How a line names trial `n` of `arm`, as `trial with the skill 2 of 3`.
+fn trial_name(arm: Arm, n: usize) -> String {
+    format!("trial {} the skill {n} of {TRIALS}", arm.word())
+}
+
 /// What a trial that completed left. A trial that left no task, or a task that is not a regular file,
 /// has no verdict of the checker: it is neither accepted nor refused.
 #[derive(Debug, PartialEq, Eq)]
@@ -675,10 +694,7 @@ struct Counts {
 /// its status could not be read, it ran past the time limit, it printed no JSON, or its JSON says
 /// that the agent ended in error.
 fn did_not_complete(arm: Arm, n: usize, reason: &str) -> Stop {
-    Stop::Unmeasured(format!(
-        "trial {} {n} did not complete: {reason}",
-        arm.word()
-    ))
+    Stop::Unmeasured(format!("{} did not complete: {reason}", trial_name(arm, n)))
 }
 
 /// The checker as a file of a directory of its own, and the directory.
@@ -964,8 +980,8 @@ impl Run<'_> {
             Ok(found) => self.tokens += found,
             Err(e) => {
                 return unmeasured(format!(
-                    "cannot read the files of the folder of trial {} {n}: {e}",
-                    arm.word()
+                    "cannot read the files of the folder of {}: {e}",
+                    trial_name(arm, n)
                 ))
             }
         }
@@ -974,13 +990,8 @@ impl Run<'_> {
                 return Err(skill_differs(n, &difference));
             }
         }
-        match ran.how {
-            How::TimeLimit => return Err(did_not_complete(arm, n, "time limit")),
-            How::Lost => return Err(did_not_complete(arm, n, "exit status")),
-            How::Exited(status) if !status.success() => {
-                return Err(did_not_complete(arm, n, "exit status"))
-            }
-            How::Exited(_) => {}
+        if let Some(reason) = bad_end(&ran.how) {
+            return Err(did_not_complete(arm, n, reason));
         }
         match is_error(&ran.stdout) {
             None => return Err(did_not_complete(arm, n, "no JSON")),
@@ -1028,8 +1039,8 @@ impl Run<'_> {
         let out = String::from_utf8_lossy(&ran.stdout);
         judgement(status.code(), &out).or_else(|why| {
             unmeasured(format!(
-                "the checker gave no verdict on the task of trial {} {n}: {why}",
-                arm.word()
+                "the checker gave no verdict on the task of {}: {why}",
+                trial_name(arm, n)
             ))
         })
     }
@@ -1044,10 +1055,7 @@ impl Run<'_> {
             Verdict::Refused(reason) => format!("refused: {reason}"),
             Verdict::NoTask(reason) => reason.clone(),
         };
-        self.say(format!(
-            "trial {} the skill {n} of {TRIALS}: {what}",
-            arm.word()
-        ));
+        self.say(format!("{}: {what}", trial_name(arm, n)));
     }
 
     /// The trials. Returns the numbers that the checker accepted with the skill, and accepted and
@@ -1093,7 +1101,7 @@ impl Run<'_> {
 
     fn token_failure(&mut self) -> u8 {
         self.say(format!("token prefix count: {}", self.tokens));
-        self.say("D6 fails: the output of a trial holds a token prefix");
+        self.say("D6 fails: the output or the files of the run hold a token prefix");
         1
     }
 
@@ -1132,10 +1140,20 @@ impl Run<'_> {
                     return self.token_failure();
                 }
                 if let Some(why) = self.unread {
+                    // A trial with the skill that was not accepted is a failure that was observed, whatever
+                    // else could not be measured, so it is told first and decides the exit code.
+                    let code = if with < TRIALS {
+                        self.say(format!(
+                            "D6 fails: with the skill {with} of {TRIALS} accepted"
+                        ));
+                        1
+                    } else {
+                        2
+                    };
                     self.say(format!(
                         "unmeasured: {why}, so the token prefix count of the run is not known"
                     ));
-                    return 2;
+                    return code;
                 }
                 self.say("token prefix count: 0");
                 if with < TRIALS {
@@ -1566,6 +1584,42 @@ mod tests {
     }
 
     #[test]
+    fn a_process_that_did_not_end_well_has_a_reason_for_each_way() {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(bad_end(&How::TimeLimit), Some("time limit"));
+        assert_eq!(bad_end(&How::Lost), Some("no exit status"));
+        assert_eq!(
+            bad_end(&How::Exited(ExitStatus::from_raw(1 << 8))),
+            Some("exit status other than 0")
+        );
+        // A process that a signal ended has no code and is not a success either.
+        assert_eq!(
+            bad_end(&How::Exited(ExitStatus::from_raw(9))),
+            Some("exit status other than 0")
+        );
+        assert_eq!(bad_end(&How::Exited(ExitStatus::from_raw(0))), None);
+    }
+
+    #[test]
+    fn a_run_notes_a_process_of_which_only_the_standard_error_was_not_read_to_its_end() {
+        // The subshell holds standard error for 4 seconds and has no standard output, so the pipe of
+        // standard output reaches its end and the other is read for the grace only.
+        let options = options("claude");
+        let mut run = Run::new(&options);
+        let mut held = Command::new("sh");
+        held.args(["-c", "(sleep 4) >/dev/null & exit 0"]);
+        let ran = run.spawn(&mut held, Duration::from_secs(30)).unwrap();
+        assert_eq!(
+            (ran.stdout_read, ran.stderr_read),
+            (Reading::Ended, Reading::Open)
+        );
+        assert_eq!(
+            run.unread,
+            Some("the output of a process was still open when the time to read it ran out")
+        );
+    }
+
+    #[test]
     fn a_process_that_cannot_be_started_is_an_error_and_has_its_input_closed() {
         let mut command = Command::new("/nonexistent/d6-trials");
         assert_eq!(
@@ -1793,11 +1847,17 @@ mod tests {
         let Stop::Unmeasured(reason) = did_not_complete(Arm::With, 2, "time limit") else {
             panic!("a trial that did not complete is unmeasured");
         };
-        assert_eq!(reason, "trial with 2 did not complete: time limit");
+        assert_eq!(
+            reason,
+            "trial with the skill 2 of 3 did not complete: time limit"
+        );
         let Stop::Unmeasured(reason) = did_not_complete(Arm::Without, 3, "could not start") else {
             panic!("a trial that did not complete is unmeasured");
         };
-        assert_eq!(reason, "trial without 3 did not complete: could not start");
+        assert_eq!(
+            reason,
+            "trial without the skill 3 of 3 did not complete: could not start"
+        );
     }
 
     fn options(claude: &str) -> Options {
@@ -1892,7 +1952,7 @@ mod tests {
             };
             assert_eq!(
                 reason,
-                format!("the checker gave no verdict on the task of trial without 2: {why}"),
+                format!("the checker gave no verdict on the task of trial without the skill 2 of 3: {why}"),
                 "{body}"
             );
         }
@@ -2056,7 +2116,7 @@ mod tests {
             };
             assert_eq!(
                 reason,
-                format!("trial {word} 2 did not complete: could not start")
+                format!("trial {word} the skill 2 of 3 did not complete: could not start")
             );
         }
         assert!(run.lines.is_empty());
