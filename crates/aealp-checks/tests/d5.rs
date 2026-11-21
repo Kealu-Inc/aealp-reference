@@ -2096,6 +2096,62 @@ fn a_file_inside_the_second_directory_that_a_target_names_by_another_path_is_rea
     assert!(!run.passed(), "{}", run.text());
 }
 
+/// A file `crates/helper/lib.rs` that cannot be read, and what D5 says of it when the manifest of
+/// the second crate names it as `../helper/lib.rs`.
+fn unreadable_helper(root: &Path) -> (Unreadable, String) {
+    fs::create_dir_all(root.join("crates/helper")).unwrap();
+    let file = root.join("crates/helper/lib.rs");
+    fs::write(&file, "// helper\n").unwrap();
+    let restore = make_unreadable(&file);
+    let error = fs::read(&file).unwrap_err();
+    let said =
+        format!("unmeasured: cannot read crates/aealp-second-check/../helper/lib.rs: {error}");
+    (restore, said)
+}
+
+/// Expects that D5 says only `said`, once, and that nothing fails.
+fn assert_unmeasured_once(run: &Run, said: &str) {
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    assert_eq!(run.unmeasured(), [said], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
+}
+
+#[test]
+fn a_file_that_two_manifests_name_by_different_paths_is_read_once() {
+    // The second manifest says `../helper/lib.rs` and the one below it `../../helper/lib.rs`: two
+    // spellings of one file, which the first of them is said under. Two keys with one spelling
+    // would give one message whether the file is read once or twice, because equal messages are
+    // collapsed, so only another spelling tells.
+    let dir = scratch();
+    let (_restore, said) = unreadable_helper(dir.path());
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[lib]\npath = \"../helper/lib.rs\"\n",
+    );
+    package_below_the_second(
+        dir.path(),
+        "inner",
+        "[lib]\npath = \"../../helper/lib.rs\"\n",
+    );
+    assert_unmeasured_once(&run_prebuilt(dir.path()), &said);
+}
+
+#[test]
+fn a_file_that_the_walk_found_through_a_link_and_a_manifest_names_is_read_once() {
+    // The link `src/ext.rs` is a source of the second crate, and the manifest names the file that it
+    // leads to: the walk has found it, so it is said under the name of the link and once.
+    let dir = scratch();
+    let (_restore, said) = unreadable_helper(dir.path());
+    symlink("../../helper/lib.rs", second_file(dir.path(), "src/ext.rs")).unwrap();
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[lib]\npath = \"../helper/lib.rs\"\n",
+    );
+    let said = said.replace("../helper/lib.rs", "src/ext.rs");
+    assert_unmeasured_once(&run_prebuilt(dir.path()), &said);
+}
+
 #[test]
 fn the_files_of_the_tree_are_read_before_the_files_a_manifest_names_and_those_before_its_keys() {
     // The library is a file outside the second directory that names the first crate, and a binary
@@ -2439,6 +2495,78 @@ fn an_include_of_the_first_crate_of_its_own_files_or_of_the_data_is_no_failure()
     let run = run_prebuilt(dir.path());
     assert_eq!(run.code, 0, "{}", run.text());
     assert_eq!(run.lines, [pass_line()], "{}", run.text());
+}
+
+#[test]
+fn the_first_path_of_the_manifest_of_the_first_crate_is_the_one_that_is_named() {
+    // A target and a dependency both lead into the second crate: the key that stands first in the
+    // file is named, whichever of the two it is.
+    let target = "[lib]\nname = \"x\"\npath = \"../aealp-second-check/src/lib.rs\"\n";
+    let dependency = "[build-dependencies.second]\npath = \"../aealp-second-check\"\n";
+    let target_tail = "[lib] path \"../aealp-second-check/src/lib.rs\" is inside the second crate crates/aealp-second-check";
+    let dependency_tail = "[build-dependencies] key second path \"../aealp-second-check\" is inside the second crate crates/aealp-second-check";
+    assert_first_manifest(&format!("{target}\n{dependency}"), 2, target_tail);
+    assert_first_manifest(&format!("{dependency}\n{target}"), 1, dependency_tail);
+}
+
+#[test]
+fn the_manifest_of_the_first_crate_is_read_before_its_links_and_those_before_its_sources() {
+    // Each stage leads into the second crate. The manifest is named while it does, then the link
+    // when the manifest is clean, then the include.
+    let dir = scratch();
+    let manifest = first_file(dir.path(), "Cargo.toml");
+    let clean = read(&manifest);
+    fs::create_dir_all(first_file(dir.path(), "src")).unwrap();
+    fs::write(
+        first_file(dir.path(), "src/lib.rs"),
+        "const X: &str = include_str!(\"../../aealp-second-check/src/main.rs\");\n",
+    )
+    .unwrap();
+    symlink("../aealp-second-check", first_file(dir.path(), "linked")).unwrap();
+    let start = append(
+        &manifest,
+        "\n[build-dependencies.second]\npath = \"../aealp-second-check\"\n",
+    ) + 1;
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("{NOT_SEPARATE}crates/aealp-check/Cargo.toml:{}: [build-dependencies] key second path \"../aealp-second-check\" is inside the second crate crates/aealp-second-check", start + 1),
+    );
+    fs::write(&manifest, clean).unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("{NOT_SEPARATE}crates/aealp-check/linked is a symbolic link into the second crate crates/aealp-second-check"),
+    );
+    fs::remove_file(first_file(dir.path(), "linked")).unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("{NOT_SEPARATE}crates/aealp-check/src/lib.rs:1: include_str! of \"../../aealp-second-check/src/main.rs\" reaches the second crate crates/aealp-second-check"),
+    );
+}
+
+#[test]
+fn the_first_include_of_the_first_file_of_the_first_crate_is_the_one_that_is_named() {
+    // `b.rs` is written first and has an include on its first line; `a.rs` stands first in the
+    // order of the paths, and its first include is on its third line.
+    let dir = scratch();
+    fs::create_dir_all(first_file(dir.path(), "src")).unwrap();
+    fs::write(
+        first_file(dir.path(), "src/b.rs"),
+        "include!(\"../../aealp-second-check/src/lib.rs\");\n",
+    )
+    .unwrap();
+    fs::write(
+        first_file(dir.path(), "src/a.rs"),
+        "// a\n\ninclude!(\"../../aealp-second-check/src/cli.rs\");\ninclude!(\"../../aealp-second-check/src/lib.rs\");\n",
+    )
+    .unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(
+        &run,
+        &format!("{NOT_SEPARATE}crates/aealp-check/src/a.rs:3: include! of \"../../aealp-second-check/src/cli.rs\" reaches the second crate crates/aealp-second-check"),
+    );
 }
 
 // The two programs must do the same on every case.
@@ -2946,10 +3074,20 @@ fn an_argument_that_is_not_utf8_is_unmeasured() {
 
 #[test]
 fn the_repository_passes_with_its_own_second_crate() {
+    // The build of the second crate does not pass `--locked`, so a lock that is out of date is
+    // written by it. The tests of the lock files read that file, and read what the commit holds
+    // only while the build leaves it as it was.
+    let lock = repo().join("crates/aealp-second-check/Cargo.lock");
+    let before = fs::read(&lock).unwrap();
     let run = run_with(&repo(), None, &[]);
     assert_eq!(run.code, 0, "{}", run.text());
     assert_eq!(run.lines, [pass_line()], "{}", run.text());
     assert_eq!(run.stderr, "");
+    assert!(
+        fs::read(&lock).unwrap() == before,
+        "the build of the second crate changed {}",
+        lock.display()
+    );
 }
 
 /// The table `key` of `table`, if it is one.

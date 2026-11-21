@@ -13,32 +13,18 @@ pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Copies the directory `from` and everything below it to `to`, which is created. `fs::copy`
-/// keeps the permission bits, so an executable file stays executable.
+/// Copies the directory `from` and everything below it to `to`, which is created, except the
+/// directories named `target`: a crate that is built where it stands, as the second crate of D5 is,
+/// holds its build output in one, and a scratch copy has no use for it. `fs::copy` keeps the
+/// permission bits, so an executable file stays executable.
 pub fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
         let target = to.join(entry.file_name());
         if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-/// Copies the directory `from` and everything below it to `to`, as `copy_tree` does, except the
-/// directories named `target`: a crate that is built where it stands, as the second crate of D5 is,
-/// holds its build output in one, and a scratch copy has no use for it.
-pub fn copy_sources(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
             if entry.file_name() != "target" {
-                copy_sources(&entry.path(), &target);
+                copy_tree(&entry.path(), &target);
             }
         } else {
             fs::copy(entry.path(), target).unwrap();

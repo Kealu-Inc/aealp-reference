@@ -430,8 +430,8 @@ fn missing_reading(root: &Path, dir: &Path) -> String {
 
 /// Adds to `tree.named` the `.rs` files that the manifest names outside the second directory `dir`, so
 /// that they are read with the files of the tree. A file that the walk found, or that another manifest
-/// named, is not added again, and neither is a file inside either protected package: the reading of
-/// the targets names its path.
+/// named, is not added again, however each spells its path, and neither is a file inside either
+/// protected package: the reading of the targets names its path.
 fn add_named_sources(
     manifest: &Manifest<'_>,
     dir: &Path,
@@ -442,12 +442,14 @@ fn add_named_sources(
     for (_, _, text) in target_paths(manifest) {
         let path = manifest.dir.join(text);
         let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+        let real = resolve(&path);
+        let read = |held: &PathBuf| resolve(held) == real;
         if is_rust
             && path.is_file()
-            && !resolve(&path).starts_with(&second)
+            && !real.starts_with(&second)
             && holding(protected, &path).is_none()
-            && !tree.sources.contains(&path)
-            && !tree.named.contains(&path)
+            && !tree.sources.iter().any(read)
+            && !tree.named.iter().any(read)
         {
             tree.named.push(path);
         }

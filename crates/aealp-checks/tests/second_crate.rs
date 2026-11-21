@@ -1,8 +1,11 @@
 //! The tests of the second crate of D5, which is outside the workspace: `cargo test --workspace`
 //! does not run them, so this test starts `cargo test` for the manifest of the second crate and
 //! reads what it printed. The second crate has a `Cargo.lock` of its own, and builds into the
-//! target directory that the launcher tests use, under the same lock.
+//! target directory that the launcher tests use, under the same lock. A test compares that file
+//! with the `Cargo.lock` of the workspace.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::process::Command;
 
 mod common;
@@ -63,4 +66,105 @@ fn the_tests_of_the_second_crate_pass() {
         passed >= TESTS,
         "{passed} tests passed, where {TESTS} are expected: {out}{err}"
     );
+}
+
+/// The versions that each package has in the text of a `Cargo.lock`, by name. The file is written
+/// by cargo, one `[[package]]` table after another with the name before the version, and a table
+/// of another name, such as `[[patch.unused]]`, ends the package before it.
+fn locked_versions(lock: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut name: Option<&str> = None;
+    let mut inside = false;
+    for line in lock.lines() {
+        if line.starts_with('[') {
+            inside = line == "[[package]]";
+            name = None;
+        } else if inside {
+            if let Some(value) = line.strip_prefix("name = ") {
+                name = Some(value.trim_matches('"'));
+            } else if let (Some(value), Some(name)) = (line.strip_prefix("version = "), name) {
+                found
+                    .entry(name.to_owned())
+                    .or_default()
+                    .insert(value.trim_matches('"').to_owned());
+            }
+        }
+    }
+    found
+}
+
+/// The packages that both locks hold, and for each the versions of `second` that `root` does not
+/// hold. A package with two versions in `root` may have either of them, or both, in `second`.
+fn shared_and_differing(root: &str, second: &str) -> (usize, Vec<String>) {
+    let (root, second) = (locked_versions(root), locked_versions(second));
+    let mut shared = 0;
+    let mut differ = Vec::new();
+    for (name, versions) in &second {
+        let Some(held) = root.get(name) else {
+            continue;
+        };
+        shared += 1;
+        let other: Vec<&String> = versions.difference(held).collect();
+        if !other.is_empty() {
+            differ.push(format!(
+                "{name}: the root has {held:?}, the second crate {other:?}"
+            ));
+        }
+    }
+    (shared, differ)
+}
+
+#[test]
+fn the_locks_are_compared_by_the_versions_of_the_packages_that_both_hold() {
+    let lock = |packages: &[(&str, &str)]| {
+        packages
+            .iter()
+            .map(|(name, version)| {
+                format!("[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n\n")
+            })
+            .collect::<String>()
+    };
+    let root = lock(&[
+        ("a", "1.0.0"),
+        ("b", "2.0.0"),
+        ("b", "3.0.0"),
+        ("c", "1.0.0"),
+    ]);
+    // The same versions, a version of two that the root holds, and a package only the second has.
+    let same = lock(&[("a", "1.0.0"), ("b", "3.0.0"), ("own", "0.1.0")]);
+    assert_eq!(shared_and_differing(&root, &same), (2, Vec::new()));
+    // A version that the root does not hold, for one package of two.
+    let newer = lock(&[("a", "1.0.1"), ("b", "3.0.0")]);
+    let (shared, differ) = shared_and_differing(&root, &newer);
+    assert_eq!(shared, 2);
+    assert_eq!(
+        differ,
+        [r#"a: the root has {"1.0.0"}, the second crate ["1.0.1"]"#]
+    );
+    // A version of a package that the root holds twice, and neither is held.
+    let (_, differ) = shared_and_differing(&root, &lock(&[("b", "2.5.0")]));
+    assert_eq!(
+        differ,
+        [r#"b: the root has {"2.0.0", "3.0.0"}, the second crate ["2.5.0"]"#]
+    );
+    // A table of another name ends the package, so its name and version are no package.
+    let patched = format!("{same}[[patch.unused]]\nname = \"a\"\nversion = \"9.9.9\"\n");
+    assert_eq!(shared_and_differing(&root, &patched), (2, Vec::new()));
+    // Nothing shared is nothing compared.
+    assert_eq!(shared_and_differing(&root, &lock(&[("own", "0.1.0")])).0, 0);
+}
+
+#[test]
+fn the_lock_of_the_second_crate_holds_the_versions_that_the_lock_of_the_workspace_holds() {
+    let read = |path: &str| {
+        fs::read_to_string(repo().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let (shared, differ) = shared_and_differing(
+        &read("Cargo.lock"),
+        &read("crates/aealp-second-check/Cargo.lock"),
+    );
+    assert!(differ.is_empty(), "{differ:#?}");
+    // The two crates share serde_json, regex and what they need, so a count of 0 is a lock that
+    // was not read, and not a lock of other packages.
+    assert!(shared >= 10, "{shared} packages are held by both locks");
 }
