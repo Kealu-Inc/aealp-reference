@@ -831,21 +831,36 @@ fn a_token_prefix_in_what_claude_printed_exits_1_and_the_output_is_not_printed()
 
 #[test]
 fn a_token_prefix_in_what_the_checker_printed_exits_1_and_the_reason_is_not_printed() {
-    // The checker is asked about the task of each of the three trials of an arm, and one prefix
-    // that it prints in that arm is counted for each. The stand-in judges the other arm as the
-    // real checker does.
-    for (arm, body, reason_withheld) in [
-        ("with", "echo accepted; echo sk-ant-x >&2; exit 0", false),
-        ("without", "echo 'refused: bad sk-ant-x'; exit 1", true),
+    // The checker is asked about the task of each of the three trials of an arm, and what it prints
+    // in that arm is counted for each: the count is the number of prefixes of all three, so a
+    // reason or a stream that holds two of them adds two for each trial. The stand-in judges the
+    // other arm as the real checker does.
+    for (arm, body, reason_withheld, count) in [
+        ("with", "echo accepted; echo sk-ant-x >&2; exit 0", false, 3),
+        ("without", "echo 'refused: bad sk-ant-x'; exit 1", true, 3),
+        (
+            "without",
+            "echo 'refused: bad sk-ant-x and sk-ant-y'; exit 1",
+            true,
+            6,
+        ),
+        (
+            "without",
+            "echo 'refused: bad sk-ant-x'; echo sk-ant-y >&2; exit 1",
+            true,
+            6,
+        ),
         (
             "without",
             "echo 'refused: missing X'; echo sk-ant-x >&2; exit 1",
             false,
+            3,
         ),
         (
             "without",
             "echo 'refused: missing X'; echo sk-ant-x; exit 1",
             false,
+            3,
         ),
     ] {
         let mut case = Case::new();
@@ -865,8 +880,8 @@ fn a_token_prefix_in_what_the_checker_printed_exits_1_and_the_reason_is_not_prin
         assert_eq!(
             lines[lines.len() - 2..],
             [
-                "token prefix count: 3",
-                "D6 fails: the output of a trial holds a token prefix"
+                format!("token prefix count: {count}"),
+                "D6 fails: the output of a trial holds a token prefix".to_owned()
             ],
             "{label}: {}",
             run.report()
