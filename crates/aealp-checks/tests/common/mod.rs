@@ -55,3 +55,28 @@ pub fn write_json(path: &Path, value: &Value) {
     let text = serde_json::to_string_pretty(value).unwrap();
     fs::write(path, text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
+
+/// The directories that hold directories of allowed names and nothing else: `examples/`, the
+/// directory of each exchange and the `light/` directory of exchange B.
+pub const STRAY_PLACES: [&str; 5] = [
+    "examples",
+    "examples/exchange-a",
+    "examples/exchange-b",
+    "examples/exchange-c",
+    "examples/exchange-b/light",
+];
+
+/// Puts one entry of each kind that no check allows into `place` below `root`: a file, a
+/// directory, a symbolic link to a directory and a symbolic link to nothing. Returns the path of
+/// each below `root`, in the order in which a check lists them.
+pub fn plant_strays(root: &Path, place: &str) -> Vec<String> {
+    let dir = root.join(place);
+    fs::write(dir.join("stray-file"), "").unwrap();
+    fs::create_dir(dir.join("stray-dir")).unwrap();
+    std::os::unix::fs::symlink(root.join("schemas"), dir.join("stray-link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", dir.join("stray-dangling")).unwrap();
+    ["stray-dangling", "stray-dir", "stray-file", "stray-link"]
+        .iter()
+        .map(|name| format!("{place}/{name}"))
+        .collect()
+}

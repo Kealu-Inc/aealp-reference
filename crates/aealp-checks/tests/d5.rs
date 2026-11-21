@@ -23,7 +23,7 @@ use aealp_checks::d4;
 use toml::de::DeTable;
 
 mod common;
-use common::{copy_tree, repo};
+use common::{copy_tree, plant_strays, repo, STRAY_PLACES};
 
 mod second_stand_in;
 
@@ -275,6 +275,29 @@ fn a_copy_with_a_second_crate_that_gives_the_verdicts_of_the_first_passes() {
     assert_eq!(run.code, 0, "{}", run.text());
     assert_eq!(run.lines, [pass_line()], "{}", run.text());
     assert_eq!(run.stderr, "");
+}
+
+/// D5 reads the corpus as D3 and D4 do, so a stray entry of `examples/` or of an exchange directory
+/// is a failure of D5, and one that D3 and D4 both find is printed once.
+#[test]
+fn a_stray_entry_of_examples_or_of_an_exchange_directory_is_an_unexpected_entry() {
+    let dir = scratch();
+    let mut planted = Vec::new();
+    for place in STRAY_PLACES {
+        planted.extend(plant_strays(dir.path(), place));
+    }
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 1, "{}", run.text());
+    let mut expected: Vec<String> = planted
+        .iter()
+        .map(|path| format!("D5 fails: unexpected entry {path}"))
+        .collect();
+    let mut fails: Vec<String> = run.fails().iter().map(|line| (*line).to_owned()).collect();
+    expected.sort();
+    fails.sort();
+    assert_eq!(fails, expected, "{}", run.text());
+    assert!(run.unmeasured().is_empty(), "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
 }
 
 #[test]

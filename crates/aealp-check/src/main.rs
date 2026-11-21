@@ -31,11 +31,14 @@ fn main() -> ExitCode {
     }
 }
 
-/// A file name as an `error:` line shows it: as it is, or, when it holds a control character, in
-/// quotes with the control characters and the backslashes written out, so that the name cannot
-/// start a line of its own.
+/// A file name as an `error:` line shows it: as it is, or, when it holds a control character or
+/// U+2028 or U+2029 (a reader that splits lines splits at those two too), in quotes with those
+/// characters and the backslashes written out, so that the name cannot start a line of its own.
 fn shown(name: &str) -> String {
-    if name.chars().any(char::is_control) {
+    if name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
         format!("{name:?}")
     } else {
         name.to_owned()

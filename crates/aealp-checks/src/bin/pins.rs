@@ -10,14 +10,15 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aealp_checks::{arguments, pins, utc_now_rfc3339};
+use aealp_checks::{arguments, escape_controls, pins, utc_now_rfc3339};
 
 fn main() -> ExitCode {
     println!("{}", utc_now_rfc3339());
     let (root, classes) = match arguments().and_then(from_args) {
         Ok(arguments) => arguments,
         Err(reason) => {
-            println!("unmeasured: {reason}");
+            // Every line of this program is escaped, this one too.
+            println!("{}", escape_controls(&format!("unmeasured: {reason}")));
             return ExitCode::from(2);
         }
     };
@@ -27,7 +28,8 @@ fn main() -> ExitCode {
     }) {
         Ok(measured) => measured,
         Err(reason) => {
-            println!("unmeasured: {reason}");
+            // The reason names a directory or a file, and its name can hold a control character.
+            println!("{}", escape_controls(&format!("unmeasured: {reason}")));
             return ExitCode::from(2);
         }
     };

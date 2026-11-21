@@ -38,7 +38,9 @@
 //!   exits 1, and the binary prints nothing else, on either stream.
 //!
 //! The same listing rules as D2 apply to all three directories: an entry that is not a regular file
-//! of an allowed name is an `unexpected entry`. D3 does not read exchange B.
+//! of an allowed name is an `unexpected entry`, and so is an entry of `examples/` or of the
+//! directory of A or C that is not a directory of an allowed name (D2 lists the same). D3 does not
+//! read exchange B.
 //!
 //! The check fails when the binary prints another line or exits with another code, when a required
 //! item of A or C (derived from its schema with [`crate::required::required_pointers`]) has no
@@ -74,7 +76,8 @@ use serde_json::Value;
 
 pub use crate::corpus::Report;
 use crate::corpus::{
-    list, load, parse_expect, rel, restore, Change, Expect, Findings, Kind, Listing, Skipped,
+    check_examples_directory, check_exchange_directory, list, load, parse_expect, rel, restore,
+    Change, Expect, Findings, Kind, Listing, Skipped,
 };
 use crate::required::{required_pointers_at, Error as RequiredError};
 use crate::{escape_controls, escape_name, show_path};
@@ -346,7 +349,9 @@ pub(crate) fn measure_exchanges(
     tallies: &mut BTreeMap<char, Tally>,
     cases: &mut Vec<Case>,
 ) {
+    check_examples_directory(root, found);
     for (exchange, _) in EXCHANGES {
+        check_exchange_directory(root, exchange, found);
         let corpus = Corpus::of_exchange(root, exchange);
         let tally = tallies.entry(exchange.letter()).or_default();
         measure_corpus(root, &corpus, found, tally, cases);

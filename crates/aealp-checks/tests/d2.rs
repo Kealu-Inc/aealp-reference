@@ -8,7 +8,7 @@ use aealp_checks::d2::{run, Report};
 use serde_json::{json, Value};
 
 mod common;
-use common::{fill_scratch, read_json, repo, write_json};
+use common::{fill_scratch, plant_strays, read_json, repo, write_json, STRAY_PLACES};
 
 /// A scratch copy of `schemas/`, `examples/` and the two lists of `checks/`.
 fn scratch() -> tempfile::TempDir {
@@ -1804,6 +1804,38 @@ fn a_name_in_accepted_with_control_characters_is_printed_escaped() {
         ))),
         "{}",
         text(&report)
+    );
+}
+
+/// What stands around the directories that hold cases is read too: `examples/` holds the directory
+/// of each exchange and an exchange directory holds `accepted/`, `refused/` and `changed/`, and
+/// each holds nothing else. D2 reads the three exchange directories and `examples/`.
+#[test]
+fn a_stray_entry_of_examples_or_of_an_exchange_directory_is_an_unexpected_entry() {
+    for place in &STRAY_PLACES[..4] {
+        let dir = scratch();
+        let planted = plant_strays(dir.path(), place);
+        let report = run(dir.path());
+        assert_eq!(report.exit_code, 1, "{place}: {}", text(&report));
+        let expected: Vec<String> = planted
+            .iter()
+            .map(|path| format!("D2 fails: unexpected entry {path}"))
+            .collect();
+        assert_eq!(report.lines, expected, "{place}");
+    }
+}
+
+#[test]
+fn a_link_with_the_name_of_a_directory_of_an_exchange_is_an_unexpected_entry() {
+    let dir = scratch();
+    let exchange = dir.path().join("examples/exchange-c");
+    fs::rename(exchange.join("changed"), dir.path().join("changed-moved")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("changed-moved"), exchange.join("changed")).unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        report.lines,
+        vec!["D2 fails: unexpected entry examples/exchange-c/changed"]
     );
 }
 

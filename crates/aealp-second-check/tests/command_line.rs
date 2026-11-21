@@ -180,6 +180,74 @@ fn a_file_that_is_not_json_is_an_error() {
     }
 }
 
+/// A name that holds a newline, a carriage return, another control character, or U+2028 or U+2029 is
+/// written out in the message, so that the message is one line and no line of it starts with `error:`
+/// but the one that the program wrote.
+const FORGED: [(&str, &str); 4] = [
+    ("x\nerror: forged", "x\\nerror: forged"),
+    ("x\r\u{1b}[2Jy", "x\\r\\x1b[2Jy"),
+    ("x\u{85}\ty", "x\\x85\\x09y"),
+    ("x\u{2028}y\u{2029}z", "x\\u{2028}y\\u{2029}z"),
+];
+
+#[test]
+fn an_unknown_option_that_holds_a_control_character_is_written_on_one_line() {
+    let task = accepted_task();
+    for (name, shown) in FORGED {
+        let output = run(&["--exchange", "a", &format!("-{name}"), &task]);
+        assert_error(&output, &format!("{shown:?}"));
+        assert_eq!(
+            stderr_of(&output),
+            format!("error: The option -{shown} is not known. Run with --help for the usage.\n")
+        );
+    }
+}
+
+#[test]
+fn an_exchange_that_holds_a_control_character_is_written_on_one_line() {
+    let task = accepted_task();
+    for (name, shown) in FORGED {
+        let output = run(&["--exchange", name, &task]);
+        assert_error(&output, &format!("{shown:?}"));
+        assert_eq!(
+            stderr_of(&output),
+            format!("error: The exchange {shown} is not known: use a, b or c. Run with --help for the usage.\n")
+        );
+    }
+}
+
+#[test]
+fn a_file_name_that_holds_a_control_character_is_written_on_one_line() {
+    for (name, shown) in FORGED {
+        // A file that does not exist, and a file that is not JSON.
+        let missing = scratch_file("forged-name-anchor.json", b"")
+            .with_file_name(format!("no-such-{name}.json"));
+        let output = run(&[
+            OsString::from("--exchange"),
+            OsString::from("a"),
+            missing.into_os_string(),
+        ]);
+        assert_error(&output, &format!("missing {shown:?}"));
+        assert!(
+            stderr_of(&output).contains(&format!("no-such-{shown}.json cannot be read: ")),
+            "{}",
+            stderr_of(&output)
+        );
+        let broken = scratch_file(&format!("not-json-{name}.json"), b"{");
+        let output = run(&[
+            OsString::from("--exchange"),
+            OsString::from("a"),
+            broken.into_os_string(),
+        ]);
+        assert_error(&output, &format!("broken {shown:?}"));
+        assert!(
+            stderr_of(&output).contains(&format!("not-json-{shown}.json is not JSON: ")),
+            "{}",
+            stderr_of(&output)
+        );
+    }
+}
+
 #[test]
 fn a_level_that_is_given_twice_is_the_last_one() {
     let file = bare_followed_report();

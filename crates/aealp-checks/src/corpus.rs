@@ -4,12 +4,16 @@
 //! [`parse_expect`], [`Expect`]) and the item that a control puts back ([`restore`]). The checks
 //! read `accepted/`, `refused/` and `changed/` of an exchange with these functions, so that an
 //! entry that is not a file of an allowed name is an `unexpected entry` in each of them, and a
-//! name in a line is written the same way.
+//! name in a line is written the same way. The entries of `examples/` and of an exchange directory
+//! are read with [`check_examples_directory`], [`check_exchange_directory`] and
+//! [`check_light_directory`]: an entry there that is not a directory of an allowed name is an
+//! `unexpected entry` too.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+use aealp_check::Exchange;
 use serde_json::Value;
 
 use crate::pointer::unescape;
@@ -178,6 +182,85 @@ pub(crate) fn list(dir: &Path, root: &Path, kind: Kind, found: &mut Findings) ->
     Some(listing)
 }
 
+/// The directories that an exchange directory holds. `light/` is the lighter level of exchange B.
+const EXCHANGE_DIRECTORIES: [&str; 3] = ["accepted", "refused", "changed"];
+
+/// Records an `unexpected entry` for each entry of `dir` that is not a directory with a name of
+/// `allowed`: a file, a directory of another name, or a symbolic link, whether it points to a
+/// directory or not (`entry.file_type()` does not follow it). `list` reads the files of the
+/// directories that hold cases, and this reads what stands around them, which would otherwise be
+/// skipped without a word. A directory that does not exist has no entry, and one that cannot be
+/// read is unmeasured.
+fn only_directories(dir: &Path, root: &Path, allowed: &[&str], found: &mut Findings) {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return,
+        Err(e) => {
+            found
+                .unmeasured
+                .push(format!("cannot read {}: {e}", rel(root, dir)));
+            return;
+        }
+    };
+    let mut unexpected = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot read {}: {e}", rel(root, dir)));
+                return;
+            }
+        };
+        let is_directory = match entry.file_type() {
+            Ok(file_type) => file_type.is_dir(),
+            Err(e) => {
+                found
+                    .unmeasured
+                    .push(format!("cannot read {}: {e}", rel(root, &entry.path())));
+                return;
+            }
+        };
+        let name = entry.file_name();
+        if !(is_directory && name.to_str().is_some_and(|name| allowed.contains(&name))) {
+            unexpected.push(rel(root, &entry.path()));
+        }
+    }
+    unexpected.sort();
+    found.failures.extend(
+        unexpected
+            .into_iter()
+            .map(|path| format!("unexpected entry {path}")),
+    );
+}
+
+/// The entries of `examples/`: one directory for each exchange, and nothing else.
+pub(crate) fn check_examples_directory(root: &Path, found: &mut Findings) {
+    let names: Vec<&str> = Exchange::ALL.iter().map(|e| e.example_dir()).collect();
+    only_directories(&root.join("examples"), root, &names, found);
+}
+
+/// The entries of the directory of `exchange`: `accepted/`, `refused/` and `changed/`, and for
+/// exchange B `light/`.
+pub(crate) fn check_exchange_directory(root: &Path, exchange: Exchange, found: &mut Findings) {
+    let mut names = EXCHANGE_DIRECTORIES.to_vec();
+    if exchange == Exchange::B {
+        names.push("light");
+    }
+    let dir = root.join("examples").join(exchange.example_dir());
+    only_directories(&dir, root, &names, found);
+}
+
+/// The entries of `examples/exchange-b/light/`: the three directories of an exchange.
+pub(crate) fn check_light_directory(root: &Path, found: &mut Findings) {
+    let dir = root
+        .join("examples")
+        .join(Exchange::B.example_dir())
+        .join("light");
+    only_directories(&dir, root, &EXCHANGE_DIRECTORIES, found);
+}
+
 /// Why a file gave no document.
 pub(crate) enum Skipped {
     /// It cannot be read. That is unmeasured.
@@ -286,8 +369,14 @@ pub(crate) fn rel(root: &Path, path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{classify, list, parse_expect, restore, Entry, Findings, Kind};
+    use super::{
+        check_examples_directory, check_exchange_directory, check_light_directory, classify, list,
+        parse_expect, restore, Entry, Findings, Kind,
+    };
+    use aealp_check::Exchange;
     use serde_json::{json, Value};
+    use std::fs;
+    use std::os::unix::fs::{symlink, PermissionsExt};
 
     const KINDS: [Kind; 4] = [
         Kind::Accepted,
@@ -337,6 +426,148 @@ mod tests {
         }
     }
 
+    /// What `check` records for the directory `root/examples/<below>`, with the entries `files`
+    /// (empty files), `dirs` and `links` (each a link to the name after the `=`) put in it.
+    fn stray_entries(
+        below: &str,
+        files: &[&str],
+        dirs: &[&str],
+        links: &[(&str, &str)],
+        check: impl Fn(&std::path::Path, &mut Findings),
+    ) -> Findings {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("examples").join(below);
+        fs::create_dir_all(&dir).unwrap();
+        for name in files {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        for name in dirs {
+            fs::create_dir(dir.join(name)).unwrap();
+        }
+        for (name, to) in links {
+            symlink(to, dir.join(name)).unwrap();
+        }
+        let mut found = Findings::default();
+        check(root.path(), &mut found);
+        found
+    }
+
+    #[test]
+    fn examples_holds_one_directory_for_each_exchange_and_nothing_else() {
+        let check =
+            |root: &std::path::Path, found: &mut Findings| check_examples_directory(root, found);
+        let found = stray_entries(
+            "",
+            &["stray.txt", "exchange-d"],
+            &["exchange-a", "exchange-b", "exchange-c", "stray-dir"],
+            &[("exchange-e", "exchange-a"), ("dangling", "nowhere")],
+            check,
+        );
+        assert_eq!(
+            found.failures,
+            [
+                "unexpected entry examples/dangling",
+                "unexpected entry examples/exchange-d",
+                "unexpected entry examples/exchange-e",
+                "unexpected entry examples/stray-dir",
+                "unexpected entry examples/stray.txt",
+            ]
+        );
+        assert!(found.unmeasured.is_empty(), "{:?}", found.unmeasured);
+        let found = stray_entries(
+            "",
+            &[],
+            &["exchange-a", "exchange-b", "exchange-c"],
+            &[],
+            check,
+        );
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+    }
+
+    #[test]
+    fn an_exchange_directory_holds_its_three_directories_and_exchange_b_holds_light_too() {
+        for exchange in Exchange::ALL {
+            let check = |root: &std::path::Path, found: &mut Findings| {
+                check_exchange_directory(root, exchange, found)
+            };
+            let below = exchange.example_dir();
+            let found = stray_entries(
+                below,
+                &["stray.txt", "accepted.json"],
+                &["accepted", "refused", "changed", "light", "stray-dir"],
+                &[("link", "accepted")],
+                check,
+            );
+            let mut expected = vec![
+                format!("unexpected entry examples/{below}/accepted.json"),
+                format!("unexpected entry examples/{below}/link"),
+                format!("unexpected entry examples/{below}/stray-dir"),
+                format!("unexpected entry examples/{below}/stray.txt"),
+            ];
+            // Only exchange B has a lighter level.
+            if exchange != Exchange::B {
+                expected.insert(1, format!("unexpected entry examples/{below}/light"));
+            }
+            assert_eq!(found.failures, expected, "{exchange:?}");
+        }
+    }
+
+    #[test]
+    fn a_link_with_the_name_of_a_directory_of_an_exchange_is_an_unexpected_entry() {
+        let found = stray_entries(
+            "exchange-c",
+            &[],
+            &["refused", "changed"],
+            &[("accepted", "refused")],
+            |root, found| check_exchange_directory(root, Exchange::C, found),
+        );
+        assert_eq!(
+            found.failures,
+            ["unexpected entry examples/exchange-c/accepted"]
+        );
+    }
+
+    #[test]
+    fn the_light_directory_holds_the_three_directories_of_an_exchange() {
+        let found = stray_entries(
+            "exchange-b/light",
+            &["stray.txt"],
+            &["accepted", "refused", "changed", "detailed"],
+            &[],
+            check_light_directory,
+        );
+        assert_eq!(
+            found.failures,
+            [
+                "unexpected entry examples/exchange-b/light/detailed",
+                "unexpected entry examples/exchange-b/light/stray.txt",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_directory_that_does_not_exist_has_no_unexpected_entry_and_one_that_cannot_be_read_is_unmeasured(
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let mut found = Findings::default();
+        check_examples_directory(root.path(), &mut found);
+        check_exchange_directory(root.path(), Exchange::A, &mut found);
+        check_light_directory(root.path(), &mut found);
+        assert!(found.failures.is_empty() && found.unmeasured.is_empty());
+        let examples = root.path().join("examples");
+        fs::create_dir(&examples).unwrap();
+        fs::set_permissions(&examples, fs::Permissions::from_mode(0o000)).unwrap();
+        check_examples_directory(root.path(), &mut found);
+        fs::set_permissions(&examples, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(found.unmeasured.len(), 1, "{:?}", found.unmeasured);
+        assert!(
+            found.unmeasured[0].starts_with("cannot read examples: "),
+            "{:?}",
+            found.unmeasured
+        );
+    }
+
     #[test]
     fn restore_puts_back_a_removed_member() {
         let base = json!({"a": {"b": 1, "c": 2}});
@@ -363,6 +594,21 @@ mod tests {
         let base = json!({"a": ["x", "y"]});
         let refused = json!({"a": ["x", ""]});
         assert_eq!(restore(&refused, &base, "/a/1"), Ok(base));
+    }
+
+    #[test]
+    fn restore_appends_an_entry_that_the_refused_example_lacks() {
+        // The refused example is the base with its last list entry removed, so the entry goes back
+        // at the end of the list: the index is the length of the list.
+        let base = json!({"a": ["x", "y"], "b": [{"id": 1}]});
+        assert_eq!(
+            restore(&json!({"a": ["x"], "b": [{"id": 1}]}), &base, "/a/1"),
+            Ok(base.clone())
+        );
+        assert_eq!(
+            restore(&json!({"a": ["x", "y"], "b": []}), &base, "/b/0"),
+            Ok(base)
+        );
     }
 
     #[test]

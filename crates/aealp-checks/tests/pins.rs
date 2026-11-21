@@ -632,3 +632,94 @@ fn the_program_prints_the_report_and_exits_with_whether_the_list_is_true() {
         "{out}"
     );
 }
+
+/// Each character that a line of `pins` must not hold as it is, and the text that stands for it.
+const WRITTEN_OUT: [(char, &str); 7] = [
+    ('\n', "\\n"),
+    ('\r', "\\r"),
+    ('\t', "\\x09"),
+    ('\u{1b}', "\\x1b"),
+    ('\u{7f}', "\\x7f"),
+    ('\u{85}', "\\x85"),
+    ('\u{2028}', "\\u{2028}"),
+];
+
+/// The lines of the output of `pins` without the date line, and the exit code. The text of each
+/// line holds no control character and no line separator.
+fn pins_lines(arguments: &[&std::ffi::OsStr]) -> (Option<i32>, Vec<String>) {
+    let output = Command::new(env!("CARGO_BIN_EXE_pins"))
+        .args(arguments)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&output.stdout).into_owned();
+    for line in out.lines() {
+        assert!(
+            !line
+                .chars()
+                .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}'),
+            "{out:?}"
+        );
+    }
+    assert!(
+        !out.contains('\u{2028}') && !out.contains('\u{2029}'),
+        "{out:?}"
+    );
+    let lines = out.lines().skip(1).map(str::to_owned).collect();
+    (output.status.code(), lines)
+}
+
+#[test]
+fn a_root_whose_name_holds_a_control_character_is_written_out_in_the_unmeasured_line() {
+    for (c, shown) in WRITTEN_OUT {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(format!("a{c}error: root"));
+        fs::create_dir(&root).unwrap();
+        let (code, lines) = pins_lines(&["--root".as_ref(), root.as_os_str()]);
+        assert_eq!(code, Some(2), "{c:?}: {lines:?}");
+        assert_eq!(lines.len(), 1, "{c:?}: {lines:?}");
+        assert!(
+            lines[0].starts_with("unmeasured: cannot read "),
+            "{c:?}: {lines:?}"
+        );
+        assert!(
+            lines[0].contains(&format!("a{shown}error: root/schemas")),
+            "{c:?}: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn a_corpus_file_whose_name_holds_a_control_character_is_written_out_in_the_unmeasured_line() {
+    for (c, shown) in WRITTEN_OUT {
+        let dir = scratch();
+        fs::write(
+            dir.path().join(format!(
+                "examples/exchange-a/refused/zz{c}error: forged.json"
+            )),
+            "{",
+        )
+        .unwrap();
+        let (code, lines) = pins_lines(&["--root".as_ref(), dir.path().as_os_str()]);
+        assert_eq!(code, Some(2), "{c:?}: {lines:?}");
+        assert_eq!(lines.len(), 1, "{c:?}: {lines:?}");
+        assert!(
+            lines[0].starts_with("unmeasured: ")
+                && lines[0].contains(&format!("zz{shown}error: forged.json is not valid JSON: ")),
+            "{c:?}: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn an_argument_with_a_control_character_is_written_out() {
+    for (c, _) in WRITTEN_OUT {
+        let argument = format!("--x{c}error: forged");
+        let (code, lines) = pins_lines(&[argument.as_ref()]);
+        assert_eq!(code, Some(2), "{c:?}");
+        assert_eq!(lines.len(), 1, "{c:?}: {lines:?}");
+        assert!(
+            lines[0].starts_with("unmeasured: unknown argument \"--x"),
+            "{c:?}: {lines:?}"
+        );
+    }
+}
