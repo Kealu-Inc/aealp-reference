@@ -316,6 +316,31 @@ fn make_unreadable(path: &Path) -> Unreadable {
     guard
 }
 
+/// Makes the directory `path` listable and not searchable, mode 444: `read_dir` gives its entries and
+/// `symlink_metadata` fails on each. A user for whom that does not deny searching, root, cannot run
+/// the test, which fails and says so and is never skipped.
+fn make_unsearchable(path: &Path) -> Unreadable {
+    let mode = fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o444)).unwrap();
+    let guard = Unreadable {
+        path: path.to_path_buf(),
+        mode,
+    };
+    let listed = fs::read_dir(path)
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    let searched = fs::read_dir(path)
+        .ok()
+        .and_then(|mut entries| entries.next())
+        .and_then(Result::ok)
+        .is_some_and(|entry| fs::symlink_metadata(entry.path()).is_ok());
+    assert!(
+        listed > 0 && !searched,
+        "this test needs a user for whom mode 444 lists a directory and denies searching it; it cannot run as root"
+    );
+    guard
+}
+
 // The passing copy, and what D5 prints for it.
 
 #[test]
@@ -1591,6 +1616,58 @@ fn a_second_crate_whose_only_source_is_a_link_that_cannot_be_followed_is_unmeasu
         run.text()
     );
     assert!(run.unmeasured().is_empty(), "{}", run.text());
+}
+
+#[test]
+fn a_link_through_a_file_and_a_link_to_itself_are_unmeasured_and_a_link_to_a_missing_file_is_not() {
+    // The README says which links the walk cannot follow: those whose error is not "not found". A
+    // link through a file that is not a directory and a link to itself are cannot-read lines, and a
+    // link to a file that is not there is a link to nothing. The crate has `src/main.rs`, so none of
+    // them empties the tree: the exit code is 2 for the first two and 0 for the third.
+    for (name, target, unmeasured) in [
+        ("zz_not_a_directory.rs", "../Cargo.toml/nothing.rs", true),
+        ("zz_itself.rs", "zz_itself.rs", true),
+        ("zz_missing.rs", "nothing.rs", false),
+    ] {
+        let dir = scratch();
+        let link = second_file(dir.path(), &format!("src/{name}"));
+        symlink(target, &link).unwrap();
+        let error = fs::metadata(&link).unwrap_err();
+        let run = run_prebuilt(dir.path());
+        assert!(run.fails().is_empty(), "{name}: {}", run.text());
+        if unmeasured {
+            let said =
+                format!("unmeasured: cannot read crates/aealp-second-check/src/{name}: {error}");
+            assert_eq!(run.code, 2, "{name}: {}", run.text());
+            assert_eq!(run.unmeasured(), [said.as_str()], "{name}: {}", run.text());
+            assert!(!run.passed(), "{name}: {}", run.text());
+        } else {
+            assert_eq!(run.code, 0, "{name}: {}", run.text());
+            assert!(run.unmeasured().is_empty(), "{name}: {}", run.text());
+            assert!(run.passed(), "{name}: {}", run.text());
+        }
+    }
+}
+
+#[test]
+fn a_second_crate_whose_src_can_be_listed_and_not_searched_is_unmeasured_and_no_failure() {
+    // Mode 444: `read_dir` gives the entries of `src` and `symlink_metadata` fails on each of them, so
+    // the walk finds no `.rs` file because it could not look at any.
+    let dir = scratch();
+    let src = second_file(dir.path(), "src");
+    let restore = make_unsearchable(&src);
+    let error = fs::symlink_metadata(src.join("main.rs")).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let said = format!("unmeasured: cannot read crates/aealp-second-check/src/main.rs: {error}");
+    assert_eq!(run.unmeasured(), [said.as_str()], "{}", run.text());
+    assert!(!run.passed(), "{}", run.text());
+    // The control: the same copy with the mode given back passes.
+    drop(restore);
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert!(run.passed(), "{}", run.text());
 }
 
 #[test]
