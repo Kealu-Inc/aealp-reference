@@ -440,7 +440,37 @@ impl Case {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect()
     }
+
+    /// What the home of the case holds now: every directory and file below it.
+    fn home_entries(&self) -> Vec<String> {
+        entries(self.home.path())
+    }
 }
+
+/// Every directory and file below `dir`, as a path relative to it, sorted.
+fn entries(dir: &Path) -> Vec<String> {
+    fn walk(base: &Path, dir: &Path, found: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            found.push(
+                path.strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            if path.is_dir() {
+                walk(base, &path, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(dir, dir, &mut found);
+    found.sort();
+    found
+}
+
+/// What a home holds when the only file in it is the planted credential file.
+const CREDENTIALS_ONLY: [&str; 2] = [".claude", ".claude/.credentials.json"];
 
 /// What the program printed and its exit code.
 struct Run {
@@ -779,7 +809,7 @@ fn a_trial_with_the_skill_that_was_refused_is_told_after_a_failure_that_stopped_
         lines[lines.len() - 2..],
         [
             "D6 fails: the skill file in trial folder 2 differs from the file install.sh wrote: SKILL.md has other bytes",
-            "D6 fails: with the skill 0 of 1 judged trials accepted"
+            "D6 fails: with the skill 0 of 1 completed trials accepted"
         ],
         "{}",
         run.report()
@@ -1851,6 +1881,12 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
     // machine has it, because the real checker is built here.
     let home = tempfile::tempdir().unwrap();
     let credentials = plant_credentials(home.path());
+    // A `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` of the environment of the program, each holding one
+    // file, that `install.sh` must not write below.
+    let own = tempfile::tempdir().unwrap();
+    for name in ["config", "data"] {
+        write(&own.path().join(name).join("sentinel"), "sentinel\n", 0o644);
+    }
     let output = Command::new(D6)
         .arg("--root")
         .arg(repo())
@@ -1858,6 +1894,8 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
         .arg(stand_in.path())
         .args(["--time-limit", "60"])
         .env("HOME", home.path())
+        .env("CLAUDE_CONFIG_DIR", own.path().join("config"))
+        .env("XDG_DATA_HOME", own.path().join("data"))
         .env("CARGO_HOME", toolchain("CARGO_HOME", ".cargo"))
         .env("RUSTUP_HOME", toolchain("RUSTUP_HOME", ".rustup"))
         .env("TMPDIR", tmp.path())
@@ -1889,6 +1927,12 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
     let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
     assert_eq!(fs::read_to_string(credentials).unwrap(), CREDENTIALS);
+    // `install.sh` ran for the skill of the trials under a `HOME` of its own: the `HOME` that the
+    // program was given holds the credential file alone, and no copy of the skill for another agent.
+    assert_eq!(entries(home.path()), CREDENTIALS_ONLY, "{}", run.report());
+    for name in ["config", "data"] {
+        assert_eq!(entries(&own.path().join(name)), ["sentinel"], "{name}");
+    }
 }
 
 #[test]
@@ -2071,8 +2115,8 @@ fn a_pipe_that_was_not_read_to_its_end_outranks_a_run_without_the_skill_that_was
 #[test]
 fn a_trial_with_the_skill_that_was_refused_is_a_failure_even_when_a_later_trial_does_not_complete()
 {
-    // The trial with the skill 1 is refused, all three are judged, and the trial without the skill
-    // 1 prints no JSON: the run tells the stop and then the failure that was observed, and exits 1.
+    // The trial with the skill 1 is refused, all three trials with the skill completed, and the trial
+    // without the skill 1 prints no JSON: the run tells the stop and then the failure that was observed, and exits 1.
     let case = Case::new()
         .env("STAND_IN_REFUSE_WITH", "1")
         .env("STAND_IN_FAULT_WITHOUT", "nojson");
@@ -2083,7 +2127,7 @@ fn a_trial_with_the_skill_that_was_refused_is_a_failure_even_when_a_later_trial_
         lines[lines.len() - 2..],
         [
             "unmeasured: trial without the skill 1 of 3 did not complete: no JSON",
-            "D6 fails: with the skill 2 of 3 judged trials accepted"
+            "D6 fails: with the skill 2 of 3 completed trials accepted"
         ],
         "{}",
         run.report()
@@ -2101,7 +2145,7 @@ fn a_trial_with_the_skill_that_was_refused_is_a_failure_even_when_a_later_trial_
 fn a_trial_with_the_skill_that_was_refused_is_told_when_the_next_trial_with_the_skill_does_not_complete(
 ) {
     // The trial with the skill 1 is refused, and the trial with the skill 2 prints no JSON: one trial
-    // was judged, and the run says so.
+    // completed, and the run says so.
     let case = Case::new()
         .env("STAND_IN_REFUSE_WITH", "1")
         .env("STAND_IN_FAULT_WITH", "nojson")
@@ -2113,7 +2157,7 @@ fn a_trial_with_the_skill_that_was_refused_is_told_when_the_next_trial_with_the_
         lines[lines.len() - 2..],
         [
             "unmeasured: trial with the skill 2 of 3 did not complete: no JSON",
-            "D6 fails: with the skill 0 of 1 judged trials accepted"
+            "D6 fails: with the skill 0 of 1 completed trials accepted"
         ],
         "{}",
         run.report()
@@ -2136,4 +2180,67 @@ fn a_trial_that_does_not_complete_with_every_trial_so_far_accepted_is_unmeasured
         run.report()
     );
     assert!(!run.text.contains("D6 fails"), "{}", run.report());
+}
+
+#[test]
+fn a_trial_with_the_skill_that_left_no_task_is_a_failure_even_when_a_later_trial_does_not_complete()
+{
+    // The trial with the skill 1 leaves no task, the checker accepts the trials with the skill 2 and
+    // 3, and the trial without the skill 1 prints no JSON: all three trials with the skill completed,
+    // and the one that left no task was not accepted, so the run tells the stop and then the failure,
+    // and exits 1. Not counting the trial that left no task would make it 2 of 2 and lose the failure.
+    let case = Case::new()
+        .env("STAND_IN_FAULT_WITH", "notask")
+        .env("STAND_IN_FAULT_WITH_ONLY", "1")
+        .env("STAND_IN_FAULT_WITHOUT", "nojson");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    assert!(
+        run.verdicts()
+            .contains(&"trial with the skill 1 of 3: no task.json was written".to_owned()),
+        "{}",
+        run.report()
+    );
+    let lines = run.verdicts();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "unmeasured: trial without the skill 1 of 3 did not complete: no JSON",
+            "D6 fails: with the skill 2 of 3 completed trials accepted"
+        ],
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
+fn three_trials_with_the_skill_that_left_no_task_are_three_that_completed_and_none_accepted() {
+    // No trial with the skill leaves a task, so the checker is started for none of them, and the
+    // trial without the skill 1 prints no JSON: the line says 0 of 3, and the run exits 1.
+    let case = Case::new()
+        .env("STAND_IN_FAULT_WITH", "notask")
+        .env("STAND_IN_FAULT_WITHOUT", "nojson");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "unmeasured: trial without the skill 1 of 3 did not complete: no JSON",
+            "D6 fails: with the skill 0 of 3 completed trials accepted"
+        ],
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
+fn install_sh_runs_for_the_skill_under_a_home_of_its_own_and_the_home_of_the_run_is_as_it_was() {
+    // The installer of the case writes a copy of the skill for another agent below `$HOME`, as the
+    // real one does. A run that gave `install.sh` the home of the run would leave that copy there.
+    let case = Case::new();
+    assert_eq!(case.home_entries(), CREDENTIALS_ONLY);
+    let run = case.run();
+    assert_eq!(run.code, 0, "{}", run.report());
+    assert_eq!(case.home_entries(), CREDENTIALS_ONLY, "{}", run.report());
 }

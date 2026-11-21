@@ -714,10 +714,11 @@ struct Run<'a> {
     /// Why the output of a process was not read to its end, for the first process of which that is
     /// so. `tokens` then counts what was read and not what was printed.
     unread: Option<&'static str>,
-    /// The trials with the skill that the checker has judged so far, and those of them that it
-    /// accepted. They are kept here and not in `trials`, so that a trial that does not complete
-    /// later does not take a refusal that was observed with it.
-    with_judged: usize,
+    /// The trials with the skill that have completed so far, and those of them that the checker
+    /// accepted. A trial that left no task has completed and was not accepted, so it is counted in the
+    /// first. They are kept here and not in `trials`, so that a trial that does not complete later does
+    /// not take a refusal that was observed with it.
+    with_completed: usize,
     with_accepted: usize,
 }
 
@@ -743,7 +744,7 @@ impl<'a> Run<'a> {
             lines: Vec::new(),
             tokens: 0,
             unread: None,
-            with_judged: 0,
+            with_completed: 0,
             with_accepted: 0,
         }
     }
@@ -1084,7 +1085,7 @@ impl Run<'_> {
         for (i, folder) in folders.into_iter().enumerate() {
             let n = i + 1;
             let verdict = self.trial(Arm::With, n, &prompts[i], folder.path(), &tools, &wrote)?;
-            self.with_judged += 1;
+            self.with_completed += 1;
             self.with_accepted += usize::from(verdict == Verdict::Accepted);
             self.report_trial(Arm::With, n, &verdict);
         }
@@ -1138,10 +1139,10 @@ impl Run<'_> {
                 // not complete or failed: it is told after the line of the stop, and decides the exit code.
                 if self.tokens > 0 {
                     self.token_failure()
-                } else if self.with_judged > self.with_accepted {
+                } else if self.with_completed > self.with_accepted {
                     self.say(format!(
-                        "D6 fails: with the skill {} of {} judged trials accepted",
-                        self.with_accepted, self.with_judged
+                        "D6 fails: with the skill {} of {} completed trials accepted",
+                        self.with_accepted, self.with_completed
                     ));
                     1
                 } else {
