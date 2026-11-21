@@ -8,7 +8,9 @@
 //! "done"}`. Each call appends its arguments, its home, its current directory, what its folder held
 //! and the names of its environment variables to a log that the test reads. A variable of the
 //! environment of the program makes the stand-in fail in one way, as `STAND_IN_FAULT_WITH` and
-//! `STAND_IN_FAULT_WITHOUT` say for the trials with the skill and without it. `STAND_IN_NOTASK_WITHOUT`
+//! `STAND_IN_FAULT_WITHOUT` say for the trials with the skill and without it, and
+//! `STAND_IN_FAULT_WITH_ONLY` limits the fault with the skill to the trial of that number.
+//! `STAND_IN_NOTASK_WITHOUT`
 //! lists the numbers of the trials without the skill that write no `task.json`, and
 //! `STAND_IN_HOLD_WITH` the number of the trial with the skill that leaves a process holding its
 //! standard output. The home of each case holds a credential file with a token prefix, which no
@@ -164,6 +166,7 @@ echo "$n" >"$state/$arm"
     names | sed 's/^/env: /'
 } >>"$log"
 if [ "$arm" = with ]; then fault=${STAND_IN_FAULT_WITH:-}; else fault=${STAND_IN_FAULT_WITHOUT:-}; fi
+if [ "$arm" = with ] && [ -n "${STAND_IN_FAULT_WITH_ONLY:-}" ] && [ "${STAND_IN_FAULT_WITH_ONLY}" != "$n" ]; then fault=; fi
 if [ "$arm" = without ]; then
     case " ${STAND_IN_NOTASK_WITHOUT:-} " in *" $n "*) fault=notask ;; esac
 fi
@@ -760,6 +763,27 @@ fn a_skill_file_that_differs_from_the_file_install_sh_wrote_exits_1() {
         assert_eq!(case.stand_in.calls().len(), 1 + n, "{n}");
         assert_eq!(case.left(), Vec::<String>::new(), "{n}");
     }
+}
+
+#[test]
+fn a_trial_with_the_skill_that_was_refused_is_told_after_a_failure_that_stopped_the_run() {
+    // The trial with the skill 1 is refused, and the skill file of the trial 2 differs: both are
+    // failures that were observed, and the run tells both and exits 1.
+    let case = Case::new()
+        .env("STAND_IN_REFUSE_WITH", "1")
+        .env("STAND_IN_TAMPER_WITH", "2");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "D6 fails: the skill file in trial folder 2 differs from the file install.sh wrote: SKILL.md has other bytes",
+            "D6 fails: with the skill 0 of 1 judged trials accepted"
+        ],
+        "{}",
+        run.report()
+    );
 }
 
 #[test]
@@ -1960,4 +1984,156 @@ fn a_token_prefix_outranks_a_pipe_that_was_not_read_to_its_end() {
         "{}",
         run.report()
     );
+}
+
+#[test]
+fn a_token_prefix_outranks_a_refused_trial_when_a_later_trial_does_not_complete() {
+    // The trial with the skill 1 is refused, each of the three prints a prefix, and the trial
+    // without the skill 1 prints no JSON: the stop is told, then the count and the token failure, and
+    // not the refusal.
+    let case = Case::new()
+        .env("STAND_IN_REFUSE_WITH", "1")
+        .env("STAND_IN_FAULT_WITH", "token-out")
+        .env("STAND_IN_FAULT_WITHOUT", "nojson");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(
+        lines[lines.len() - 3..],
+        [
+            "unmeasured: trial without the skill 1 of 3 did not complete: no JSON",
+            "token prefix count: 3",
+            "D6 fails: the output or the files of the run hold a token prefix"
+        ],
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text.contains("D6 fails: with the skill"),
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
+fn a_token_prefix_outranks_a_trial_with_the_skill_that_was_not_accepted() {
+    // The trial with the skill 1 is refused, and each of the three prints a prefix: the run says the
+    // count and the token failure, and not the refusal.
+    let case = Case::new()
+        .env("STAND_IN_FAULT_WITH", "token-out")
+        .env("STAND_IN_REFUSE_WITH", "1");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines: Vec<&str> = run.text.lines().collect();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "token prefix count: 3",
+            "D6 fails: the output or the files of the run hold a token prefix"
+        ],
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text.contains("D6 fails: with the skill"),
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
+fn a_pipe_that_was_not_read_to_its_end_outranks_a_run_without_the_skill_that_was_accepted_3_of_3() {
+    // The trial with the skill 2 leaves a process that holds its standard output, and the three
+    // trials without the skill are accepted: the count is not known, and that is told, and not that
+    // the run does not measure the skill.
+    let case = Case::new()
+        .env("STAND_IN_HOLD_WITH", "2")
+        .env("STAND_IN_WITHOUT_ACCEPTED", "3");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "unmeasured: the output of a process was still open when the time to read it ran out, so the token prefix count of the run is not known",
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text
+            .lines()
+            .any(|line| line.starts_with("token prefix count")
+                || line.starts_with("D6 passes")
+                || line.contains("does not measure the skill")),
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
+fn a_trial_with_the_skill_that_was_refused_is_a_failure_even_when_a_later_trial_does_not_complete()
+{
+    // The trial with the skill 1 is refused, all three are judged, and the trial without the skill
+    // 1 prints no JSON: the run tells the stop and then the failure that was observed, and exits 1.
+    let case = Case::new()
+        .env("STAND_IN_REFUSE_WITH", "1")
+        .env("STAND_IN_FAULT_WITHOUT", "nojson");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "unmeasured: trial without the skill 1 of 3 did not complete: no JSON",
+            "D6 fails: with the skill 2 of 3 judged trials accepted"
+        ],
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text
+            .lines()
+            .any(|line| line.starts_with("token prefix count")),
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
+fn a_trial_with_the_skill_that_was_refused_is_told_when_the_next_trial_with_the_skill_does_not_complete(
+) {
+    // The trial with the skill 1 is refused, and the trial with the skill 2 prints no JSON: one trial
+    // was judged, and the run says so.
+    let case = Case::new()
+        .env("STAND_IN_REFUSE_WITH", "1")
+        .env("STAND_IN_FAULT_WITH", "nojson")
+        .env("STAND_IN_FAULT_WITH_ONLY", "2");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "unmeasured: trial with the skill 2 of 3 did not complete: no JSON",
+            "D6 fails: with the skill 0 of 1 judged trials accepted"
+        ],
+        "{}",
+        run.report()
+    );
+}
+
+#[test]
+fn a_trial_that_does_not_complete_with_every_trial_so_far_accepted_is_unmeasured_and_exits_2() {
+    // The control of the two tests above: the same stop, with nothing refused, exits 2 and tells no
+    // failure.
+    let case = Case::new()
+        .env("STAND_IN_FAULT_WITH", "nojson")
+        .env("STAND_IN_FAULT_WITH_ONLY", "2");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "unmeasured: trial with the skill 2 of 3 did not complete: no JSON",
+        "{}",
+        run.report()
+    );
+    assert!(!run.text.contains("D6 fails"), "{}", run.report());
 }

@@ -51,7 +51,8 @@
 //! failure that is reported even when something else could not be measured. So is a trial with the
 //! skill that the checker did not accept, when what could not be measured is only the count of token
 //! prefixes because the output of a process was not read to its end: the run tells the failure and
-//! then the `unmeasured:` line, and exits 1.
+//! then the `unmeasured:` line, and exits 1. It is a failure too when a later trial did not complete:
+//! the run tells the `unmeasured:` line of the stop and then the failure, and exits 1.
 //!
 //! Every line is written with its control characters escaped ([`crate::escape_controls`]) and goes
 //! through `Run::push`, which counts the prefixes of a token in it and prints a line that holds one as
@@ -713,6 +714,11 @@ struct Run<'a> {
     /// Why the output of a process was not read to its end, for the first process of which that is
     /// so. `tokens` then counts what was read and not what was printed.
     unread: Option<&'static str>,
+    /// The trials with the skill that the checker has judged so far, and those of them that it
+    /// accepted. They are kept here and not in `trials`, so that a trial that does not complete
+    /// later does not take a refusal that was observed with it.
+    with_judged: usize,
+    with_accepted: usize,
 }
 
 /// What a line that holds the prefix of a token is printed as.
@@ -737,6 +743,8 @@ impl<'a> Run<'a> {
             lines: Vec::new(),
             tokens: 0,
             unread: None,
+            with_judged: 0,
+            with_accepted: 0,
         }
     }
 }
@@ -1073,13 +1081,14 @@ impl Run<'_> {
         self.say(format!(
             "skill file sha256: equal in {TRIALS} of {TRIALS} folders"
         ));
-        let mut with = 0;
         for (i, folder) in folders.into_iter().enumerate() {
             let n = i + 1;
             let verdict = self.trial(Arm::With, n, &prompts[i], folder.path(), &tools, &wrote)?;
-            with += usize::from(verdict == Verdict::Accepted);
+            self.with_judged += 1;
+            self.with_accepted += usize::from(verdict == Verdict::Accepted);
             self.report_trial(Arm::With, n, &verdict);
         }
+        let with = self.with_accepted;
         self.say(format!("with the skill: {with} of {TRIALS} accepted"));
         let mut without = 0;
         let mut refused_without = 0;
@@ -1125,8 +1134,16 @@ impl Run<'_> {
                     Stop::Printed(code) => code,
                 };
                 // A token prefix is a failure that was observed, whatever else could not be measured.
+                // So is a trial with the skill that the checker did not accept, when a later trial did
+                // not complete or failed: it is told after the line of the stop, and decides the exit code.
                 if self.tokens > 0 {
                     self.token_failure()
+                } else if self.with_judged > self.with_accepted {
+                    self.say(format!(
+                        "D6 fails: with the skill {} of {} judged trials accepted",
+                        self.with_accepted, self.with_judged
+                    ));
+                    1
                 } else {
                     code
                 }
