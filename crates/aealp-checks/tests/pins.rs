@@ -634,7 +634,7 @@ fn the_program_prints_the_report_and_exits_with_whether_the_list_is_true() {
 }
 
 /// Each character that a line of `pins` must not hold as it is, and the text that stands for it.
-const WRITTEN_OUT: [(char, &str); 7] = [
+const WRITTEN_OUT: [(char, &str); 8] = [
     ('\n', "\\n"),
     ('\r', "\\r"),
     ('\t', "\\x09"),
@@ -642,6 +642,21 @@ const WRITTEN_OUT: [(char, &str); 7] = [
     ('\u{7f}', "\\x7f"),
     ('\u{85}', "\\x85"),
     ('\u{2028}', "\\u{2028}"),
+    ('\u{2029}', "\\u{2029}"),
+];
+
+/// The same characters in the one line that is not written as the checks write a name: the line for
+/// an argument that `pins` does not take quotes it in the debug form of a Rust string. The two
+/// forms differ for the tab, ESC, DEL and U+0085.
+const QUOTED: [(char, &str); 8] = [
+    ('\n', "\\n"),
+    ('\r', "\\r"),
+    ('\t', "\\t"),
+    ('\u{1b}', "\\u{1b}"),
+    ('\u{7f}', "\\u{7f}"),
+    ('\u{85}', "\\u{85}"),
+    ('\u{2028}', "\\u{2028}"),
+    ('\u{2029}', "\\u{2029}"),
 ];
 
 /// The lines of the output of `pins` without the date line, and the exit code. The text of each
@@ -711,15 +726,17 @@ fn a_corpus_file_whose_name_holds_a_control_character_is_written_out_in_the_unme
 }
 
 #[test]
-fn an_argument_with_a_control_character_is_written_out() {
-    for (c, _) in WRITTEN_OUT {
+fn an_argument_with_a_control_character_is_quoted_in_the_form_the_readme_says() {
+    for (c, shown) in QUOTED {
         let argument = format!("--x{c}error: forged");
         let (code, lines) = pins_lines(&[argument.as_ref()]);
         assert_eq!(code, Some(2), "{c:?}");
-        assert_eq!(lines.len(), 1, "{c:?}: {lines:?}");
-        assert!(
-            lines[0].starts_with("unmeasured: unknown argument \"--x"),
-            "{c:?}: {lines:?}"
+        assert_eq!(
+            lines,
+            [format!(
+                "unmeasured: unknown argument \"--x{shown}error: forged\"; the options are --root <dir> and --classes"
+            )],
+            "{c:?}"
         );
     }
 }
