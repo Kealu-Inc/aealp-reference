@@ -1353,6 +1353,22 @@ mod tests {
     }
 
     #[test]
+    fn a_property_named_zero_is_read_as_the_index_of_a_list_entry() {
+        // The limit that the README names: `required` writes `0` for an index, so a property of
+        // that name cannot be told from one.
+        let later = later_entries(&set(&["/0/x"]));
+        assert_eq!(later.second, set(&["/1/x"]));
+        assert_eq!(later.lists, set(&[""]));
+    }
+
+    #[test]
+    fn a_list_inside_a_list_is_named_with_the_index_of_its_parent_written_zero() {
+        let required = set(&["/grid/0/0/c"]);
+        let removed = set(&["/grid/1/2/c"]);
+        assert_eq!(lists_at_third_entry(&removed, &required), set(&["/grid/0"]));
+    }
+
+    #[test]
     fn the_index_of_every_list_entry_is_written_zero() {
         assert_eq!(generic("/requirements/12/text"), "/requirements/0/text");
         assert_eq!(generic("/a/1b/0"), "/a/1b/0");

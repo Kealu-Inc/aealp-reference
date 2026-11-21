@@ -950,6 +950,37 @@ fn a_site_item_that_the_lighter_schema_stops_requiring_fails_though_its_case_is_
 }
 
 #[test]
+fn every_site_item_at_the_top_of_the_lighter_schema_is_demanded_of_it() {
+    // The cases stay, so other lines follow the one of the item, and that line is the one read.
+    let list = read_json(&repo().join("checks/site-items.json"));
+    let light = read_json(&repo().join("schemas").join(LIGHT_SCHEMA));
+    let at_top = light["required"].as_array().unwrap();
+    let mut demanded = 0;
+    for entry in list["exchanges"]["B"].as_array().unwrap() {
+        let pointer = entry["pointer"].as_str().unwrap();
+        let name = &pointer[1..];
+        if name.contains('/') || !at_top.iter().any(|required| required == name) {
+            continue;
+        }
+        let dir = scratch();
+        drop_required(dir.path(), LIGHT_SCHEMA, "", name);
+        let report = run_real(dir.path());
+        let line = format!(
+            "D4 fails: site item {} ({pointer}) is not required by the exchange B schema at the light level",
+            entry["item"].as_str().unwrap()
+        );
+        assert_eq!(report.exit_code, 1, "{pointer}: {}", text(&report));
+        assert!(
+            failures(&report).iter().any(|failure| **failure == line),
+            "{pointer}: {}",
+            text(&report)
+        );
+        demanded += 1;
+    }
+    assert_eq!(demanded, 14);
+}
+
+#[test]
 fn a_chosen_item_that_the_lighter_schema_stops_requiring_fails_though_its_case_is_deleted() {
     let dir = scratch();
     drop_required(

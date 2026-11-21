@@ -148,6 +148,9 @@ mod tests {
             json!(false),
             json!("light"),
             json!("true"),
+            json!("dummy"),
+            json!("Detailed"),
+            json!("detailed "),
             json!(1),
             json!(null),
         ] {
