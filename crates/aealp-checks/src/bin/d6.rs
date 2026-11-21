@@ -2,9 +2,10 @@
 //! `install.sh` wrote, and an agent without it, on each of the three prompts of `trials/prompts/`,
 //! with the checker run on the task that each writes.
 //!
-//! Exit 0: passes. Exit 1: fails. Exit 2: unmeasured: the login is missing, `claude` cannot be run, a
-//! trial did not complete, the run without the skill was accepted 3 of 3, or something could not be
-//! read, started or made; no failure was observed.
+//! Exit 0: passes. Exit 1: fails. Exit 2: unmeasured: the login is missing, `claude` cannot be run,
+//! the configuration directory of the login holds a copy of the skill, a trial did not complete, the
+//! checker gave no judgement on a task, the run without the skill had no task that the checker
+//! refused, or something could not be read, started or made; no failure was observed.
 //!
 //! The repository root is the current directory, or the directory given with `--root`. `--claude
 //! <path>` names the program that is started as `claude`, which is `claude` on the `PATH` by default.
@@ -21,7 +22,7 @@ fn main() -> ExitCode {
     let (root, options) = match trials::arguments(std::env::args_os().skip(1).collect()) {
         Ok(arguments) => arguments,
         Err(reason) => {
-            println!("unmeasured: {reason}");
+            println!("{}", trials::argument_error_line(&reason));
             return ExitCode::from(2);
         }
     };
