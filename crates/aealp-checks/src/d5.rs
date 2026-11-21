@@ -181,6 +181,26 @@ struct Tree {
     /// The `.rs` files that a manifest names outside the second directory. The walk did not find
     /// them, so they are read with `sources` and are no Rust under the second directory.
     named: Vec<PathBuf>,
+    /// The walk could not look at something under the directory, and recorded why as unmeasured. A
+    /// tree that holds no `.rs` file then does not show that there is none.
+    incomplete: bool,
+}
+
+impl Tree {
+    /// Records that the walk could not look at `path`: the reason is unmeasured, and the tree is
+    /// incomplete.
+    fn could_not_read(
+        &mut self,
+        found: &mut Findings,
+        root: &Path,
+        path: &Path,
+        why: &std::io::Error,
+    ) {
+        found
+            .unmeasured
+            .push(format!("cannot read {}: {why}", under(root, path)));
+        self.incomplete = true;
+    }
 }
 
 /// Runs D5 on the repository at `root`.
@@ -610,9 +630,7 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings, skip: Op
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
-            found
-                .unmeasured
-                .push(format!("cannot read {}: {e}", under(root, dir)));
+            tree.could_not_read(found, root, dir, &e);
             return;
         }
     };
@@ -621,9 +639,7 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings, skip: Op
         match entry {
             Ok(entry) => paths.push(entry.path()),
             // No test makes the system fail on one entry of a directory that it lists.
-            Err(e) => found
-                .unmeasured
-                .push(format!("cannot read {}: {e}", under(root, dir))),
+            Err(e) => tree.could_not_read(found, root, dir, &e),
         }
     }
     paths.sort();
@@ -632,9 +648,7 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings, skip: Op
             Ok(meta) => meta.file_type(),
             // No test removes an entry between its listing and this call.
             Err(e) => {
-                found
-                    .unmeasured
-                    .push(format!("cannot read {}: {e}", under(root, &path)));
+                tree.could_not_read(found, root, &path, &e);
                 continue;
             }
         };
@@ -642,7 +656,16 @@ fn walk(dir: &Path, root: &Path, tree: &mut Tree, found: &mut Findings, skip: Op
         let is_manifest = path.file_name().is_some_and(|name| name == "Cargo.toml");
         if kind.is_symlink() {
             tree.links.push(path.clone());
-            let is_file = fs::metadata(&path).is_ok_and(|meta| meta.is_file());
+            // A link to nothing names no file. A link that cannot be followed for another reason,
+            // such as a directory on its way that cannot be entered, may name one.
+            let is_file = match fs::metadata(&path) {
+                Ok(meta) => meta.is_file(),
+                Err(e) if e.kind() == ErrorKind::NotFound => false,
+                Err(e) => {
+                    tree.could_not_read(found, root, &path, &e);
+                    false
+                }
+            };
             if is_manifest && is_file {
                 tree.manifests.push(path.clone());
             }
@@ -678,8 +701,9 @@ fn rust_reading(manifest: &Manifest<'_>, root: &Path, dir: &Path, tree: &Tree) -
     }
     // Only the files that the walk found count: a file that a target names outside `dir` is in
     // `tree.named`, however its path is spelled, with `..` segments or through a symbolic link to a
-    // directory.
-    if tree.sources.is_empty() {
+    // directory. An empty tree shows that no `.rs` file is there only when the walk could look
+    // everywhere: it has recorded what it could not read, and that is not a failure that was observed.
+    if tree.sources.is_empty() && !tree.incomplete {
         return Some(format!(
             "the second program is not Rust: no .rs file under {}",
             under(root, dir)
