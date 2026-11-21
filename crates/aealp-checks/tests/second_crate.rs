@@ -33,7 +33,7 @@ fn the_tests_of_the_second_crate_pass() {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = run_building(
         Command::new(cargo)
-            .args(["test", "--offline", "--manifest-path"])
+            .args(["test", "--locked", "--offline", "--manifest-path"])
             .arg(repo().join("crates/aealp-second-check/Cargo.toml"))
             .env("CARGO_TARGET_DIR", target_dir()),
     );
