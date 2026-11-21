@@ -181,6 +181,9 @@ struct Tree {
     /// The `.rs` files that a manifest names outside the second directory. The walk did not find
     /// them, so they are read with `sources` and are no Rust under the second directory.
     named: Vec<PathBuf>,
+    /// The `.rs` files that a manifest names outside the second directory and that could not be
+    /// looked at. Each is said once as unmeasured, however the manifests spell its path.
+    unlooked: Vec<PathBuf>,
     /// The walk could not look at something under the directory, and recorded why as unmeasured. A
     /// tree that holds no `.rs` file then does not show that there is none.
     incomplete: bool,
@@ -357,9 +360,23 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> (Readings, Opti
     let Some(protected) = read_protected(root, found) else {
         return (readings, package);
     };
-    if !dir.is_dir() {
-        readings.rust = Some(missing_reading(root, dir));
-        return (readings, package);
+    // A directory that cannot be looked at is not a directory that is not there.
+    match fs::metadata(dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            readings.rust = Some(missing_reading(root, dir, "is not a directory"));
+            return (readings, package);
+        }
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            readings.rust = Some(missing_reading(root, dir, "does not exist"));
+            return (readings, package);
+        }
+        Err(e) => {
+            found
+                .unmeasured
+                .push(format!("cannot read {}: {e}", under(root, dir)));
+            return (readings, package);
+        }
     }
     let mut tree = Tree::default();
     walk(dir, root, &mut tree, found, Some(&dir.join("target")));
@@ -401,12 +418,12 @@ fn read_second(root: &Path, dir: &Path, found: &mut Findings) -> (Readings, Opti
         })
         .collect();
     if let Some(own) = &own {
-        add_named_sources(own, dir, &protected, &mut tree);
+        add_named_sources(own, root, dir, &protected, &mut tree, found);
         readings.rust = rust_reading(own, root, dir, &tree);
         package = package_name(own).map(|(name, _)| name.to_owned());
     }
     for manifest in &others {
-        add_named_sources(manifest, dir, &protected, &mut tree);
+        add_named_sources(manifest, root, dir, &protected, &mut tree, found);
     }
     let manifests: Vec<&Manifest<'_>> = own.iter().chain(&others).collect();
     readings.manifest = manifest_reading(&manifests, root, dir, &protected, found);
@@ -438,25 +455,26 @@ fn read_other_manifests(
     texts
 }
 
-/// The line for a second directory that is not a directory.
-fn missing_reading(root: &Path, dir: &Path) -> String {
-    let what = if dir.exists() {
-        "is not a directory"
-    } else {
-        "does not exist"
-    };
+/// The line for a second directory that is not a directory: `what` says whether it is a file or is
+/// not there.
+fn missing_reading(root: &Path, dir: &Path, what: &str) -> String {
     format!("the second crate is missing: {} {what}", under(root, dir))
 }
 
 /// Adds to `tree.named` the `.rs` files that the manifest names outside the second directory `dir`, so
 /// that they are read with the files of the tree. A file that the walk found, or that another manifest
 /// named, is not added again, however each spells its path, and neither is a file inside either
-/// protected package: the reading of the targets names its path.
+/// protected package: the reading of the targets names its path. A file that cannot be looked at is
+/// not a file that is not there: the reason is unmeasured, said once for each file, and the tree is not marked
+/// incomplete, because the file is not under the second directory, so that `no .rs file under` is
+/// still said when the walk found none.
 fn add_named_sources(
     manifest: &Manifest<'_>,
+    root: &Path,
     dir: &Path,
     protected: &[Protected],
     tree: &mut Tree,
+    found: &mut Findings,
 ) {
     let second = resolve(dir);
     for (_, _, text) in target_paths(manifest) {
@@ -465,13 +483,23 @@ fn add_named_sources(
         let real = resolve(&path);
         let read = |held: &PathBuf| resolve(held) == real;
         if is_rust
-            && path.is_file()
             && !real.starts_with(&second)
             && holding(protected, &path).is_none()
             && !tree.sources.iter().any(read)
             && !tree.named.iter().any(read)
+            && !tree.unlooked.iter().any(read)
         {
-            tree.named.push(path);
+            match fs::metadata(&path) {
+                Ok(meta) if meta.is_file() => tree.named.push(path),
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+                Err(e) => {
+                    found
+                        .unmeasured
+                        .push(format!("cannot read {}: {e}", under(root, &path)));
+                    tree.unlooked.push(path);
+                }
+            }
         }
     }
 }

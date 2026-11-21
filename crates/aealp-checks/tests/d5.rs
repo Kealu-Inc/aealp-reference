@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -2250,6 +2251,180 @@ fn assert_unmeasured_once(run: &Run, said: &str) {
     assert!(run.fails().is_empty(), "{}", run.text());
     assert_eq!(run.unmeasured(), [said], "{}", run.text());
     assert!(!run.passed(), "{}", run.text());
+}
+
+/// A file `locked/x.rs` that names the first crate, a `[[bin]]` of the second crate that names it,
+/// and the directory `locked` that holds it.
+fn locked_source(root: &Path) -> PathBuf {
+    let locked = root.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::write(locked.join("x.rs"), "use aealp_check::validate;\n").unwrap();
+    append(
+        &second_file(root, "Cargo.toml"),
+        "\n[[bin]]\nname = \"x\"\npath = \"../../locked/x.rs\"\n",
+    );
+    locked
+}
+
+#[test]
+fn a_file_that_a_target_names_in_a_directory_that_cannot_be_searched_is_unmeasured_and_not_a_pass()
+{
+    // The control: the directory can be searched, the file is read, and it names the first crate.
+    let dir = scratch();
+    let locked = locked_source(dir.path());
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 1, "{}", run.text());
+    assert!(
+        run.fails().iter().any(|line| line
+            .contains("crates/aealp-second-check/../../locked/x.rs:1: names aealp_check")),
+        "{}",
+        run.text()
+    );
+    // The directory above the file cannot be searched: the file cannot be looked at, which is not a
+    // file that is not there, and the run is not a pass.
+    let _restore = make_unreadable(&locked);
+    let error = fs::metadata(locked.join("x.rs")).unwrap_err();
+    let said =
+        format!("unmeasured: cannot read crates/aealp-second-check/../../locked/x.rs: {error}");
+    assert_unmeasured_once(&run_prebuilt(dir.path()), &said);
+}
+
+#[test]
+fn a_file_that_a_target_names_through_a_file_is_not_there_and_is_not_unmeasured() {
+    // `flat` is a file, so a path below it is not a path that cannot be looked at: nothing is
+    // there, as for a path to a file that does not exist, and the copy passes.
+    let dir = scratch();
+    fs::write(dir.path().join("flat"), "").unwrap();
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[[bin]]\nname = \"x\"\npath = \"../../flat/x.rs\"\n",
+    );
+    let error = fs::metadata(dir.path().join("flat/x.rs")).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotADirectory, "{error}");
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert!(run.passed(), "{}", run.text());
+    assert!(run.unmeasured().is_empty(), "{}", run.text());
+}
+
+#[test]
+fn a_file_that_a_target_names_and_is_a_directory_is_not_a_source_and_is_not_unmeasured() {
+    // `dir.rs` is a directory, which is no file to read: as before, a path that is not a regular
+    // file is absent, and the copy passes.
+    let dir = scratch();
+    fs::create_dir(dir.path().join("dir.rs")).unwrap();
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[[bin]]\nname = \"x\"\npath = \"../../dir.rs\"\n",
+    );
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 0, "{}", run.text());
+    assert!(run.passed(), "{}", run.text());
+    assert!(run.unmeasured().is_empty(), "{}", run.text());
+}
+
+#[test]
+fn a_file_that_two_targets_name_and_cannot_be_looked_at_is_said_once() {
+    // Two targets of the second crate and one of a manifest below it name `locked/x.rs`, whose
+    // directory cannot be searched: three readings of one file, said once.
+    let dir = scratch();
+    let locked = locked_source(dir.path());
+    append(
+        &second_file(dir.path(), "Cargo.toml"),
+        "\n[[bin]]\nname = \"y\"\npath = \"../../locked/x.rs\"\n",
+    );
+    package_below_the_second(
+        dir.path(),
+        "inner",
+        "[lib]\npath = \"../../../locked/x.rs\"\n",
+    );
+    let _restore = make_unreadable(&locked);
+    let error = fs::metadata(locked.join("x.rs")).unwrap_err();
+    let said =
+        format!("unmeasured: cannot read crates/aealp-second-check/../../locked/x.rs: {error}");
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 2, "{}", run.text());
+    assert!(run.fails().is_empty(), "{}", run.text());
+    let own: Vec<&str> = run
+        .unmeasured()
+        .into_iter()
+        .filter(|line| line.contains("locked/x.rs"))
+        .collect();
+    assert_eq!(own.len(), 1, "{}", run.text());
+    assert_eq!(own[0], said, "{}", run.text());
+}
+
+#[test]
+fn a_file_that_a_target_names_and_cannot_be_looked_at_does_not_hide_a_failure_that_was_observed() {
+    // The second crate holds no .rs file of its own: its only target is the file in `locked/`. The
+    // failure that no Rust is under the second directory is still printed, and the file is said as
+    // unmeasured too. A flag of the walk would have held the failure back.
+    let dir = scratch();
+    fs::remove_file(second_file(dir.path(), "src/main.rs")).unwrap();
+    fs::create_dir(dir.path().join("locked")).unwrap();
+    fs::write(dir.path().join("locked/x.rs"), "fn main() {}\n").unwrap();
+    replace(
+        &second_file(dir.path(), "Cargo.toml"),
+        "path = \"src/main.rs\"",
+        "path = \"../../locked/x.rs\"",
+    );
+    let _restore = make_unreadable(&dir.path().join("locked"));
+    let error = fs::metadata(dir.path().join("locked/x.rs")).unwrap_err();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 1, "{}", run.text());
+    assert_eq!(
+        run.fails(),
+        ["D5 fails: the second program is not Rust: no .rs file under crates/aealp-second-check"],
+        "{}",
+        run.text()
+    );
+    assert_eq!(
+        run.unmeasured(),
+        [format!(
+            "unmeasured: cannot read crates/aealp-second-check/../../locked/x.rs: {error}"
+        )],
+        "{}",
+        run.text()
+    );
+    assert!(!run.passed(), "{}", run.text());
+}
+
+#[test]
+fn a_second_directory_below_a_directory_that_cannot_be_searched_is_unmeasured_and_not_missing() {
+    let dir = scratch();
+    let locked = dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    let second = [OsStr::new("--second"), OsStr::new("locked/second")];
+    // The controls: a directory that is not there and a file are the failures of the reading.
+    let run = run_with(dir.path(), Some(&stand_in_bin()), &second);
+    assert_fails_with(
+        &run,
+        "D5 fails: the second crate is missing: locked/second does not exist",
+    );
+    fs::write(locked.join("second"), "").unwrap();
+    let run = run_with(dir.path(), Some(&stand_in_bin()), &second);
+    assert_fails_with(
+        &run,
+        "D5 fails: the second crate is missing: locked/second is not a directory",
+    );
+    // A path below a file is not there either: nothing can be below a file, and the file can be
+    // looked at.
+    fs::write(dir.path().join("flat"), "").unwrap();
+    let below = [OsStr::new("--second"), OsStr::new("flat/second")];
+    let run = run_with(dir.path(), Some(&stand_in_bin()), &below);
+    assert_fails_with(
+        &run,
+        "D5 fails: the second crate is missing: flat/second does not exist",
+    );
+    // The directory above it cannot be searched: it cannot be looked at, which is not that it is
+    // not there.
+    let _restore = make_unreadable(&locked);
+    let error = fs::metadata(locked.join("second")).unwrap_err();
+    let run = run_with(dir.path(), Some(&stand_in_bin()), &second);
+    assert_unmeasured_once(
+        &run,
+        &format!("unmeasured: cannot read locked/second: {error}"),
+    );
 }
 
 #[test]
