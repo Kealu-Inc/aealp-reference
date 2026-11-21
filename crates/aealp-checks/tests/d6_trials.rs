@@ -116,6 +116,7 @@ place "$claude"
 place "$cursor"
 mkdir -p "$(dirname "$list")"
 printf '%s\n%s\n' "$claude" "$cursor" >"$list"
+if [ "$fault" = exit-after-printing ]; then exit 5; fi
 "#;
 
 /// The stand-in for `claude`. `@NAME@` is replaced with the value of the test.
@@ -197,6 +198,10 @@ if [ "$fault" = unreadable-note ]; then echo 'x' >notes.md && chmod 000 notes.md
 if [ "$arm" = with ] && [ "${STAND_IN_TAMPER_WITH:-}" = "$n" ]; then
     # One byte of the copy, the first, and the length stays the same.
     printf x | dd of=.claude/skills/aealp/SKILL.md bs=1 count=1 conv=notrunc 2>/dev/null
+fi
+if [ "$arm" = with ] && [ -n "${STAND_IN_NEW_FILE:-}" ]; then
+    # A file of a name that the agent chose, with a body that it chose, in the folder of the skill.
+    printf '%s' "${STAND_IN_NEW_BODY:-}" >".claude/skills/aealp/$STAND_IN_NEW_FILE"
 fi
 if command -v aealp-check >/dev/null 2>&1 && [ -f task.json ]; then
     echo "check: $(aealp-check --exchange a task.json 2>&1 | head -1)" >>"$log"
@@ -965,6 +970,101 @@ fn a_token_prefix_is_a_failure_even_when_a_trial_after_it_does_not_complete() {
         "{}",
         run.report()
     );
+}
+
+/// What the run prints in place of a line that holds a token prefix.
+const WITHHELD: &str = "a line that holds a token prefix is not printed";
+
+#[test]
+fn the_name_of_a_file_that_an_agent_chose_is_counted_and_not_printed() {
+    // The stand-in makes the file in the folder of the first trial with the skill, and the run ends
+    // there. The prefix is in the name alone, twice in the name, or in the name and in the file: the
+    // count is the total over what the folder holds and over the lines that the run would print.
+    for (name, body, count) in [
+        ("sk-ant-AGENTCHOSENAME", "", 1),
+        ("sk-ant-a-sk-ant-b", "", 2),
+        ("sk-ant-AGENTCHOSENAME", "sk-ant-in-the-file", 2),
+    ] {
+        let case = Case::new()
+            .env("STAND_IN_NEW_FILE", name)
+            .env("STAND_IN_NEW_BODY", body);
+        let run = case.run();
+        let label = format!("{name} {body}");
+        assert_eq!(run.code, 1, "{label}: {}", run.report());
+        let lines = run.verdicts();
+        assert_eq!(
+            lines[lines.len() - 3..],
+            [
+                WITHHELD.to_owned(),
+                format!("token prefix count: {count}"),
+                "D6 fails: the output of a trial holds a token prefix".to_owned()
+            ],
+            "{label}: {}",
+            run.report()
+        );
+        assert!(
+            !run.text.contains("sk-ant-") && !run.stderr.contains("sk-ant-"),
+            "{label}: {}",
+            run.report()
+        );
+        assert!(!run.text.contains("D6 passes"), "{label}");
+        assert_eq!(case.stand_in.calls().len(), 2, "{label}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{label}");
+    }
+}
+
+#[test]
+fn the_name_of_a_file_that_an_agent_chose_is_printed_when_it_holds_no_token_prefix() {
+    // The names are the needle of the test above: they reach the same line, and none of them holds
+    // the prefix, so the line is printed and no count line is.
+    for name in ["zz-not-a-token", "sk-ant", "sk_ant_x", "SK-ANT-x"] {
+        let case = Case::new().env("STAND_IN_NEW_FILE", name);
+        let run = case.run();
+        assert_eq!(run.code, 1, "{name}: {}", run.report());
+        assert_eq!(
+            run.last(),
+            format!("D6 fails: the skill file in trial folder 1 differs from the file install.sh wrote: {name} is new"),
+            "{name}: {}",
+            run.report()
+        );
+        assert!(
+            run.verdicts()
+                .iter()
+                .all(|line| line != WITHHELD && !line.starts_with("token prefix count")),
+            "{name}: {}",
+            run.report()
+        );
+    }
+}
+
+#[test]
+fn a_line_of_the_installer_steps_that_holds_a_token_prefix_is_counted_and_not_printed() {
+    // A temporary directory with the prefix in its name is in the two paths that the installer
+    // printed, and the line of the step that failed quotes both.
+    let case = Case::new().env("STUB_FAULT", "exit-after-printing");
+    let tmp = case.tmp.path().join("sk-ant-tmp");
+    fs::create_dir(&tmp).unwrap();
+    let case = case.env("TMPDIR", tmp.to_str().unwrap());
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let lines = run.verdicts();
+    assert_eq!(lines[0], WITHHELD, "{}", run.report());
+    assert_eq!(
+        lines[1..],
+        [
+            "D6 fails: installer step 1 did not pass",
+            "token prefix count: 2",
+            "D6 fails: the output of a trial holds a token prefix"
+        ],
+        "{}",
+        run.report()
+    );
+    assert!(
+        !run.text.contains("sk-ant-") && !run.stderr.contains("sk-ant-"),
+        "{}",
+        run.report()
+    );
+    assert!(case.stand_in.calls().is_empty());
 }
 
 #[test]

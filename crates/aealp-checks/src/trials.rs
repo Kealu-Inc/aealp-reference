@@ -641,9 +641,25 @@ struct Run<'a> {
     tokens: usize,
 }
 
+/// What a line that holds the prefix of a token is printed as.
+const WITHHELD_LINE: &str = "a line that holds a token prefix is not printed";
+
 impl Run<'_> {
+    /// Adds `line` to what the run prints. Every line goes through here, so that one that holds the
+    /// prefix of a token is counted and not printed, whatever it was made from: the name of a file
+    /// that an agent chose, a message of the system, or anything else that a process said.
+    fn push(&mut self, line: String) {
+        let found = count_token_prefixes(line.as_bytes());
+        if found == 0 {
+            self.lines.push(line);
+        } else {
+            self.tokens += found;
+            self.lines.push(WITHHELD_LINE.to_owned());
+        }
+    }
+
     fn say(&mut self, line: impl AsRef<str>) {
-        self.lines.push(escape_controls(line.as_ref()));
+        self.push(escape_controls(line.as_ref()));
     }
 
     /// Starts a process of the run, `claude` or the checker, and counts the prefixes of a token in
@@ -656,7 +672,9 @@ impl Run<'_> {
 
     fn install_steps(&mut self, root: &Path) -> Result<(), Stop> {
         let report = d6::run(root);
-        self.lines.extend(report.lines.iter().cloned());
+        for line in &report.lines {
+            self.push(line.clone());
+        }
         match report.exit_code {
             0 => Ok(()),
             1 => Err(Stop::Fail(match failed_step(&report.lines) {
