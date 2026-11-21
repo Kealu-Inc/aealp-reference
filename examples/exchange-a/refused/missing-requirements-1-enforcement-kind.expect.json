@@ -1,0 +1,6 @@
+{
+  "base": "task-three-entries.json",
+  "item": "A6 individually identified requirements: enforcement kind",
+  "pointer": "/requirements/1/enforcement/kind",
+  "change": "removed"
+}

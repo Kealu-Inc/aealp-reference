@@ -1,0 +1,6 @@
+{
+  "base": "handoff-three-entries.json",
+  "item": "A6 individually identified requirements: requirement text",
+  "pointer": "/requirements/1/text",
+  "change": "removed"
+}

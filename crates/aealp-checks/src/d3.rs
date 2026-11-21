@@ -45,8 +45,13 @@
 //! refusal case of `refused/` in which it is removed (a case counts only when its file bears out
 //! the pointer and the change that its expect file names: the case is its base with that item
 //! removed or emptied), when an exchange has no accepted case or no refused case, and when a case
-//! or its expect file is not valid. It does not check how the work of an agent was done, and it
-//! does not compare a report with the limits statement of a task.
+//! or its expect file is not valid. The derived pointers write `0` for the index of a list entry,
+//! so the demand reaches the first entry of a list only. It reaches the later entries too: a
+//! required item inside a list entry has a refusal case at the second entry (index 1), and a list
+//! that holds a required item has a refusal case at the third entry (index 2). Cases past the
+//! first entry that constrain a value that is present, such as a blank text, are not demanded. It
+//! does not check how the work of an agent was done, and it does not compare a report with the
+//! limits statement of a task.
 //!
 //! It is unmeasured when the binary cannot be built or started, when a case or schema cannot be
 //! read, and where D2 is unmeasured for the same reasons about the schemas. An unmeasured reason
@@ -667,9 +672,9 @@ impl Reading<'_> {
         )))
     }
 
-    /// Every item that the schema requires has a refusal case in which it is removed. An expect
-    /// file that cannot be read may be the one that removes an item, so coverage is then not
-    /// measured.
+    /// Every item that the schema requires has a refusal case in which it is removed, and so do
+    /// the later entries of a list that hold one ([`later_entries`]). An expect file that cannot
+    /// be read may be the one that removes an item, so coverage is then not measured.
     fn check_coverage(&mut self) {
         let exchange = self.corpus.exchange;
         let name = &self.corpus.name;
@@ -691,17 +696,38 @@ impl Reading<'_> {
                         None
                     }
                 };
+                let label = |pointer: &str| {
+                    names
+                        .as_ref()
+                        .and_then(|names| names.lookup(exchange, pointer))
+                        .map_or_else(String::new, |label| format!(" ({label})"))
+                };
                 for pointer in required
                     .iter()
                     .filter(|pointer| !self.removed.contains(*pointer))
                 {
-                    let label = names
-                        .as_ref()
-                        .and_then(|names| names.lookup(exchange, pointer))
-                        .map_or_else(String::new, |label| format!(" ({label})"));
+                    let label = label(pointer);
                     self.found
                         .failures
                         .push(format!("no refusal case for {pointer}{label} in {name}"));
+                }
+                let later = later_entries(&required);
+                for pointer in later
+                    .second
+                    .iter()
+                    .filter(|pointer| !self.removed.contains(*pointer))
+                {
+                    let label = label(pointer);
+                    self.found.failures.push(format!(
+                        "no refusal case at the second entry for {pointer}{label} in {name}"
+                    ));
+                }
+                let third = lists_at_third_entry(&self.removed, &required);
+                for list in later.lists.iter().filter(|list| !third.contains(*list)) {
+                    let label = label(list);
+                    self.found.failures.push(format!(
+                        "no refusal case at the third entry of {list}{label} in {name}"
+                    ));
                 }
             }
             Err(RequiredError::Unfollowed(list)) => {
@@ -714,6 +740,70 @@ impl Reading<'_> {
             )),
         }
     }
+}
+
+/// What a corpus must refuse past the first entry of a list, derived from the required items.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Later {
+    /// The pointer of each required item inside a list entry, at the second entry: the pointer
+    /// with the index `0` written `1`, once for each index in it.
+    second: BTreeSet<String>,
+    /// The pointer of each list that holds a required item.
+    lists: BTreeSet<String>,
+}
+
+/// The later entries that the required items ask a refusal case for. `required` writes `0` for the
+/// index of a list entry ([`crate::required::required_pointers_at`]), so a required item that
+/// stands inside a list entry has no case past the first entry until the corpus is asked for one.
+fn later_entries(required: &BTreeSet<String>) -> Later {
+    let mut later = Later::default();
+    for pointer in required {
+        let parts: Vec<&str> = pointer.split('/').collect();
+        for (at, _) in parts.iter().enumerate().filter(|(_, part)| **part == "0") {
+            let second: Vec<&str> = parts
+                .iter()
+                .enumerate()
+                .map(|(index, part)| if index == at { "1" } else { *part })
+                .collect();
+            later.second.insert(second.join("/"));
+            let list: Vec<&str> = parts.iter().take(at).copied().collect();
+            later.lists.insert(list.join("/"));
+        }
+    }
+    later
+}
+
+/// `pointer` with the index of each list entry written `0`, the form of `required`.
+fn generic(pointer: &str) -> String {
+    let parts: Vec<&str> = pointer
+        .split('/')
+        .map(|part| {
+            if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) {
+                "0"
+            } else {
+                part
+            }
+        })
+        .collect();
+    parts.join("/")
+}
+
+/// The lists that a removed pointer reaches at the third entry (index 2): the pointer is a
+/// required item once its indices are written `0`, and one of its indices is `2`. A list is named
+/// as `required` writes it, with `0` for the index of an entry of a list that holds it.
+fn lists_at_third_entry(
+    removed: &BTreeSet<String>,
+    required: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut lists = BTreeSet::new();
+    for pointer in removed.iter().filter(|p| required.contains(&generic(p))) {
+        let parts: Vec<&str> = pointer.split('/').collect();
+        for (at, _) in parts.iter().enumerate().filter(|(_, part)| **part == "2") {
+            let list: Vec<&str> = parts.iter().take(at).copied().collect();
+            lists.insert(generic(&list.join("/")));
+        }
+    }
+    lists
 }
 
 /// Where a refused or a changed case is, as a line says it.
@@ -951,10 +1041,13 @@ pub(crate) fn observe(
 
 #[cfg(test)]
 mod tests {
-    use super::{changed_case, not_its_base, Expected};
+    use super::{
+        changed_case, generic, later_entries, lists_at_third_entry, not_its_base, Expected,
+    };
     use crate::corpus::{Change, Expect};
     use serde_json::{json, Value};
     use std::collections::BTreeMap;
+    use std::collections::BTreeSet;
 
     fn accepted() -> BTreeMap<String, Value> {
         BTreeMap::from([("base.json".to_owned(), json!({"a": {"b": "x"}, "c": [1]}))])
@@ -1202,5 +1295,68 @@ mod tests {
             (1, "refused: missing X\n".to_owned())
         );
         assert_eq!(Expected::accepted().stdout(), "accepted\n");
+    }
+
+    fn set(pointers: &[&str]) -> BTreeSet<String> {
+        pointers.iter().map(|p| (*p).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_item_inside_a_list_entry_asks_for_a_case_at_the_second_entry_and_its_list_for_the_third()
+    {
+        let required = set(&[
+            "/task_id",
+            "/requirements",
+            "/requirements/0/text",
+            "/requirements/0/enforcement/kind",
+            "/expected_evidence/0/description",
+        ]);
+        let later = later_entries(&required);
+        assert_eq!(
+            later.second,
+            set(&[
+                "/requirements/1/text",
+                "/requirements/1/enforcement/kind",
+                "/expected_evidence/1/description",
+            ])
+        );
+        assert_eq!(later.lists, set(&["/requirements", "/expected_evidence"]));
+        // No item stands in a list entry: nothing is asked of the later entries.
+        assert_eq!(
+            later_entries(&set(&["/task_id", "/requirements"])),
+            Default::default()
+        );
+    }
+
+    #[test]
+    fn each_index_of_a_pointer_with_two_lists_is_asked_for_apart() {
+        let later = later_entries(&set(&["/a/0/b/0/c"]));
+        assert_eq!(later.second, set(&["/a/1/b/0/c", "/a/0/b/1/c"]));
+        assert_eq!(later.lists, set(&["/a", "/a/0/b"]));
+    }
+
+    #[test]
+    fn a_list_is_reached_at_the_third_entry_by_a_removed_item_of_that_entry_only() {
+        let required = set(&["/requirements/0/text", "/expected_evidence/0/description"]);
+        let removed = set(&[
+            "/requirements/0/text",
+            "/requirements/1/text",
+            "/expected_evidence/2/description",
+        ]);
+        assert_eq!(
+            lists_at_third_entry(&removed, &required),
+            set(&["/expected_evidence"])
+        );
+        // An item that no schema requires reaches no list, and neither does a later index.
+        let removed = set(&["/requirements/2/note", "/requirements/3/text"]);
+        assert!(lists_at_third_entry(&removed, &required).is_empty());
+    }
+
+    #[test]
+    fn the_index_of_every_list_entry_is_written_zero() {
+        assert_eq!(generic("/requirements/12/text"), "/requirements/0/text");
+        assert_eq!(generic("/a/1b/0"), "/a/1b/0");
+        assert_eq!(generic("/a/1/b/2"), "/a/0/b/0");
+        assert_eq!(generic(""), "");
     }
 }

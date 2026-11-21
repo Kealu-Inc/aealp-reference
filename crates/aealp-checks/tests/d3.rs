@@ -595,6 +595,372 @@ fn a_required_item_added_to_a_schema_needs_a_refusal_case() {
     }
 }
 
+// The later entries of a list. A pointer that is derived from a schema writes 0 for the index of a
+// list entry, so the cases at the second and at the third entry are asked for apart.
+
+/// The pointer of each expect file of the refused cases of `exchange`, with the stem of the case.
+fn refused_pointers(exchange: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(refused_dir(&repo(), exchange)).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if let Some(stem) = name.strip_suffix(".expect.json") {
+            let pointer = read_json(&path)["pointer"].as_str().unwrap().to_owned();
+            out.push((stem.to_owned(), pointer));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The refused cases of `exchange` that remove an item of a list entry at an index of `indices`, as
+/// a line shows the path of each.
+fn cases_at(exchange: &str, indices: &[&str]) -> BTreeSet<String> {
+    refused_pointers(exchange)
+        .into_iter()
+        .filter(|(_, pointer)| pointer.split('/').any(|token| indices.contains(&token)))
+        .map(|(stem, _)| format!("examples/{exchange}/refused/{stem}.json"))
+        .collect()
+}
+
+/// The path that each failure line `case <file>: expected ...` names.
+fn failing_cases(report: &Report) -> BTreeSet<String> {
+    failures(report)
+        .iter()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("D3 fails: case ")?;
+            rest.split_once(": expected ")
+                .map(|(file, _)| file.to_owned())
+        })
+        .collect()
+}
+
+/// Copies every case below `examples/<exchange>` of `exchanges` to the same path below a scratch
+/// directory of its own, with `edit` laid over each record: what a checker that reads a record
+/// otherwise than the schemas say sees. An expect file is not copied.
+fn edited_copy(root: &Path, exchanges: &[&str], edit: &dyn Fn(&mut Value)) -> tempfile::TempDir {
+    let side = tempfile::tempdir().unwrap();
+    for exchange in exchanges {
+        for kind in ["accepted", "refused", "changed"] {
+            let dir = root.join("examples").join(exchange).join(kind);
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.to_string_lossy().into_owned();
+                if !name.ends_with(".json") || name.ends_with(".expect.json") {
+                    continue;
+                }
+                let mut record = read_json(&path);
+                edit(&mut record);
+                let copy = side.path().join(path.strip_prefix(root).unwrap());
+                fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                write_json(&copy, &record);
+            }
+        }
+    }
+    side
+}
+
+/// A stand-in that starts the real checker on the copy of the case in `side` (`$3` is the case).
+fn on_the_copy(root: &Path, side: &Path) -> String {
+    format!(
+        "case \"$3\" in\n{root}/*) file={side}/${{3#{root}/}};;\n*) file=$3;;\nesac\nexec {{real}} \"$1\" \"$2\" \"$file\"",
+        root = root.display(),
+        side = side.display()
+    )
+}
+
+/// The entries of a list of `record` from the one at `from` on.
+fn later_entries<'a>(record: &'a mut Value, list: &str, from: usize) -> Vec<&'a mut Value> {
+    record
+        .get_mut(list)
+        .and_then(Value::as_array_mut)
+        .map(|entries| entries.iter_mut().skip(from).collect())
+        .unwrap_or_default()
+}
+
+/// Lays `members` over `entry` where it has none, down the objects that both hold.
+fn fill_missing(entry: &mut Value, members: &Value) {
+    let (Some(entry), Some(members)) = (entry.as_object_mut(), members.as_object()) else {
+        return;
+    };
+    for (key, value) in members {
+        match entry.get_mut(key) {
+            None => {
+                entry.insert(key.clone(), value.clone());
+            }
+            Some(inner) if value.is_object() => fill_missing(inner, value),
+            Some(_) => {}
+        }
+    }
+}
+
+/// The record of a checker that never demands the items of a requirement or of an entry of expected
+/// evidence past the first entry: what is not there is there.
+fn fill_later_entries(record: &mut Value) {
+    let requirement = json!({
+        "requirement_id": "x", "text": "x", "scope": "x", "mandatory": true,
+        "reference": "x", "verification": "x",
+        "enforcement": {"kind": "narrative", "control": "x"},
+        "origin": {"policy_id": "x", "immutable_ref": "x"}
+    });
+    for entry in later_entries(record, "requirements", 1) {
+        fill_missing(entry, &requirement);
+    }
+    for entry in later_entries(record, "expected_evidence", 1) {
+        fill_missing(entry, &json!({"description": "x"}));
+    }
+}
+
+/// The record of a checker that reads the first `count` entries of `requirements` and of
+/// `expected_evidence` and nothing after them.
+fn cut_after(count: usize) -> impl Fn(&mut Value) {
+    move |record| {
+        for list in ["requirements", "expected_evidence"] {
+            if let Some(entries) = record.get_mut(list).and_then(Value::as_array_mut) {
+                entries.truncate(count);
+            }
+        }
+    }
+}
+
+const BOTH: [&str; 2] = ["exchange-a", "exchange-c"];
+
+/// The refused cases of A and C at the second and at the third entry of a list: eleven for a task
+/// and fourteen for a handoff.
+fn cases_past_the_first_entry() -> BTreeSet<String> {
+    let all: BTreeSet<String> = BOTH.iter().flat_map(|e| cases_at(e, &["1", "2"])).collect();
+    assert_eq!(all.len(), 25, "{all:?}");
+    all
+}
+
+#[test]
+fn a_checker_that_never_demands_the_items_of_a_later_entry_fails_on_the_cases_that_remove_them() {
+    let dir = scratch();
+    let side = edited_copy(dir.path(), &BOTH, &fill_later_entries);
+    let report = run_with(dir.path(), &on_the_copy(dir.path(), side.path()));
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failing_cases(&report),
+        cases_past_the_first_entry(),
+        "{}",
+        text(&report)
+    );
+    assert_eq!(failures(&report).len(), 25, "{}", text(&report));
+    // The real checker reads every entry, and the same corpus passes.
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+    assert_eq!(report.lines, [pass_line()]);
+}
+
+#[test]
+fn a_checker_that_reads_two_entries_only_fails_on_the_cases_at_the_third_entry() {
+    let dir = scratch();
+    let side = edited_copy(dir.path(), &BOTH, &cut_after(2));
+    let report = run_with(dir.path(), &on_the_copy(dir.path(), side.path()));
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    let third: BTreeSet<String> = BOTH.iter().flat_map(|e| cases_at(e, &["2"])).collect();
+    assert_eq!(third.len(), 4, "{third:?}");
+    assert_eq!(failing_cases(&report), third, "{}", text(&report));
+    assert_eq!(failures(&report).len(), 4, "{}", text(&report));
+}
+
+#[test]
+fn a_checker_that_reads_the_first_entry_only_fails_on_the_later_cases_and_on_the_changed_one() {
+    let dir = scratch();
+    let side = edited_copy(dir.path(), &BOTH, &cut_after(1));
+    let report = run_with(dir.path(), &on_the_copy(dir.path(), side.path()));
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    let mut expected = cases_past_the_first_entry();
+    // The one changed case at a later entry: the origin of the second requirement is not an object.
+    expected.insert("examples/exchange-c/changed/origin-not-an-object.json".to_owned());
+    assert_eq!(failing_cases(&report), expected, "{}", text(&report));
+}
+
+/// The pointers that a corpus must hold a case for past the first entry, with the name of the item
+/// that each line prints, by exchange: the second entry of each required item inside a list entry,
+/// and the third entry of each list.
+const SECOND_A: [(&str, &str); 9] = [
+    ("/requirements/1/requirement_id", "A6 individually identified requirements: requirement ID"),
+    ("/requirements/1/text", "A6 individually identified requirements: requirement text"),
+    ("/requirements/1/scope", "A6 individually identified requirements: task or artifact scope"),
+    ("/requirements/1/mandatory", "A6 individually identified requirements: whether mandatory"),
+    ("/requirements/1/reference", "A6 individually identified requirements: instruction or policy reference"),
+    ("/requirements/1/verification", "A6 individually identified requirements: expected verification or evidence"),
+    ("/requirements/1/enforcement/kind", "A6 individually identified requirements: enforcement kind"),
+    ("/requirements/1/enforcement/control", "A6 individually identified requirements: implementing control of a deterministic obligation"),
+    ("/expected_evidence/1/description", "A7 expected evidence: description"),
+];
+const SECOND_C_ADDS: [(&str, &str); 3] = [
+    (
+        "/requirements/1/origin",
+        "C origin of an inherited requirement",
+    ),
+    (
+        "/requirements/1/origin/policy_id",
+        "C origin of an inherited requirement: policy",
+    ),
+    (
+        "/requirements/1/origin/immutable_ref",
+        "C origin of an inherited requirement: immutable version reference or digest",
+    ),
+];
+const THIRD: [(&str, &str); 2] = [
+    ("/requirements", "A6 individually identified requirements"),
+    ("/expected_evidence", "A7 expected evidence"),
+];
+
+/// Removes every refused case of `exchange` that removes an item at the second or third entry.
+fn remove_cases_past_the_first_entry(dir: &Path, exchange: &str) {
+    for (stem, pointer) in refused_pointers(exchange) {
+        if pointer.split('/').any(|token| token == "1" || token == "2") {
+            remove_case(dir, exchange, "refused", &stem);
+        }
+    }
+}
+
+#[test]
+fn a_required_item_of_a_later_entry_needs_its_refusal_case() {
+    let dir = scratch();
+    for exchange in BOTH {
+        remove_cases_past_the_first_entry(dir.path(), exchange);
+    }
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    let mut expected = BTreeSet::new();
+    for (letter, adds) in [('A', &[][..]), ('C', &SECOND_C_ADDS[..])] {
+        for (pointer, item) in SECOND_A.iter().chain(adds) {
+            expected.insert(format!(
+                "D3 fails: no refusal case at the second entry for {pointer} ({item}) in exchange {letter}"
+            ));
+        }
+        for (list, item) in THIRD {
+            expected.insert(format!(
+                "D3 fails: no refusal case at the third entry of {list} ({item}) in exchange {letter}"
+            ));
+        }
+    }
+    let found: BTreeSet<String> = failures(&report).into_iter().cloned().collect();
+    assert_eq!(found, expected, "{}", text(&report));
+    assert_eq!(expected.len(), 9 + 12 + 4);
+    assert!(!text(&report).contains("D3 passes:"));
+}
+
+#[test]
+fn the_case_at_the_second_entry_of_one_item_cannot_be_lost() {
+    let dir = scratch();
+    remove_case(
+        dir.path(),
+        "exchange-a",
+        "refused",
+        "missing-requirements-1-text",
+    );
+    remove_case(
+        dir.path(),
+        "exchange-c",
+        "refused",
+        "missing-requirements-1-origin",
+    );
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failures(&report),
+        [
+            "D3 fails: no refusal case at the second entry for /requirements/1/text (A6 individually identified requirements: requirement text) in exchange A",
+            "D3 fails: no refusal case at the second entry for /requirements/1/origin (C origin of an inherited requirement) in exchange C",
+        ],
+        "{}",
+        text(&report)
+    );
+}
+
+#[test]
+fn the_case_at_the_third_entry_of_a_list_cannot_be_lost() {
+    let dir = scratch();
+    remove_case(
+        dir.path(),
+        "exchange-a",
+        "refused",
+        "missing-expected-evidence-2-description",
+    );
+    remove_case(
+        dir.path(),
+        "exchange-c",
+        "refused",
+        "missing-requirements-2-requirement-id",
+    );
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failures(&report),
+        [
+            "D3 fails: no refusal case at the third entry of /expected_evidence (A7 expected evidence) in exchange A",
+            "D3 fails: no refusal case at the third entry of /requirements (A6 individually identified requirements) in exchange C",
+        ],
+        "{}",
+        text(&report)
+    );
+}
+
+#[test]
+fn a_list_with_a_case_at_its_third_entry_for_one_item_is_covered() {
+    // The demand is one case for each list: the case of `requirement_id` goes, and a case that
+    // removes the text of the third requirement stands in for it.
+    let dir = scratch();
+    remove_case(
+        dir.path(),
+        "exchange-a",
+        "refused",
+        "missing-requirements-2-requirement-id",
+    );
+    let base = read_json(
+        &dir.path()
+            .join("examples/exchange-a/accepted/task-three-entries.json"),
+    );
+    let mut record = base.clone();
+    record["requirements"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("text");
+    let refused = refused_dir(dir.path(), "exchange-a");
+    write_json(&refused.join("missing-requirements-2-text.json"), &record);
+    write_json(
+        &refused.join("missing-requirements-2-text.expect.json"),
+        &json!({
+            "base": "task-three-entries.json",
+            "item": "A6 individually identified requirements: requirement text",
+            "pointer": "/requirements/2/text",
+            "change": "removed"
+        }),
+    );
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn a_copy_of_the_case_of_another_item_does_not_stand_in_for_a_later_entry() {
+    // The case of the second entry of the scope stands in for the one of the reference, under an
+    // expect file that claims the reference with the name that the command prints for the copy.
+    let dir = scratch();
+    forge_case(
+        dir.path(),
+        "exchange-a",
+        "missing-requirements-1-reference",
+        "missing-requirements-1-scope",
+        json!({"item": "A6 individually identified requirements: task or artifact scope"}),
+    );
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert_eq!(
+        failures(&report),
+        [
+            "D3 fails: refused case examples/exchange-a/refused/missing-requirements-1-reference.json does not hold with examples/exchange-a/refused/missing-requirements-1-reference.expect.json: the expect file says /requirements/1/reference is removed, and the case still has it",
+            "D3 fails: no refusal case at the second entry for /requirements/1/reference (A6 individually identified requirements: instruction or policy reference) in exchange A",
+        ],
+        "{}",
+        text(&report)
+    );
+}
+
 #[test]
 fn a_checker_that_prints_accepted_for_everything_fails_for_every_refused_case() {
     let dir = scratch();

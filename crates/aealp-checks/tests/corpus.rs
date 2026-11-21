@@ -229,13 +229,32 @@ fn named_by_light_refused_examples(change: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// `pointer` with the index of each list entry written `0`, as the required items are: the refused
+/// examples at the second and the third entry of a list name `/requirement_statuses/1/status` for
+/// the item `/requirement_statuses/0/status`.
+fn at_the_first_entry(pointer: &str) -> String {
+    pointer
+        .split('/')
+        .map(|token| {
+            if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+                "0"
+            } else {
+                token
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 #[test]
 fn every_required_item_of_the_lighter_level_has_a_refused_example_in_which_it_is_removed() {
     let required = required_of_light();
     let removed = named_by_light_refused_examples("removed");
     let without: Vec<_> = required.difference(&removed).collect();
     assert!(without.is_empty(), "no removed example for {without:?}");
-    // What the lighter level does not require has none: an example that removes it is accepted.
+    // What the lighter level does not require has none, at any entry of a list: an example that
+    // removes it is accepted.
+    let removed: BTreeSet<String> = removed.iter().map(|p| at_the_first_entry(p)).collect();
     let outside: Vec<_> = removed.difference(&required).collect();
     assert!(
         outside.is_empty(),

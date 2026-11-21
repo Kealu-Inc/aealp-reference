@@ -1,0 +1,6 @@
+{
+  "base": "task-three-entries.json",
+  "item": "A6 individually identified requirements: whether mandatory",
+  "pointer": "/requirements/1/mandatory",
+  "change": "removed"
+}

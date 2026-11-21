@@ -1,0 +1,6 @@
+{
+  "base": "handoff-three-entries.json",
+  "item": "C origin of an inherited requirement",
+  "pointer": "/requirements/1/origin",
+  "change": "removed"
+}

@@ -29,7 +29,7 @@ fn the_lighter_level_and_the_changed_cases_of_a_report_are_not_read() {
     let baseline = run(&repo());
     assert_eq!(baseline.exit_code, 0, "{}", text(&baseline));
     assert!(
-        baseline.lines[0].contains("B 2 accepted 31 refused"),
+        baseline.lines[0].contains("B 3 accepted 39 refused"),
         "{}",
         baseline.lines[0]
     );
@@ -700,8 +700,8 @@ fn what_the_recipient_may_change_is_required_by_the_schemas_of_a_and_of_c() {
 
 #[test]
 fn who_assigned_a_status_and_the_basis_are_required_by_the_detailed_schema() {
-    // The detailed schema stops requiring both and the three examples that remove them go with it,
-    // the one at the second status included.
+    // The detailed schema stops requiring both and the four examples that remove them go with it,
+    // the two at the second status included.
     let dir = scratch();
     for field in ["assigned_by", "basis"] {
         drop_required_below(
@@ -715,6 +715,7 @@ fn who_assigned_a_status_and_the_basis_are_required_by_the_detailed_schema() {
         "missing-requirement-statuses-0-assigned-by",
         "missing-requirement-statuses-0-basis",
         "missing-requirement-statuses-1-assigned-by",
+        "missing-requirement-statuses-1-basis",
     ] {
         remove_example(dir.path(), "exchange-b", stem);
     }
