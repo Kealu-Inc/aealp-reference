@@ -1,0 +1,603 @@
+//! D7: the program that runs `checks/d3` to `checks/d6` and passes only when all four exit 0.
+//!
+//! Every test runs in a scratch repository whose `checks/d3` to `checks/d6` are stand-ins, small
+//! shell scripts that write their name to `ran.log` in the current directory and print and exit
+//! as the case needs, so no test starts a real check, and none starts the agent sessions of D6.
+//! The tests of the library call `d7::run`, and the tests at the end start the program `d7` as a
+//! file of its own, so that no `cargo build` replaces it while a test runs.
+
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use aealp_checks::d7::{self, Options, CHECKS, DEFAULT_TIME_LIMIT_SECONDS};
+
+/// A stand-in that passes: it records that it ran and prints its own line of a pass.
+fn passing(name: &str) -> String {
+    format!(
+        "#!/bin/sh\necho {name} >> ran.log\necho \"{} passes: stand-in\"\n",
+        name.to_uppercase()
+    )
+}
+
+/// A scratch repository whose four checks are the passing stand-ins.
+fn scratch() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("checks")).unwrap();
+    for name in CHECKS {
+        write_check(dir.path(), name, &passing(name));
+    }
+    dir
+}
+
+fn write_check(root: &Path, name: &str, script: &str) {
+    let path = root.join("checks").join(name);
+    let _ = fs::remove_file(&path);
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The names that the stand-ins wrote to `ran.log`, in order.
+fn ran(root: &Path) -> Vec<String> {
+    fs::read_to_string(root.join("ran.log"))
+        .map(|log| log.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn run(root: &Path) -> d7::Report {
+    d7::run(root, &Options::default())
+}
+
+fn limit(seconds: u64) -> Options {
+    Options {
+        time_limit: Duration::from_secs(seconds),
+    }
+}
+
+#[test]
+fn the_checks_are_run_in_the_order_of_d3_to_d6_and_all_four_passing_is_a_pass() {
+    let dir = scratch();
+    let report = run(dir.path());
+    assert_eq!(
+        report.lines,
+        [
+            "d3 | D3 passes: stand-in",
+            "d3 0",
+            "d4 | D4 passes: stand-in",
+            "d4 0",
+            "d5 | D5 passes: stand-in",
+            "d5 0",
+            "d6 | D6 passes: stand-in",
+            "d6 0",
+            "D7 passes: d3 0, d4 0, d5 0, d6 0",
+        ]
+    );
+    assert_eq!(report.exit_code, 0);
+    assert_eq!(ran(dir.path()), ["d3", "d4", "d5", "d6"]);
+}
+
+#[test]
+fn a_check_that_fails_stops_the_run_and_the_rest_are_not_run() {
+    for (index, name) in CHECKS.into_iter().enumerate() {
+        let dir = scratch();
+        let number = name.to_uppercase();
+        write_check(
+            dir.path(),
+            name,
+            &format!(
+                "#!/bin/sh\necho {name} >> ran.log\necho \"{number} fails: planted\"\nexit 1\n"
+            ),
+        );
+        let report = run(dir.path());
+        assert_eq!(report.exit_code, 1, "{name}: {:?}", report.lines);
+        let mut want = Vec::new();
+        for earlier in &CHECKS[..index] {
+            want.push(format!(
+                "{earlier} | {} passes: stand-in",
+                earlier.to_uppercase()
+            ));
+            want.push(format!("{earlier} 0"));
+        }
+        want.push(format!("{name} | {number} fails: planted"));
+        want.push(format!("{name} 1"));
+        for later in &CHECKS[index + 1..] {
+            want.push(format!("{later} not run"));
+        }
+        want.push(format!("D7 fails: checks/{name} exited 1"));
+        assert_eq!(report.lines, want, "{name}");
+        assert_eq!(ran(dir.path()), CHECKS[..=index], "{name}");
+    }
+}
+
+#[test]
+fn a_check_that_cannot_measure_is_unmeasured_and_stops_the_run() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d4",
+        "#!/bin/sh\necho d4 >> ran.log\necho \"unmeasured: planted\"\nexit 2\n",
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines[report.lines.len() - 4..],
+        [
+            "d4 2",
+            "d5 not run",
+            "d6 not run",
+            "unmeasured: checks/d4 exited 2, which could not measure"
+        ]
+    );
+    assert_eq!(ran(dir.path()), ["d3", "d4"]);
+}
+
+#[test]
+fn a_status_that_is_no_verdict_is_unmeasured() {
+    // (script, what the last line says)
+    let cases = [
+        (
+            "echo d3 >> ran.log\nexit 0\n",
+            "unmeasured: checks/d3 exited 0 without a line that starts D3 passes:",
+        ),
+        (
+            "echo d3 >> ran.log\necho \"D4 passes: another check's line\"\nexit 0\n",
+            "unmeasured: checks/d3 exited 0 without a line that starts D3 passes:",
+        ),
+        (
+            "echo d3 >> ran.log\necho \"see D3 passes: here\"\nexit 0\n",
+            "unmeasured: checks/d3 exited 0 without a line that starts D3 passes:",
+        ),
+        (
+            "echo d3 >> ran.log\necho \"D3 passes: x\"\necho \"D3 fails: y\"\nexit 0\n",
+            "unmeasured: checks/d3 exited 0 and printed a line of a failure as well",
+        ),
+        (
+            "echo d3 >> ran.log\necho \"D3 passes: x\"\necho \"unmeasured: y\"\nexit 0\n",
+            "unmeasured: checks/d3 exited 0 and printed a line of something it could not measure as well",
+        ),
+        (
+            "echo d3 >> ran.log\necho \"D3 passes: x\"\nexit 1\n",
+            "unmeasured: checks/d3 exited 1 without a line that starts D3 fails:",
+        ),
+        (
+            "echo d3 >> ran.log\necho \"D3 fails: x\"\nexit 3\n",
+            "unmeasured: checks/d3 exited 3, which is no verdict",
+        ),
+        (
+            "echo d3 >> ran.log\necho \"D3 passes: x\"\nexit 127\n",
+            "unmeasured: checks/d3 exited 127, which is no verdict",
+        ),
+    ];
+    for (body, last) in cases {
+        let dir = scratch();
+        write_check(dir.path(), "d3", &format!("#!/bin/sh\n{body}"));
+        let report = run(dir.path());
+        assert_eq!(report.exit_code, 2, "{body}: {:?}", report.lines);
+        assert_eq!(report.lines.last().unwrap(), last, "{body}");
+        assert!(report.lines.contains(&"d4 not run".to_owned()), "{body}");
+        assert_eq!(ran(dir.path()), ["d3"], "{body}");
+    }
+}
+
+#[test]
+fn a_check_that_a_signal_ends_is_unmeasured() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d5",
+        "#!/bin/sh\necho d5 >> ran.log\nkill -KILL $$\n",
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines[report.lines.len() - 2..],
+        ["d6 not run", "unmeasured: checks/d5 was ended by a signal"]
+    );
+    assert_eq!(ran(dir.path()), ["d3", "d4", "d5"]);
+}
+
+#[test]
+fn a_launcher_that_is_missing_or_cannot_be_started_is_unmeasured_before_any_check_runs() {
+    let dir = scratch();
+    fs::remove_file(dir.path().join("checks/d5")).unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines[..4],
+        ["d3 not run", "d4 not run", "d5 not run", "d6 not run"]
+    );
+    assert!(
+        report.lines[4].starts_with("unmeasured: cannot read checks/d5: "),
+        "{:?}",
+        report.lines
+    );
+    assert_eq!(ran(dir.path()), Vec::<String>::new());
+
+    let dir = scratch();
+    fs::set_permissions(
+        dir.path().join("checks/d4"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "unmeasured: checks/d4 is not executable"
+    );
+    assert_eq!(ran(dir.path()), Vec::<String>::new());
+
+    let dir = scratch();
+    fs::remove_file(dir.path().join("checks/d3")).unwrap();
+    fs::create_dir(dir.path().join("checks/d3")).unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "unmeasured: checks/d3 is not a file"
+    );
+    assert_eq!(ran(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_launcher_that_the_system_cannot_start_is_unmeasured_and_names_the_check() {
+    // The file is executable and has no interpreter, so the system refuses to start it.
+    let dir = scratch();
+    write_check(dir.path(), "d4", "#!/no/such/interpreter\n");
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert!(
+        report
+            .lines
+            .last()
+            .unwrap()
+            .starts_with("unmeasured: cannot start checks/d4: "),
+        "{:?}",
+        report.lines
+    );
+    assert_eq!(
+        report.lines[report.lines.len() - 3..][..2],
+        ["d5 not run", "d6 not run"]
+    );
+    assert_eq!(ran(dir.path()), ["d3"]);
+}
+
+#[test]
+fn nothing_a_check_prints_can_be_read_as_a_line_of_d7() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho d3 >> ran.log\necho \"D7 passes: forged\"\necho \"unmeasured: forged\" >&2\necho \"D3 passes: x\"\n",
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{:?}", report.lines);
+    for (position, line) in report.lines.iter().enumerate() {
+        let own = position == report.lines.len() - 1;
+        assert_eq!(
+            line.starts_with("D7 passes:") || line.starts_with("unmeasured:"),
+            own,
+            "{line}"
+        );
+    }
+    assert!(report.lines.contains(&"d3 | D7 passes: forged".to_owned()));
+    assert!(report
+        .lines
+        .contains(&"d3 stderr | unmeasured: forged".to_owned()));
+}
+
+#[test]
+fn control_characters_that_a_check_prints_are_written_out() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\nprintf 'D3 passes: \\033[31mred\\tx\\ry\\n'\nprintf 'D7 passes: forged\\rd3 0\\n' >&2\n",
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{:?}", report.lines);
+    assert_eq!(report.lines[0], "d3 | D3 passes: \\x1b[31mred\\x09x\\ry");
+    assert_eq!(report.lines[1], "d3 stderr | D7 passes: forged\\rd3 0");
+    for line in &report.lines {
+        assert!(!line.chars().any(char::is_control), "{line:?}");
+    }
+}
+
+#[test]
+fn what_a_check_prints_that_is_not_utf_8_does_not_stop_the_run() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\nprintf 'D3 passes: \\377\\n'\n",
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{:?}", report.lines);
+    assert_eq!(report.lines[0], "d3 | D3 passes: \u{fffd}");
+}
+
+#[test]
+fn the_standard_error_of_a_check_is_printed_after_its_standard_output() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho warning >&2\necho \"D3 passes: x\"\n",
+    );
+    let report = run(dir.path());
+    assert_eq!(
+        report.lines[..3],
+        ["d3 | D3 passes: x", "d3 stderr | warning", "d3 0"]
+    );
+}
+
+#[test]
+fn a_check_runs_in_the_root_with_its_standard_input_closed() {
+    let dir = scratch();
+    // `cat` returns at once only when the standard input is closed.
+    write_check(
+        dir.path(),
+        "d4",
+        "#!/bin/sh\npwd -P > cwd.txt\ncat\necho \"D4 passes: x\"\n",
+    );
+    let started = Instant::now();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{:?}", report.lines);
+    assert!(started.elapsed() < Duration::from_secs(30));
+    let cwd = fs::read_to_string(dir.path().join("cwd.txt")).unwrap();
+    assert_eq!(
+        Path::new(cwd.trim_end()),
+        fs::canonicalize(dir.path()).unwrap()
+    );
+}
+
+#[test]
+fn the_output_of_a_check_is_read_while_it_runs() {
+    // Two hundred thousand bytes on each stream fill a pipe many times over; a program that read
+    // the streams after the end of the check would wait for ever.
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\nyes x | head -c 200000\necho\nyes y | head -c 200000 >&2\necho \"D3 passes: x\"\n",
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", report.lines.len());
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "D7 passes: d3 0, d4 0, d5 0, d6 0"
+    );
+}
+
+#[test]
+fn a_check_that_does_not_end_within_the_limit_is_unmeasured() {
+    // The first check is the one that does not end, so that no stand-in has to start within the
+    // limit when the machine is busy.
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho d3 >> ran.log\nsleep 30\necho \"D3 passes: x\"\n",
+    );
+    let started = Instant::now();
+    let report = d7::run(dir.path(), &limit(1));
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines[report.lines.len() - 3..],
+        [
+            "d5 not run",
+            "d6 not run",
+            "unmeasured: checks/d3 did not end within 1 seconds"
+        ]
+    );
+    assert_eq!(report.lines[0], "d4 not run");
+    assert_eq!(ran(dir.path()), ["d3"]);
+}
+
+#[test]
+fn a_process_that_a_check_leaves_holding_its_pipes_is_read_for_the_grace_and_no_longer() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\nsleep 20 &\necho \"D3 passes: x\"\n",
+    );
+    let started = Instant::now();
+    let report = run(dir.path());
+    let took = started.elapsed();
+    assert_eq!(report.exit_code, 0, "{:?}", report.lines);
+    // Without the grace the run would wait for the 20 seconds of the process that was left.
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    assert_eq!(report.lines[0], "d3 | D3 passes: x");
+}
+
+#[test]
+fn the_time_limit_is_an_hour_by_default() {
+    assert_eq!(DEFAULT_TIME_LIMIT_SECONDS, 3600);
+    assert_eq!(Options::default().time_limit, Duration::from_secs(3600));
+}
+
+// The program `d7`, started as a file of its own.
+
+fn program() -> &'static Path {
+    static COPY: OnceLock<PathBuf> = OnceLock::new();
+    COPY.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("d7-program");
+        fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("d7");
+        // A file that is written over in place keeps the signature that the system read when it
+        // last started it, and the system ends the next start of it. A new file has none.
+        let _ = fs::remove_file(&copy);
+        fs::copy(env!("CARGO_BIN_EXE_d7"), &copy).unwrap();
+        copy
+    })
+}
+
+fn start(root: &Path, args: &[&str]) -> Output {
+    Command::new(program())
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn lines(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_date_line(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    bytes.len() == 20
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b'T'
+        && bytes[13] == b':'
+        && bytes[16] == b':'
+        && bytes[19] == b'Z'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| matches!(i, 4 | 7 | 10 | 13 | 16 | 19) || b.is_ascii_digit())
+}
+
+#[test]
+fn the_program_prints_the_date_first_and_exits_0_on_a_pass() {
+    let dir = scratch();
+    let output = start(dir.path(), &[]);
+    let lines = lines(&output);
+    assert_eq!(output.status.code(), Some(0), "{lines:?}");
+    assert!(is_date_line(&lines[0]), "{lines:?}");
+    assert_eq!(lines[1], "d3 | D3 passes: stand-in");
+    assert_eq!(lines.last().unwrap(), "D7 passes: d3 0, d4 0, d5 0, d6 0");
+    assert_eq!(ran(dir.path()), ["d3", "d4", "d5", "d6"]);
+}
+
+#[test]
+fn the_program_reads_the_root_of_the_option_and_not_the_current_directory() {
+    let dir = scratch();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let output = start(elsewhere.path(), &["--root", dir.path().to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{:?}", lines(&output));
+    assert_eq!(ran(dir.path()), ["d3", "d4", "d5", "d6"]);
+    assert_eq!(ran(elsewhere.path()), Vec::<String>::new());
+}
+
+#[test]
+fn the_program_exits_1_when_a_check_fails_and_2_when_one_cannot_measure() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d6",
+        "#!/bin/sh\necho \"D6 fails: planted\"\nexit 1\n",
+    );
+    let output = start(dir.path(), &[]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", lines(&output));
+    assert_eq!(
+        lines(&output).last().unwrap(),
+        "D7 fails: checks/d6 exited 1"
+    );
+    write_check(dir.path(), "d6", "#!/bin/sh\nexit 2\n");
+    let output = start(dir.path(), &[]);
+    assert_eq!(output.status.code(), Some(2), "{:?}", lines(&output));
+    assert_eq!(
+        lines(&output).last().unwrap(),
+        "unmeasured: checks/d6 exited 2, which could not measure"
+    );
+}
+
+#[test]
+fn the_program_takes_the_time_limit_in_whole_seconds() {
+    let dir = scratch();
+    write_check(dir.path(), "d3", "#!/bin/sh\nsleep 30\n");
+    let started = Instant::now();
+    let output = start(dir.path(), &["--time-limit", "1"]);
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(output.status.code(), Some(2), "{:?}", lines(&output));
+    assert_eq!(
+        lines(&output).last().unwrap(),
+        "unmeasured: checks/d3 did not end within 1 seconds"
+    );
+}
+
+#[test]
+fn a_bad_argument_is_unmeasured_exit_2_with_the_date_line_first_and_nothing_run() {
+    let dir = scratch();
+    let cases: [(&[&str], &str); 7] = [
+        (&["--root"], "unmeasured: --root needs a directory"),
+        (
+            &["--time-limit"],
+            "unmeasured: --time-limit needs a number of seconds",
+        ),
+        (
+            &["--time-limit", "0"],
+            "unmeasured: --time-limit needs a whole number of seconds, 1 or more",
+        ),
+        (
+            &["--time-limit", "abc"],
+            "unmeasured: --time-limit needs a whole number of seconds, 1 or more",
+        ),
+        (
+            &["--time-limit", "-5"],
+            "unmeasured: --time-limit needs a whole number of seconds, 1 or more",
+        ),
+        (
+            &["--time-limit", "1.5"],
+            "unmeasured: --time-limit needs a whole number of seconds, 1 or more",
+        ),
+        (
+            &["--other"],
+            "unmeasured: an argument is not one of the options, which are --root <dir> and --time-limit <seconds>",
+        ),
+    ];
+    for (args, last) in cases {
+        let output = start(dir.path(), args);
+        let lines = lines(&output);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {lines:?}");
+        assert_eq!(lines.len(), 2, "{args:?}: {lines:?}");
+        assert!(is_date_line(&lines[0]), "{args:?}: {lines:?}");
+        assert_eq!(lines[1], last, "{args:?}");
+    }
+    assert_eq!(ran(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn an_argument_that_holds_a_token_prefix_is_not_printed() {
+    let dir = scratch();
+    let output = start(dir.path(), &["--sk-ant-planted-on-the-command-line"]);
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(!text.contains("sk-ant-"), "{text}");
+    assert!(
+        text.contains("an argument is not one of the options"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_argument_that_is_not_utf_8_is_unmeasured() {
+    let dir = scratch();
+    let output = Command::new(program())
+        .current_dir(dir.path())
+        .arg(std::ffi::OsStr::from_bytes(b"--root\xff"))
+        .output()
+        .unwrap();
+    let lines = lines(&output);
+    assert_eq!(output.status.code(), Some(2), "{lines:?}");
+    assert!(
+        lines[1].starts_with("unmeasured: an argument is not valid UTF-8: "),
+        "{lines:?}"
+    );
+    assert_eq!(ran(dir.path()), Vec::<String>::new());
+}
