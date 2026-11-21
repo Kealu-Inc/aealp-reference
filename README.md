@@ -23,7 +23,7 @@ crates/aealp-check/           library and binary: the validator
 crates/aealp-checks/          one binary per repository check (d2, d3, d4, d5, d6 and d6-install), and the program pins
 crates/aealp-install/         library and binary: the installer of the skill
 crates/aealp-second-check/    binary: a second validator, written apart from the first and held to the same cases by D5; outside the workspace, with its own Cargo.lock
-checks/                       one shell launcher for each of D2 to D5 (D6 install has none), and the data files below
+checks/                       one shell launcher for each of D2 to D6 (`d6-install` has none), and the data files below
 skill/aealp/                  the agent skill, SKILL.md, for Claude Code and Cursor
 trials/prompts/               the three delegation prompts that D6 gives an agent, one file each
 install.sh                    the launcher of the installer
