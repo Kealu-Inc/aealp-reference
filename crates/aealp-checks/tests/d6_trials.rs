@@ -830,6 +830,64 @@ fn a_token_prefix_in_what_claude_printed_exits_1_and_the_output_is_not_printed()
 }
 
 #[test]
+fn a_token_prefix_in_what_the_checker_printed_exits_1_and_the_reason_is_not_printed() {
+    // The checker is asked about the task of each of the three trials of an arm, and one prefix
+    // that it prints in that arm is counted for each. The stand-in judges the other arm as the
+    // real checker does.
+    for (arm, body, reason_withheld) in [
+        ("with", "echo accepted; echo sk-ant-x >&2; exit 0", false),
+        ("without", "echo 'refused: bad sk-ant-x'; exit 1", true),
+        (
+            "without",
+            "echo 'refused: missing X'; echo sk-ant-x >&2; exit 1",
+            false,
+        ),
+        (
+            "without",
+            "echo 'refused: missing X'; echo sk-ant-x; exit 1",
+            false,
+        ),
+    ] {
+        let mut case = Case::new();
+        let fake = case.stand_in.dir.path().join("checker");
+        write(
+            &fake,
+            &format!(
+                "#!/bin/sh\nif [ -d .claude/skills/aealp ]; then arm=with; else arm=without; fi\nif [ \"$arm\" = {arm} ]; then {body}; fi\nif [ \"$arm\" = with ]; then echo accepted; exit 0; fi\necho 'refused: missing X'\nexit 1\n"
+            ),
+            0o755,
+        );
+        case.args = vec!["--checker".into(), fake.to_str().unwrap().into()];
+        let run = case.run();
+        let label = format!("{arm} {body}");
+        assert_eq!(run.code, 1, "{label}: {}", run.report());
+        let lines = run.verdicts();
+        assert_eq!(
+            lines[lines.len() - 2..],
+            [
+                "token prefix count: 3",
+                "D6 fails: the output of a trial holds a token prefix"
+            ],
+            "{label}: {}",
+            run.report()
+        );
+        assert!(
+            !run.text.contains("sk-ant-") && !run.stderr.contains("sk-ant-"),
+            "{label}: {}",
+            run.report()
+        );
+        assert!(!run.text.contains("D6 passes"), "{label}");
+        let withheld = "trial without the skill 1 of 3: refused: the reason is not printed, it holds a token prefix";
+        assert_eq!(
+            lines.iter().any(|line| line == withheld),
+            reason_withheld,
+            "{label}: {}",
+            run.report()
+        );
+    }
+}
+
+#[test]
 fn a_file_of_a_trial_folder_that_cannot_be_read_is_unmeasured() {
     // A process that may read any file reads this one too, and the fault does nothing.
     let root = Command::new("id").arg("-u").output().unwrap();
@@ -1270,6 +1328,26 @@ fn a_skill_that_install_sh_does_not_write_for_the_trials_is_unmeasured_and_no_tr
     }
     let case = Case::new().env("STUB_FAULT_SKILL", "link");
     assert!(case.run().last().contains("neither a file nor a directory"));
+}
+
+#[test]
+fn a_skill_that_cannot_be_read_is_reported_before_prompts_that_cannot_be_read() {
+    // The run stops at the first step that does not hold, and the skill is a step before the
+    // prompts.
+    let case = Case::new().env("STUB_FAULT_SKILL", "exit-code");
+    fs::remove_file(
+        case.root
+            .path()
+            .join("trials/prompts/03-pallet-label-template.txt"),
+    )
+    .unwrap();
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "unmeasured: install.sh did not exit 0 for the skill of the trials: it exited 3"
+    );
+    assert_eq!(case.stand_in.calls().len(), 1);
 }
 
 #[test]

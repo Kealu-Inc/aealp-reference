@@ -679,6 +679,11 @@ fn fails_line(n: u32, reason: &str) -> String {
     escape_controls(&format!("D6 install step {n} fails: {reason}"))
 }
 
+/// The number of steps, the first included. The steps after the first are the array of
+/// [`measure`], whose length is this number less one, so that a step added there does not compile
+/// until this number says so, and the pass line of D6 counts the steps from it.
+pub const STEPS: usize = 4;
+
 /// A step after the first: its number and what runs it.
 type Step<'a> = (u32, &'a dyn Fn() -> Result<String, Outcome>);
 
@@ -711,7 +716,7 @@ fn measure(root: &Path, lines: &mut Vec<String>) -> u8 {
         }
         Err(outcome) => return stop(1, outcome, lines),
     };
-    let steps: [Step; 3] = [
+    let steps: [Step; STEPS - 1] = [
         (2, &|| step2(&setup, &installed)),
         (3, &|| step3(&setup, &installed)),
         (4, &|| step4(&setup)),
