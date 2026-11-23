@@ -196,7 +196,7 @@ examples/<exchange>/accepted/ records the checker accepts
 examples/<exchange>/refused/  records the checker refuses, one for each required item
 examples/<exchange>/changed/  accepted records with one item replaced or added
 crates/aealp-check/           the checker: a library and a command
-crates/aealp-second-check/    the second checker, written apart from the first
+crates/aealp-second-check/    the second checker, written apart from the first; outside the workspace, with its own Cargo.lock
 crates/aealp-install/         the installer of the skill
 crates/aealp-checks/          the programs that check this repository against its examples
 checks/                       launchers for those programs, and their data files
