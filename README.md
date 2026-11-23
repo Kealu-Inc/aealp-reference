@@ -4,19 +4,26 @@ A reference implementation of the Agentic Engineering Assurance Layer Protocol (
 
 [AEALP](https://aealp.org) is "a proposed open protocol for carrying engineering policies and execution evidence across AI agents, tools and vendors." Its first version concerns information exchange: what a task must say, what a report must show, and what travels when one agent hands work to another. This repository turns that information into schemas, a command you can run and a skill that teaches an agent to write the records.
 
-The checker enforces what a record must say. How the work gets done stays with you: the checker takes no position on it.
+The checker looks at what a record says. It takes no position on how the work was done.
 
 ## What is in the repository
 
 - **Record formats.** One JSON Schema for each of the three exchanges, in `schemas/`.
 - **A checker.** `aealp-check` reads one record. It prints `accepted`, or one line for each item the protocol requires that the record leaves out.
-- **A second checker, written apart from the first.** It gives the same verdict as the first on every example, so the record formats do not depend on one program's reading of them.
-- **A skill for agents** such as Claude Code and Cursor, with an installer. It teaches an agent how to write the records that the checker accepts.
+- **A second checker, written apart from the first.** It gives the same verdict as the first on all 239 examples.
+- **A skill for agents** such as Claude Code and Cursor, with an installer. It names the fields of each record and the command that checks one.
 - **Examples.** Records that are accepted, records that are refused, and, for each item the protocol requires, a record that lacks exactly that item.
 
 ## Try it
 
-You need a Rust toolchain; the workspace declares 1.88 as its minimum. From a clone of the repository:
+You need a Rust toolchain, which [rustup.rs](https://rustup.rs) installs; the workspace declares 1.88 as its minimum. Clone the repository, and run these from its root. The first run builds the checker, so it takes longer than the later ones.
+
+```
+git clone https://github.com/Kealu-Inc/aealp-reference.git
+cd aealp-reference
+```
+
+Then check three records:
 
 ```
 $ cargo run -q -p aealp-check -- --exchange a examples/exchange-a/accepted/task-original.json
@@ -29,7 +36,7 @@ $ cargo run -q -p aealp-check -- --exchange b examples/exchange-b/changed/follow
 refused: missing B5 status for each requirement
 ```
 
-The last record is a report that says only that the policy was followed, in place of its statuses. The checker refuses it: a report gives a result for each requirement, who assigned it and on what basis.
+The names in the refusals come from aealp.org. `A2` is item 2 of exchange A, the task ID. `B5` is item 5 of exchange B, the status for each requirement. The last record is a report that says only that the policy was followed, in place of its statuses. The checker refuses it: a report lists its statuses, each with who assigned it and on what basis.
 
 ## The three exchanges
 
@@ -39,12 +46,12 @@ AEALP describes three exchanges. The reference checks one record of each.
 - **B, the work product with its Evidence Record** (section 06). The report says what was done against each requirement, who assigned each status and on what basis, how the work was performed, and which exceptions and limitations apply. aealp.org says the executing agent "records limitations, failed checks and unsupported requirements rather than reducing the result to a generic success message".
 - **C, a handoff** (sections 04 and 08). When work moves to another agent, the relevant policy and evidence travel with it, and each inherited obligation carries its origin.
 
-## What the checker enforces
+## What the checker refuses
 
 The checker refuses a record that leaves out an item the protocol requires, and it names the missing item. It does not ask how the agent did the work.
 
 - A task names its policy with a version reference, states each requirement on its own, says what the recipient may change and says what evidence it expects.
-- A report gives a status for each requirement, which is `met`, `not_met`, `not_evaluated` or `unsupported`, with who assigned it and on what basis. It names the artifacts it read and wrote, the method, the timestamps and the exceptions and limitations. "Followed" alone is refused.
+- A report lists its statuses, each `met`, `not_met`, `not_evaluated` or `unsupported`, with who assigned it and on what basis. It names the artifacts it read and wrote, the method, the timestamps and the exceptions and limitations. "Followed" alone is refused.
 - A handoff carries the policy of the child task, the prior evidence and the origin of each obligation it passes on.
 
 ## The records
@@ -168,14 +175,14 @@ aealp.org lists the minimum information of each exchange and gives no schema. Wh
 | `policy_authority.capacity` as `owner` or `authorized_delegator` | Item 3 reads "Policy owner or authorized delegator". A record says which of the two the party is. |
 | The names `started_at`, `completed_at` and `issued_at` | Item 7 reads "Timestamps" and names none. These say when the work began and ended and when the record was issued. |
 | All three timestamps `started_at`, `completed_at` and `issued_at` required | Item 7 reads "Timestamps" and does not say which. A record that omits one leaves out when the work began, when it ended or when the record was issued. |
-| `requirement_statuses[].assigned_by` and `requirement_statuses[].basis` required | The site says in one sentence, "Every status names who assigned it and on what basis.", under the heading "Illustrative statuses" and after its list of minimum information. That list has nine entries and names neither field, so this repository counts them as chosen items and not as site items. |
+| `requirement_statuses[].assigned_by` and `requirement_statuses[].basis` required | The site says in one sentence, "Every status names who assigned it and on what basis.", under the heading "Illustrative statuses" and after its list of minimum information. That list has nine entries and names neither field, so they are listed here as choices and not as items of the site. |
 | The status values `met`, `not_met`, `not_evaluated` and `unsupported` as the closed set | The site lists them under "Illustrative statuses" and labels them illustrative. A status needs a fixed set to be checked. |
 | `protocol_version` fixed to the string `0.1` in A | The schemas read version 0.1. A record of another version is refused. In B the field is optional. |
 | The field names of the requirement attributes: `text`, `scope`, `mandatory`, `reference`, `verification` | The site names the attributes in a sentence and no fields. |
 | `requirements[].text` and `requirements[].reference` both required | The site's "instruction or policy reference" is one item. This repository splits it into `text`, the instruction, and `reference`, the reference, and requires both. |
 | `expected_evidence[].description` required | Item 7 reads "Expected evidence". An entry that describes nothing says nothing, so each entry has a `description`. |
 | `enforcement` with `kind` and `control` | It models one sentence of section 05 as a field. |
-| The names that the validator prints for the fields that the site does not state, such as `A4 delegated scope: what the recipient may change` | The site names its items and no fields. A refusal says which item is missing or wrong, and a field that the site does not state has to be named in the same way. |
+| The names that the checker prints for the fields that the site does not state, such as `A4 delegated scope: what the recipient may change` | The site names its items and no fields. A refusal says which item is missing or wrong, and a field that the site does not state has to be named in the same way. |
 | `requirements[].origin` required on every requirement in C | The site says each obligation has its origin (section 08). It does not say that a requirement carries an `origin` object. A record of C has one on every requirement, so that a comparison with the parent can read it. |
 | `origin.policy_id` and `origin.immutable_ref` required in C | The site says each obligation has its origin and does not say what an origin consists of. The diagram writes a policy and a version. |
 | Lengths and formats: identifiers without whitespace, texts that are not blank, RFC 3339 timestamps, at least one entry in `requirements`, `expected_evidence`, `requirement_statuses`, `delegated_scope.may_change` and `lineage.prior_evidence_refs` | A field that is present says something. |
