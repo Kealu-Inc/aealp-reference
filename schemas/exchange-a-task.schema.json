@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:aealp-reference:schema:exchange-a-task",
   "title": "Exchange A: task plus Policy Package",
-  "description": "This repository's reading of the minimum information of Exchange A in AEALP 0.1 (https://aealp.org/specification, section 05). It is not a statement of conformance to AEALP. The site gives no schema; the field names are this repository's. The requirements of this schema that the site does not state are listed in the README under \"Chosen by this repository\".",
+  "description": "This repository's reading of the minimum information of Exchange A in AEALP 0.1 (https://aealp.org/specification, section 05). It is not a statement of conformance to AEALP. The site gives no schema; the field names are this repository's. The requirements of this schema that the site does not state are listed in the README under \"Where the protocol is silent\".",
   "type": "object",
   "required": [
     "protocol_version",

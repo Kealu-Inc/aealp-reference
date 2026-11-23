@@ -1,6 +1,6 @@
 [package]
 name = "aealp-checks"
-description = "Repository checks of a checker for records of the AEALP exchanges (version 0.1, Proposed), one binary per check"
+description = "Programs that check this repository against its examples: one binary per check"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

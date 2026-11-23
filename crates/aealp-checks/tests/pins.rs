@@ -449,7 +449,7 @@ fn the_report_names_each_case_with_the_classes_it_pins_and_each_class_that_nothi
     );
     assert!(lines
         .iter()
-        .any(|line| line.starts_with("unpinned C:/type: Equivalent mutant")));
+        .any(|line| line.starts_with("unpinned C:/type: Equivalent:")));
     // A case of exchange B is named too, with the classes that it pins.
     assert!(
         lines.iter().any(|line| line
