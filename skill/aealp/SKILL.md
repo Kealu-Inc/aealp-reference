@@ -212,7 +212,7 @@ The record of C is the Policy Package of the child task, inline, so every field 
 - `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` or both.
 - Each entry of `requirements[]` has an `origin`, with `policy_id` and `immutable_ref` required, and `task_id` and `requirement_id` optional. They name the policy the obligation comes from, its version, and the task and requirement that stated it.
 
-The CARRY rule, from section 08 of the site:
+The rule of section 08 of the site:
 
 - The child carries the parent obligations that apply to it, each with its origin.
 - The child cannot weaken a parent obligation.
@@ -309,7 +309,7 @@ When you hand work on:
 - Set `delegated_scope.may_change` to what the child may change, and name nothing that the parent's `may_change` does not name.
 - Set `lineage.parent_task_ref` to the parent task and `lineage.prior_evidence_refs[]` to the evidence you pass on. The checker needs at least one of the two.
 
-The checker sees one record. It does not compare the child's record with the parent's, so that the child keeps the parent obligations and holds no more authority than the parent is for the agent and its reviewer to establish.
+The checker sees one record. It does not compare the child's record with the parent's. The agent and its reviewer have to establish that the child keeps the parent obligations and holds no more authority than the parent.
 
 ## Write and check a record
 
