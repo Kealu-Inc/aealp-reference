@@ -1,13 +1,12 @@
 //! The exact lines and codes of `aealp-check` where a looser test of `cli.rs` or `validate.rs`
 //! reads a prefix, an exit code or a list of the examples: the reason of a timestamp that fails the
-//! pattern and of one that fails the format, the last of two levels, every accepted report at the
-//! lighter level, and a checker without the schema of the lighter level.
+//! pattern and of one that fails the format, and the lines that no text of a record can forge.
 
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use aealp_check::{Checker, Exchange, Level, ViolationKind};
+use aealp_check::{Checker, Exchange, ViolationKind};
 use serde_json::{json, Value};
 
 mod common;
@@ -84,7 +83,7 @@ fn no_text_of_a_record_reaches_a_line_that_the_command_prints() {
         with_every_string(&mut record, text);
         let violations = Checker::embedded()
             .unwrap()
-            .validate_at(exchange, Level::Detailed, &record)
+            .validate(exchange, &record)
             .unwrap_err();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("record.json");
@@ -102,99 +101,6 @@ fn no_text_of_a_record_reaches_a_line_that_the_command_prints() {
             "{example}: {printed:?}"
         );
     }
-}
-
-#[test]
-fn of_two_levels_the_last_is_the_one_that_judges_and_either_order_gives_its_line() {
-    let file = repo().join("examples/exchange-b/light/accepted/report-followed.json");
-    let output = run(
-        &["--exchange", "b", "--level", "detailed", "--level", "light"],
-        &file,
-    );
-    assert_eq!(stdout(&output), "accepted\n");
-    assert_eq!(output.status.code(), Some(0));
-    let output = run(
-        &["--exchange", "b", "--level", "light", "--level", "detailed"],
-        &file,
-    );
-    assert_eq!(
-        stdout(&output),
-        "refused: missing B5 status for each requirement\n"
-    );
-    assert_eq!(output.status.code(), Some(1));
-}
-
-#[test]
-fn every_accepted_report_of_the_examples_is_accepted_at_the_lighter_level() {
-    let dir = repo().join("examples/exchange-b/accepted");
-    let mut names: Vec<String> = fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".json"))
-        .collect();
-    names.sort();
-    assert!(!names.is_empty());
-    let checker = Checker::embedded().unwrap();
-    for name in names {
-        let record = read_json(&dir.join(&name));
-        assert_eq!(
-            checker.validate_at(Exchange::B, Level::Light, &record),
-            Ok(()),
-            "{name}"
-        );
-        let output = run(&["--exchange", "b", "--level", "light"], &dir.join(&name));
-        assert_eq!(stdout(&output), "accepted\n", "{name}");
-    }
-}
-
-#[test]
-fn a_checker_without_the_lighter_schema_judges_tasks_and_handoffs_at_the_lighter_level_as_at_the_detailed_one(
-) {
-    let checker = Checker::from_dir(&repo().join("schemas")).unwrap();
-    for (exchange, dir, accepted, refused) in [
-        (
-            Exchange::A,
-            "exchange-a",
-            "task-original.json",
-            "missing-task-id.json",
-        ),
-        (
-            Exchange::C,
-            "exchange-c",
-            "handoff-derived.json",
-            "missing-task-id.json",
-        ),
-    ] {
-        let base = repo().join("examples").join(dir);
-        let record = read_json(&base.join("accepted").join(accepted));
-        assert_eq!(
-            checker.validate_at(exchange, Level::Light, &record),
-            Ok(()),
-            "{dir}"
-        );
-        let record = read_json(&base.join("refused").join(refused));
-        let at_light = checker.validate_at(exchange, Level::Light, &record);
-        assert_eq!(
-            at_light,
-            checker.validate_at(exchange, Level::Detailed, &record),
-            "{dir}"
-        );
-        let violations = at_light.unwrap_err();
-        assert_eq!(violations.len(), 1, "{dir}");
-        assert_eq!(violations[0].kind, ViolationKind::Missing, "{dir}");
-        assert_eq!(violations[0].pointer, "/task_id", "{dir}");
-    }
-    // A report at the lighter level is the one that it cannot judge.
-    let record = read_json(&repo().join("examples/exchange-b/accepted/report-minimal.json"));
-    let violations = checker
-        .validate_at(Exchange::B, Level::Light, &record)
-        .unwrap_err();
-    assert_eq!(violations.len(), 1);
-    assert_eq!(violations[0].kind, ViolationKind::Schema);
-    assert_eq!(
-        violations[0].reason,
-        "the checker holds no schema for the lighter level"
-    );
 }
 
 #[test]
@@ -218,14 +124,4 @@ fn a_type_that_is_a_list_of_names_is_told_as_the_names_joined_by_or() {
     assert_eq!(violations[0].pointer, "/task_id");
     assert_eq!(violations[0].kind, ViolationKind::Invalid);
     assert_eq!(violations[0].reason, "expected null or string");
-}
-
-#[test]
-fn both_levels_are_listed_with_the_default_first_and_named_as_the_command_line_names_them() {
-    assert_eq!(Level::ALL, [Level::Detailed, Level::Light]);
-    assert_eq!(Level::default(), Level::Detailed);
-    for level in Level::ALL {
-        assert_eq!(Level::parse(level.name()), Some(level));
-    }
-    assert_eq!(Level::parse("Light"), None);
 }

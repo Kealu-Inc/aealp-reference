@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/protocol_version",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B protocol version",
-  "reason": "expected the value \"0.1\""
-}

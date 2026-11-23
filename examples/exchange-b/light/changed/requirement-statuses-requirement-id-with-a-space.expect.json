@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/requirement_statuses/0/requirement_id",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B5 status for each requirement: requirement ID",
-  "reason": "does not match the pattern ^\\S+$"
-}

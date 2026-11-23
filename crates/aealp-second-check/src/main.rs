@@ -52,8 +52,7 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<Finished, String> {
         .map_err(|problem| format!("The file {shown} cannot be read: {problem}."))?;
     let record: Value = serde_json::from_slice(&bytes)
         .map_err(|problem| format!("The file {shown} is not JSON: {problem}."))?;
-    let verdict = check::judge(&record, request.exchange, request.level)
-        .map_err(|problem| problem.to_string())?;
+    let verdict = check::judge(&record, request.exchange).map_err(|problem| problem.to_string())?;
     Ok(match verdict {
         Verdict::Accepted => Finished {
             text: "accepted\n".to_string(),

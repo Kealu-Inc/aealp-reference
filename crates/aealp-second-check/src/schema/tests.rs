@@ -19,7 +19,7 @@ fn error_of(schema: Value) -> String {
 }
 
 #[test]
-fn the_four_built_in_schemas_compile_together() {
+fn the_three_built_in_schemas_compile_together() {
     let registry = Registry::compile(&SCHEMA_SOURCES);
     assert!(
         registry.is_ok(),

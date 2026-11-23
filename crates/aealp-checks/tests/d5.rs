@@ -250,7 +250,7 @@ fn pass_line() -> String {
     pass_line_without(0)
 }
 
-/// The pass line of D5 for the corpus with `less` cases fewer at the detailed level than D4 counts.
+/// The pass line of D5 for the corpus with `less` report cases fewer than D4 counts.
 fn pass_line_without(less: usize) -> String {
     let _in_use = checker_in_use();
     let first = Cli::Path(real_cli());
@@ -268,10 +268,10 @@ fn pass_line_without(less: usize) -> String {
         digits.parse().unwrap()
     };
     let (tasks, handoffs) = (number(&d3, "tasks "), number(&d3, "handoffs "));
-    let (light, detailed) = (number(&d4, "light "), number(&d4, "detailed ") - less);
+    let reports = number(&d4, "reports ") - less;
     format!(
-        "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports at the lighter level {light}, reports at the detailed level {detailed}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
-        tasks + handoffs + light + detailed
+        "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports {reports}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
+        tasks + handoffs + reports
     )
 }
 
@@ -377,15 +377,16 @@ fn a_stray_entry_of_examples_or_of_an_exchange_directory_is_an_unexpected_entry(
 }
 
 #[test]
-fn d5_does_not_run_the_pair_of_d4_so_a_missing_expect_file_is_one_case_less_and_no_failure() {
-    // The expect file of the bare-followed report says what the checker prints for it at the
-    // detailed level. Without it D4 fails, for the pair, and D5 reads one case less.
+fn d5_does_not_run_the_pair_of_d4_so_a_missing_bare_followed_case_is_one_case_less() {
+    // The bare-followed report is a changed case, and its expect file says what the checker prints
+    // for it. Without the case D4 fails, for the pair, and D5 reads one case less.
     let dir = scratch();
-    fs::remove_file(
-        dir.path()
-            .join("examples/exchange-b/light/accepted/report-followed.expect.json"),
-    )
-    .unwrap();
+    for name in [
+        "followed-instead-of-statuses.json",
+        "followed-instead-of-statuses.expect.json",
+    ] {
+        fs::remove_file(dir.path().join("examples/exchange-b/changed").join(name)).unwrap();
+    }
     let run = run_prebuilt(dir.path());
     assert_eq!(run.code, 0, "{}", run.text());
     assert_eq!(run.lines, [pass_line_without(1)], "{}", run.text());
@@ -395,7 +396,9 @@ fn d5_does_not_run_the_pair_of_d4_so_a_missing_expect_file_is_one_case_less_and_
 fn the_count_of_the_cases_is_that_of_d3_and_d4() {
     let line = pass_line();
     assert!(
-        line.starts_with("D5 passes: 328 cases (tasks 88, handoffs 67, reports at the lighter level 89, reports at the detailed level 84), 0 differences, "),
+        line.starts_with(
+            "D5 passes: 239 cases (tasks 88, handoffs 67, reports 84), 0 differences, "
+        ),
         "{line}"
     );
 }
@@ -2925,11 +2928,8 @@ fn with_fault(snippet: &str) -> tempfile::TempDir {
     dir
 }
 
-fn on_file(file: &str, level: Option<&str>, then: &str) -> String {
-    let level = level.map_or(String::new(), |level| {
-        format!("args.iter().any(|a| a == \"{level}\") && ")
-    });
-    format!("if {level}args.last().is_some_and(|f| f.ends_with(\"/{file}\")) {{ {then} }}")
+fn on_file(file: &str, then: &str) -> String {
+    format!("if args.last().is_some_and(|f| f.ends_with(\"/{file}\")) {{ {then} }}")
 }
 
 const WRONG_LINE: &str = "println!(\"refused: missing X1 something\"); return ExitCode::from(1);";
@@ -2937,7 +2937,7 @@ const WRONG_LINE: &str = "println!(\"refused: missing X1 something\"); return Ex
 #[test]
 fn a_second_program_that_prints_a_wrong_line_on_a_case_of_a_fails_and_names_the_case() {
     let file = "examples/exchange-a/accepted/task-original.json";
-    let dir = with_fault(&on_file(file, None, WRONG_LINE));
+    let dir = with_fault(&on_file(file, WRONG_LINE));
     let run = run_built(dir.path());
     assert_fails_with(
         &run,
@@ -2950,7 +2950,6 @@ fn a_second_program_that_prints_a_wrong_line_on_a_case_of_c_fails_and_names_the_
     let file = "examples/exchange-c/refused/missing-task-id.json";
     let dir = with_fault(&on_file(
         file,
-        None,
         "println!(\"accepted\"); return ExitCode::from(0);",
     ));
     let run = run_built(dir.path());
@@ -2961,24 +2960,13 @@ fn a_second_program_that_prints_a_wrong_line_on_a_case_of_c_fails_and_names_the_
 }
 
 #[test]
-fn a_second_program_that_is_wrong_at_the_lighter_level_only_fails_and_names_the_level() {
+fn a_second_program_that_is_wrong_on_a_report_fails_and_names_the_case() {
     let file = "examples/exchange-b/accepted/report-detailed.json";
-    let dir = with_fault(&on_file(file, Some("light"), WRONG_LINE));
+    let dir = with_fault(&on_file(file, WRONG_LINE));
     let run = run_built(dir.path());
     assert_fails_with(
         &run,
-        r#"D5 fails: case examples/exchange-b/accepted/report-detailed.json at the light level: expected exit 0 and output "accepted\n", the first program got exit 0 and output "accepted\n", the second program got exit 1 and output "refused: missing X1 something\n""#,
-    );
-}
-
-#[test]
-fn a_second_program_that_is_wrong_at_the_detailed_level_only_fails_and_names_the_level() {
-    let file = "examples/exchange-b/accepted/report-detailed.json";
-    let dir = with_fault(&on_file(file, Some("detailed"), WRONG_LINE));
-    let run = run_built(dir.path());
-    assert_fails_with(
-        &run,
-        r#"D5 fails: case examples/exchange-b/accepted/report-detailed.json at the detailed level: expected exit 0 and output "accepted\n", the first program got exit 0 and output "accepted\n", the second program got exit 1 and output "refused: missing X1 something\n""#,
+        r#"D5 fails: case examples/exchange-b/accepted/report-detailed.json: expected exit 0 and output "accepted\n", the first program got exit 0 and output "accepted\n", the second program got exit 1 and output "refused: missing X1 something\n""#,
     );
 }
 
@@ -2987,7 +2975,6 @@ fn a_second_program_that_exits_1_where_the_case_expects_0_fails() {
     let file = "examples/exchange-a/accepted/task-derived.json";
     let dir = with_fault(&on_file(
         file,
-        None,
         "println!(\"accepted\"); return ExitCode::from(1);",
     ));
     let run = run_built(dir.path());
@@ -3000,7 +2987,7 @@ fn a_second_program_that_exits_1_where_the_case_expects_0_fails() {
 #[test]
 fn a_second_program_that_writes_to_standard_error_fails() {
     let file = "examples/exchange-a/accepted/task-derived.json";
-    let dir = with_fault(&on_file(file, None, "eprintln!(\"noise\");"));
+    let dir = with_fault(&on_file(file, "eprintln!(\"noise\");"));
     let run = run_built(dir.path());
     assert_fails_with(
         &run,
@@ -3011,7 +2998,7 @@ fn a_second_program_that_writes_to_standard_error_fails() {
 #[test]
 fn a_second_program_that_is_killed_by_a_signal_fails_and_says_it_has_no_exit_code() {
     let file = "examples/exchange-a/accepted/task-derived.json";
-    let dir = with_fault(&on_file(file, None, "std::process::abort();"));
+    let dir = with_fault(&on_file(file, "std::process::abort();"));
     let run = run_built(dir.path());
     assert_fails_with(
         &run,
@@ -3023,12 +3010,10 @@ fn a_second_program_that_is_killed_by_a_signal_fails_and_says_it_has_no_exit_cod
 fn a_second_program_that_is_wrong_on_two_cases_fails_once_for_each() {
     let a = on_file(
         "examples/exchange-a/accepted/task-original.json",
-        None,
         WRONG_LINE,
     );
     let c = on_file(
         "examples/exchange-c/accepted/handoff-derived.json",
-        None,
         WRONG_LINE,
     );
     let dir = with_fault(&format!("{a}\n    {c}"));
@@ -3301,7 +3286,7 @@ fn a_required_item_without_a_refusal_case_fails_in_each_exchange() {
     let dir = scratch();
     for file in [
         "examples/exchange-a/refused/missing-task-id",
-        "examples/exchange-b/light/refused/missing-method",
+        "examples/exchange-b/refused/missing-method",
     ] {
         for suffix in [".json", ".expect.json"] {
             fs::remove_file(dir.path().join(format!("{file}{suffix}"))).unwrap();
@@ -3313,7 +3298,7 @@ fn a_required_item_without_a_refusal_case_fails_in_each_exchange() {
         run.fails(),
         [
             "D5 fails: no refusal case for /task_id (A2 task ID) in exchange A",
-            "D5 fails: no refusal case for /method (B6 method) in exchange B at the light level",
+            "D5 fails: no refusal case for /method (B6 method) in exchange B",
         ],
         "{}",
         run.text()
@@ -3321,7 +3306,7 @@ fn a_required_item_without_a_refusal_case_fails_in_each_exchange() {
 }
 
 #[test]
-fn an_accepted_report_that_is_not_json_fails_once_for_both_levels() {
+fn an_accepted_report_that_is_not_json_fails_once() {
     let dir = scratch();
     fs::write(
         dir.path()
@@ -3367,7 +3352,6 @@ fn a_bad_argument_to_the_program_is_unmeasured() {
         vec!["--second"],
         vec!["--second-bin"],
         vec!["somewhere"],
-        vec!["--level", "light"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_d5"))
             .args(&args)

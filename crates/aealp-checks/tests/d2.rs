@@ -21,11 +21,9 @@ fn text(report: &Report) -> String {
     report.lines.join("\n")
 }
 
-/// D2 reads `accepted/` and `refused/` of each exchange at the detailed level, and nothing of the
-/// lighter level of a report: not `examples/exchange-b/light/`, not `changed/`, and not the schema
-/// of the lighter level. D4 reads those.
+/// D2 reads `accepted/` and `refused/` of each exchange, and nothing of `changed/`. D4 reads those.
 #[test]
-fn the_lighter_level_and_the_changed_cases_of_a_report_are_not_read() {
+fn the_changed_cases_of_a_report_are_not_read() {
     let baseline = run(&repo());
     assert_eq!(baseline.exit_code, 0, "{}", text(&baseline));
     assert!(
@@ -34,38 +32,19 @@ fn the_lighter_level_and_the_changed_cases_of_a_report_are_not_read() {
         baseline.lines[0]
     );
 
-    // Gone: the directories of the lighter level and of the changed cases, and the lighter schema.
+    // Gone: the directory of the changed cases.
     let dir = scratch();
-    fs::remove_dir_all(dir.path().join("examples/exchange-b/light")).unwrap();
     fs::remove_dir_all(dir.path().join("examples/exchange-b/changed")).unwrap();
-    fs::remove_file(
-        dir.path()
-            .join("schemas/exchange-b-report-light.schema.json"),
-    )
-    .unwrap();
     let report = run(dir.path());
     assert_eq!(report.exit_code, 0, "{}", text(&report));
     assert_eq!(report.lines, baseline.lines);
 
-    // Broken: what is in them is not listed or parsed, so no entry in them is unexpected.
+    // Broken: what is in it is not listed or parsed, so no entry in it is unexpected.
     let dir = scratch();
-    for kind in [
-        "light/accepted",
-        "light/refused",
-        "light/changed",
-        "changed",
-    ] {
-        let path = dir.path().join("examples/exchange-b").join(kind);
-        fs::write(path.join(".DS_Store"), "").unwrap();
-        fs::write(path.join("not-json.json"), "{").unwrap();
-        fs::create_dir(path.join("a-directory")).unwrap();
-    }
-    fs::write(
-        dir.path()
-            .join("schemas/exchange-b-report-light.schema.json"),
-        "{",
-    )
-    .unwrap();
+    let path = dir.path().join("examples/exchange-b/changed");
+    fs::write(path.join(".DS_Store"), "").unwrap();
+    fs::write(path.join("not-json.json"), "{").unwrap();
+    fs::create_dir(path.join("a-directory")).unwrap();
     let report = run(dir.path());
     assert_eq!(report.exit_code, 0, "{}", text(&report));
     assert_eq!(report.lines, baseline.lines);
@@ -699,8 +678,8 @@ fn what_the_recipient_may_change_is_required_by_the_schemas_of_a_and_of_c() {
 }
 
 #[test]
-fn who_assigned_a_status_and_the_basis_are_required_by_the_detailed_schema() {
-    // The detailed schema stops requiring both and the four examples that remove them go with it,
+fn who_assigned_a_status_and_the_basis_are_required_by_the_schema() {
+    // The schema stops requiring both and the four examples that remove them go with it,
     // the two at the second status included.
     let dir = scratch();
     for field in ["assigned_by", "basis"] {
@@ -771,29 +750,6 @@ fn a_chosen_item_that_names_no_required_pointer_fails() {
 }
 
 #[test]
-fn a_chosen_item_that_the_detailed_level_requires_is_demanded_of_the_detailed_schema() {
-    // The flag `detailed` holds at the level that D2 reads. A flag that says every level holds there
-    // too, and D4 reads the other level.
-    let dir = scratch();
-    let path = dir.path().join("checks/chosen-items.json");
-    let mut list = read_json(&path);
-    list["exchanges"]["B"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"item": "B note", "pointer": "/note", "required": "detailed"}));
-    write_json(&path, &list);
-    let report = run(dir.path());
-    assert_eq!(report.exit_code, 1, "{}", text(&report));
-    assert_eq!(
-        report.lines,
-        vec![
-            "D2 fails: chosen item B note (/note) is not required by the exchange B schema"
-                .to_owned()
-        ]
-    );
-}
-
-#[test]
 fn a_missing_or_invalid_chosen_list_is_unmeasured() {
     let path = "checks/chosen-items.json";
     let cases: [Case; 5] = [
@@ -818,7 +774,7 @@ fn a_missing_or_invalid_chosen_list_is_unmeasured() {
             }),
         ),
         (
-            "unmeasured: checks/chosen-items.json is not a valid list of chosen items: entry 0 of exchange A: required must be true or \"detailed\"",
+            "unmeasured: checks/chosen-items.json is not a valid list of chosen items: entry 0 of exchange A: required must be true",
             Box::new(|file| {
                 let mut list = read_json(file);
                 list["exchanges"]["A"][0]["required"] = json!(false);
@@ -1812,7 +1768,7 @@ fn a_name_in_accepted_with_control_characters_is_printed_escaped() {
 /// each holds nothing else. D2 reads the three exchange directories and `examples/`.
 #[test]
 fn a_stray_entry_of_examples_or_of_an_exchange_directory_is_an_unexpected_entry() {
-    for place in &STRAY_PLACES[..4] {
+    for place in &STRAY_PLACES {
         let dir = scratch();
         let planted = plant_strays(dir.path(), place);
         let report = run(dir.path());

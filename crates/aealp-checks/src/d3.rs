@@ -62,16 +62,16 @@
 //! Every name and text that a line holds is written with its control characters escaped, so that a
 //! file name or an output of the binary cannot make a line of its own.
 //!
-//! D4 reads the cases of exchange B at its two levels with the same measurement
-//! ([`measure_corpus`]) and the same comparison ([`compare_cases`]): a [`Corpus`] says which
-//! directories hold the cases of one exchange, and at which level the binary is started on them.
+//! D4 reads the cases of exchange B with the same measurement ([`measure_corpus`]) and the same
+//! comparison ([`compare_cases`]): a [`Corpus`] says which directories hold the cases of one
+//! exchange.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use aealp_check::{Exchange, Level, Names};
+use aealp_check::{Exchange, Names};
 use serde_json::Value;
 
 pub use crate::corpus::Report;
@@ -79,7 +79,7 @@ use crate::corpus::{
     check_examples_directory, check_exchange_directory, list, load, parse_expect, rel, restore,
     Change, Expect, Findings, Kind, Listing, Skipped,
 };
-use crate::required::{required_pointers_at, Error as RequiredError};
+use crate::required::{required_pointers, Error as RequiredError};
 use crate::{escape_controls, escape_name, show_path};
 
 /// The exchanges D3 reads, and the word for the records of each in the pass line.
@@ -162,9 +162,6 @@ impl Expected {
 /// A case, with the path that lines print for it.
 pub(crate) struct Case {
     pub(crate) exchange: Exchange,
-    /// The level that the binary is started with (`--level`), for a report; `None` for the
-    /// exchanges that have one level.
-    pub(crate) level: Option<Level>,
     pub(crate) file: PathBuf,
     pub(crate) shown: String,
     pub(crate) expected: Expected,
@@ -176,57 +173,38 @@ pub(crate) struct Tally {
     pub(crate) refused: usize,
 }
 
-/// The directories that hold the cases of one exchange, at one level.
+/// The directories that hold the cases of one exchange.
 pub(crate) struct Corpus {
     pub(crate) exchange: Exchange,
-    /// The level that the binary is started with, or `None` where the exchange has one.
-    pub(crate) level: Option<Level>,
-    /// What a line calls the corpus: `exchange A`, `exchange B at the light level`.
+    /// What a line calls the corpus: `exchange A`, `exchange B`.
     pub(crate) name: String,
-    /// The directories of accepted cases, each listed as its kind says. A name in two of them is
-    /// a failure, so that a base is named by its file name alone.
-    pub(crate) accepted: Vec<(PathBuf, Kind)>,
+    pub(crate) accepted: PathBuf,
     pub(crate) refused: PathBuf,
     pub(crate) changed: PathBuf,
 }
 
 impl Corpus {
-    /// The corpus of `examples/<exchange>/`, read with no `--level`.
-    fn of_exchange(root: &Path, exchange: Exchange) -> Corpus {
+    /// The corpus of `examples/<exchange>/`.
+    pub(crate) fn of_exchange(root: &Path, exchange: Exchange) -> Corpus {
         let dir = root.join("examples").join(exchange.example_dir());
         Corpus {
             exchange,
-            level: None,
             name: format!("exchange {}", exchange.letter()),
-            accepted: vec![(dir.join("accepted"), Kind::Accepted)],
+            accepted: dir.join("accepted"),
             refused: dir.join("refused"),
             changed: dir.join("changed"),
         }
     }
-
-    /// What a failure line says of a case: its path, and the level when the corpus has one.
-    fn shown(&self, here: &str) -> String {
-        match self.level {
-            None => here.to_owned(),
-            Some(level) => format!("{here} at the {} level", level.name()),
-        }
-    }
 }
 
-/// What `measure_corpus` read of the accepted cases.
+/// What `measure_corpus` read of the accepted and the changed cases.
 pub(crate) struct Measured {
-    /// Each directory of accepted cases with its listing.
-    pub(crate) listings: Vec<(PathBuf, Listing)>,
+    /// The listing of the directory of accepted cases.
+    pub(crate) accepted_listing: Listing,
     /// The accepted cases that could be read, by file name.
     pub(crate) accepted: BTreeMap<String, Value>,
-}
-
-impl Measured {
-    /// The directory `dir` of accepted cases with its listing, or `None` when the corpus has no
-    /// such directory.
-    pub(crate) fn listing_of(&self, dir: &Path) -> Option<&(PathBuf, Listing)> {
-        self.listings.iter().find(|(listed, _)| listed == dir)
-    }
+    /// The listing of the directory of changed cases.
+    pub(crate) changed_listing: Listing,
 }
 
 /// Runs D3 on the repository at `root`, with the binary `cli`.
@@ -385,21 +363,16 @@ pub(crate) fn measure_corpus(
     cases: &mut Vec<Case>,
 ) -> Option<Measured> {
     let Listed {
-        accepted: listings,
+        accepted: accepted_list,
         refused: refused_list,
         changed: changed_list,
     } = list_corpus(root, corpus, found)?;
-    if listings
-        .iter()
-        .all(|(_, listing)| listing.examples.is_empty())
-    {
-        if let Some((dir, _)) = listings.first() {
-            found.failures.push(format!(
-                "{} has no accepted cases ({})",
-                corpus.name,
-                rel(root, dir)
-            ));
-        }
+    if accepted_list.examples.is_empty() {
+        found.failures.push(format!(
+            "{} has no accepted cases ({})",
+            corpus.name,
+            rel(root, &corpus.accepted)
+        ));
     }
     let mut reading = Reading {
         root,
@@ -413,7 +386,7 @@ pub(crate) fn measure_corpus(
         expect_unreadable: false,
         refused_cases: 0,
     };
-    reading.read_accepted(&listings);
+    reading.read_accepted(&accepted_list);
     // The refused cases that D2 reads, and the cases that only D3 and D4 read.
     reading.read_directory(&refused_list, &corpus.refused, false);
     reading.read_directory(&changed_list, &corpus.changed, true);
@@ -426,37 +399,31 @@ pub(crate) fn measure_corpus(
     }
     reading.check_coverage();
     Some(Measured {
-        listings,
+        accepted_listing: accepted_list,
         accepted: reading.accepted,
+        changed_listing: changed_list,
     })
 }
 
 /// The listings of the directories of a corpus.
 struct Listed {
-    /// Each directory of accepted cases with its listing.
-    accepted: Vec<(PathBuf, Listing)>,
+    accepted: Listing,
     refused: Listing,
     changed: Listing,
 }
 
 /// Lists the directories of a corpus. `None` when one could not be listed.
 fn list_corpus(root: &Path, corpus: &Corpus, found: &mut Findings) -> Option<Listed> {
-    let accepted_lists: Vec<Option<Listing>> = corpus
-        .accepted
-        .iter()
-        .map(|(dir, kind)| list(dir, root, *kind, found))
-        .collect();
+    let accepted_listing = list(&corpus.accepted, root, Kind::Accepted, found);
     let refused_listing = list(&corpus.refused, root, Kind::Refused, found);
     let changed_listing = list(&corpus.changed, root, Kind::Changed, found);
-    let (Some(refused_list), Some(changed_list)) = (refused_listing, changed_listing) else {
+    let (Some(accepted_list), Some(refused_list), Some(changed_list)) =
+        (accepted_listing, refused_listing, changed_listing)
+    else {
         return None;
     };
-    let mut listings = Vec::new();
-    for ((dir, _), listing) in corpus.accepted.iter().zip(accepted_lists) {
-        listings.push((dir.clone(), listing?));
-    }
     Some(Listed {
-        accepted: listings,
+        accepted: accepted_list,
         refused: refused_list,
         changed: changed_list,
     })
@@ -485,28 +452,15 @@ struct Reading<'a> {
 
 impl Reading<'_> {
     /// The accepted cases: the binary prints `accepted`.
-    fn read_accepted(&mut self, listings: &[(PathBuf, Listing)]) {
-        let mut origin: BTreeMap<String, PathBuf> = BTreeMap::new();
-        for (dir, listing) in listings {
-            for file_name in &listing.examples {
-                if let Some(first) = origin.get(file_name) {
-                    self.found.failures.push(format!(
-                        "accepted case {} is in {} and in {}: a base is named by its file name",
-                        escape_name(file_name),
-                        rel(self.root, first),
-                        rel(self.root, dir)
-                    ));
-                    continue;
-                }
-                origin.insert(file_name.clone(), dir.clone());
-                let path = dir.join(file_name);
-                let Ok(doc) = load(&path, self.root, "accepted case", self.found) else {
-                    self.unusable.insert(file_name.clone());
-                    continue;
-                };
-                self.accepted.insert(file_name.clone(), doc);
-                self.push_case(&path, rel(self.root, &path), Expected::accepted());
-            }
+    fn read_accepted(&mut self, listing: &Listing) {
+        for file_name in &listing.examples {
+            let path = self.corpus.accepted.join(file_name);
+            let Ok(doc) = load(&path, self.root, "accepted case", self.found) else {
+                self.unusable.insert(file_name.clone());
+                continue;
+            };
+            self.accepted.insert(file_name.clone(), doc);
+            self.push_case(&path, rel(self.root, &path), Expected::accepted());
         }
     }
 
@@ -520,9 +474,8 @@ impl Reading<'_> {
         }
         self.cases.push(Case {
             exchange: self.corpus.exchange,
-            level: self.corpus.level,
             file: file.to_path_buf(),
-            shown: self.corpus.shown(&here),
+            shown: here,
             expected,
         });
     }
@@ -683,8 +636,7 @@ impl Reading<'_> {
     fn check_coverage(&mut self) {
         let exchange = self.corpus.exchange;
         let name = &self.corpus.name;
-        let level = self.corpus.level.unwrap_or_default();
-        match required_pointers_at(&self.root.join("schemas"), exchange, level) {
+        match required_pointers(&self.root.join("schemas"), exchange) {
             Ok(required) => {
                 if self.expect_unreadable {
                     self.found.unmeasured.push(format!(
@@ -758,7 +710,7 @@ struct Later {
 }
 
 /// The later entries that the required items ask a refusal case for. `required` writes `0` for the
-/// index of a list entry ([`crate::required::required_pointers_at`]), so a required item that
+/// index of a list entry ([`crate::required::required_pointers`]), so a required item that
 /// stands inside a list entry has no case past the first entry until the corpus is asked for one.
 fn later_entries(required: &BTreeSet<String>) -> Later {
     let mut later = Later::default();
@@ -984,7 +936,7 @@ pub(crate) fn resolve_binary(cli: &Cli, found: &mut Findings) -> Option<PathBuf>
 /// reason, said once, and no further case is run.
 pub(crate) fn compare_cases(binary: &Path, cases: &[Case], found: &mut Findings) -> bool {
     for case in cases {
-        let observed = match observe(binary, case.exchange, case.level, &case.file) {
+        let observed = match observe(binary, case.exchange, &case.file) {
             Ok(observed) => observed,
             Err(e) => {
                 // Without a binary nothing can be measured, and the reason is the same for every
@@ -1020,22 +972,14 @@ pub(crate) fn mismatch(expected: &Expected, observed: &Observed) -> Option<Strin
     ))
 }
 
-/// Starts the binary on `file` as a record of `exchange`, with `--level` when there is a level.
-pub(crate) fn observe(
-    binary: &Path,
-    exchange: Exchange,
-    level: Option<Level>,
-    file: &Path,
-) -> std::io::Result<Observed> {
+/// Starts the binary on `file` as a record of `exchange`.
+pub(crate) fn observe(binary: &Path, exchange: Exchange, file: &Path) -> std::io::Result<Observed> {
     // An absolute path, so that a directory whose name begins with `-` is not read as an option.
     let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
     let mut command = Command::new(binary);
     command
         .arg("--exchange")
         .arg(exchange.letter().to_ascii_lowercase().to_string());
-    if let Some(level) = level {
-        command.arg("--level").arg(level.name());
-    }
     let output = command.arg(&file).stdin(Stdio::null()).output()?;
     Ok(Observed {
         code: output.status.code(),

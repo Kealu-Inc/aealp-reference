@@ -1,7 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/requirement_statuses",
-  "change": "replaced",
-  "verdict": "empty",
-  "item": "B5 status for each requirement"
-}

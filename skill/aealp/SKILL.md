@@ -54,13 +54,13 @@ The schema is `schemas/exchange-b-report.schema.json`. The report is returned wi
 | 2 The policy version addressed | `policy_addressed.policy_id`, `policy_addressed.immutable_ref` |
 | 3 Issuer and issuer relationship | `issuer.party_id`, `issuer.relationship` |
 | 4 Exact input and output artifact identifiers or digests | `input_artifacts[]`, `output_artifacts[]`, each entry with `artifact_id` and optional `digest` |
-| 5 Status for each requirement | `requirement_statuses[]`, each with `requirement_id` and `status` |
+| 5 Status for each requirement | `requirement_statuses[]`, each with `requirement_id`, `status`, `assigned_by` and `basis` |
 | 6 Method and supporting record references | `method`, `supporting_record_refs[]` |
 | 7 Timestamps | `timestamps.started_at`, `timestamps.completed_at`, `timestamps.issued_at`, each an RFC 3339 date-time |
 | 8 Exceptions and limitations | `exceptions_and_limitations[]` |
 | 9 Parent and input evidence references | `parent_evidence_refs[]`, `input_evidence_refs[]` |
 
-`status` is one of `met`, `not_met`, `not_evaluated` and `unsupported`. Each entry of `requirement_statuses[]` may carry `assigned_by` and `basis`. The site says every status names who assigned it and on what basis, so give both. `protocol_version` is optional in B.
+`status` is one of `met`, `not_met`, `not_evaluated` and `unsupported`. Each entry of `requirement_statuses[]` carries `assigned_by` and `basis`. The site says every status names who assigned it and on what basis. `protocol_version` is optional in B.
 
 When you write a report:
 

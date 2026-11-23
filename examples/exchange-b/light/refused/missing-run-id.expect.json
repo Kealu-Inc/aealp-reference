@@ -1,6 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "item": "B1 run ID",
-  "pointer": "/run_id",
-  "change": "removed"
-}

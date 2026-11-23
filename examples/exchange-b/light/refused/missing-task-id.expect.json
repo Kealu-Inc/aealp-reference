@@ -1,6 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "item": "B1 task ID",
-  "pointer": "/task_id",
-  "change": "removed"
-}

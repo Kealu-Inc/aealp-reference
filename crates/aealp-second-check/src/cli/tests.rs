@@ -6,10 +6,12 @@ fn parse_words(words: &[&str]) -> Result<Command, UsageError> {
     parse(words.iter().map(OsString::from))
 }
 
-fn request(exchange: Exchange, level: Level, file: &str) -> Command {
+/// The word that an option of an earlier version of this program began with. The program takes no such option.
+const REMOVED_OPTION: &str = "--level";
+
+fn request(exchange: Exchange, file: &str) -> Command {
     Command::Check(Request {
         exchange,
-        level,
         file: PathBuf::from(file),
     })
 }
@@ -25,69 +27,27 @@ fn message_of(words: &[&str]) -> String {
 fn an_exchange_and_a_file_are_enough() {
     assert_eq!(
         parse_words(&["--exchange", "a", "task.json"]),
-        Ok(request(Exchange::A, Level::Detailed, "task.json"))
+        Ok(request(Exchange::A, "task.json"))
     );
     assert_eq!(
         parse_words(&["--exchange", "c", "handoff.json"]),
-        Ok(request(Exchange::C, Level::Detailed, "handoff.json"))
+        Ok(request(Exchange::C, "handoff.json"))
     );
 }
 
 #[test]
-fn a_report_is_checked_at_the_detailed_level_unless_told_otherwise() {
+fn a_report_is_checked_against_its_exchange() {
     assert_eq!(
         parse_words(&["--exchange", "b", "report.json"]),
-        Ok(request(Exchange::B, Level::Detailed, "report.json"))
-    );
-    assert_eq!(
-        parse_words(&["--exchange", "b", "--level", "light", "report.json"]),
-        Ok(request(Exchange::B, Level::Light, "report.json"))
-    );
-    assert_eq!(
-        parse_words(&["--exchange", "b", "--level", "detailed", "report.json"]),
-        Ok(request(Exchange::B, Level::Detailed, "report.json"))
+        Ok(request(Exchange::B, "report.json"))
     );
 }
 
 #[test]
 fn the_options_and_the_file_may_come_in_any_order() {
-    let expected = Ok(request(Exchange::B, Level::Light, "r.json"));
-    assert_eq!(
-        parse_words(&["r.json", "--level", "light", "--exchange", "b"]),
-        expected
-    );
-    assert_eq!(
-        parse_words(&["--level", "light", "r.json", "--exchange", "b"]),
-        expected
-    );
-}
-
-#[test]
-fn a_level_that_is_given_twice_is_the_last_one() {
-    assert_eq!(
-        parse_words(&[
-            "--exchange",
-            "b",
-            "--level",
-            "light",
-            "--level",
-            "detailed",
-            "r.json"
-        ]),
-        Ok(request(Exchange::B, Level::Detailed, "r.json"))
-    );
-    assert_eq!(
-        parse_words(&[
-            "--exchange",
-            "b",
-            "--level",
-            "detailed",
-            "--level",
-            "light",
-            "r.json"
-        ]),
-        Ok(request(Exchange::B, Level::Light, "r.json"))
-    );
+    let expected = Ok(request(Exchange::B, "r.json"));
+    assert_eq!(parse_words(&["r.json", "--exchange", "b"]), expected);
+    assert_eq!(parse_words(&["--exchange", "b", "r.json"]), expected);
 }
 
 #[test]
@@ -136,36 +96,29 @@ fn an_exchange_that_is_given_twice_is_a_usage_error() {
 }
 
 #[test]
-fn a_level_without_its_value_is_a_usage_error() {
-    assert!(message_of(&["--exchange", "b", "r.json", "--level"]).contains("--level needs a value"));
-}
-
-#[test]
-fn a_level_that_is_neither_light_nor_detailed_is_a_usage_error() {
-    for value in ["medium", "Light", "", "detail"] {
-        let message = message_of(&["--exchange", "b", "--level", value, "r.json"]);
-        assert!(message.contains("is not known"), "{value}: {message}");
-    }
-}
-
-#[test]
-fn a_level_with_exchange_a_or_c_is_a_usage_error_even_when_it_is_the_default() {
-    for exchange in ["a", "c"] {
-        for level in ["light", "detailed"] {
-            let message = message_of(&["--exchange", exchange, "--level", level, "f.json"]);
+fn an_option_of_the_removed_kind_is_not_known_with_any_exchange_and_in_any_place() {
+    for exchange in ["a", "b", "c"] {
+        for value in ["detailed", "x", ""] {
+            let words = ["--exchange", exchange, REMOVED_OPTION, value, "f.json"];
+            let message = message_of(&words);
             assert!(
-                message.contains("applies to exchange b only"),
-                "{exchange} {level}: {message}"
+                message.contains(&format!("The option {REMOVED_OPTION} is not known.")),
+                "{words:?}: {message}"
+            );
+        }
+        // Without a value, before the exchange, and after the file.
+        for words in [
+            vec!["--exchange", exchange, "f.json", REMOVED_OPTION],
+            vec![REMOVED_OPTION, "--exchange", exchange, "f.json"],
+            vec![REMOVED_OPTION, "detailed", "--exchange", exchange, "f.json"],
+        ] {
+            let message = message_of(&words);
+            assert!(
+                message.contains(&format!("The option {REMOVED_OPTION} is not known.")),
+                "{words:?}: {message}"
             );
         }
     }
-}
-
-#[test]
-fn a_level_that_comes_before_the_exchange_is_judged_against_it() {
-    assert!(
-        message_of(&["--level", "light", "--exchange", "a", "f.json"]).contains("exchange b only")
-    );
 }
 
 #[test]
@@ -190,7 +143,7 @@ fn an_option_that_is_not_known_is_a_usage_error() {
 fn a_single_dash_is_a_file_name() {
     assert_eq!(
         parse_words(&["--exchange", "a", "-"]),
-        Ok(request(Exchange::A, Level::Detailed, "-"))
+        Ok(request(Exchange::A, "-"))
     );
 }
 
@@ -217,14 +170,11 @@ fn every_message_is_a_sentence_that_points_to_the_usage() {
 
 #[test]
 fn the_usage_names_every_option() {
-    for word in [
-        "--exchange",
-        "--level",
-        "--help",
-        "light",
-        "detailed",
-        "exit",
-    ] {
+    for word in ["--exchange", "--help", "exit"] {
         assert!(USAGE.contains(word), "the usage does not mention {word}");
     }
+    assert!(
+        !USAGE.contains(REMOVED_OPTION),
+        "the usage names an option that the program does not take"
+    );
 }

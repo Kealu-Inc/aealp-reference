@@ -18,29 +18,23 @@
 //! - the removal of one value from an `enum` that has more than one, written
 //!   `<schema>:<pointer of the enum> without <value>`.
 //!
-//! `<schema>` is `A`, `B`, `B-light` or `C`, the schema file that is changed ([`Schema`]): `B` is
-//! the schema of a report at the detailed level and `B-light` the one at the lighter level. A
-//! mutant of A changes the records of C too, as the schema of C takes in the schema of A.
+//! `<schema>` is `A`, `B` or `C`, the schema file that is changed ([`Schema`]). A mutant of A
+//! changes the records of C too, as the schema of C takes in the schema of A.
 //!
-//! The cases are `examples/<exchange>/accepted/*.json`, `refused/*.json` and `changed/*.json`, and
-//! for exchange B the same three directories of `examples/exchange-b/light/`. A case is read at the
-//! level that D4 reads it at: the three directories of `light/` at the lighter level and the others
-//! at the detailed level, except that the reports of `examples/exchange-b/accepted/` are read at
-//! both levels, and a report of `light/accepted/` with an expect file is read at the detailed level
-//! too, as D4 reads them. The list that the tests read, `checks/constraint-pins.json`, names for
-//! each class cases that pin it, or says that no case does and why. D3 reads the cases of
-//! exchanges A and C, and D4 those of exchange B.
+//! The cases are `examples/<exchange>/accepted/*.json`, `refused/*.json` and `changed/*.json`. The
+//! list that the tests read, `checks/constraint-pins.json`, names for each class cases that pin it,
+//! or says that no case does and why. D3 reads the cases of exchanges A and C, and D4 those of
+//! exchange B.
 //!
 //! A class survives D2 when D2 would not fail with the mutant in place: every accepted example is
 //! still accepted, and every refused example is still refused, for the item that its expect file
-//! names and no other. D2 reads the examples of `accepted/` and `refused/` at the detailed level
-//! only, so a class of `B-light` always survives it.
+//! names and no other.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use aealp_check::{Checker, Exchange, Level, Names};
+use aealp_check::{Checker, Exchange, Names};
 use serde_json::Value;
 
 use crate::pointer::{escape, unescape, within};
@@ -60,25 +54,17 @@ const KEYWORDS: [&str; 8] = [
 /// The path of the list under the repository root.
 pub const FILE: &str = "checks/constraint-pins.json";
 
-/// A directory of cases of an exchange: the three kinds, and the three of the lighter level of a
-/// report, which are below `light/`.
+/// A directory of cases of an exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
     Accepted,
     Refused,
     Changed,
-    LightAccepted,
-    LightRefused,
-    LightChanged,
 }
 
 impl Dir {
-    /// The three directories that every exchange has.
+    /// The directories that every exchange has.
     const OF_AN_EXCHANGE: [Dir; 3] = [Dir::Accepted, Dir::Refused, Dir::Changed];
-
-    /// The three directories of the lighter level of a report.
-    const OF_THE_LIGHTER_LEVEL: [Dir; 3] =
-        [Dir::LightAccepted, Dir::LightRefused, Dir::LightChanged];
 
     /// The path of the directory below `examples/<exchange>/`.
     pub fn name(self) -> &'static str {
@@ -86,40 +72,27 @@ impl Dir {
             Dir::Accepted => "accepted",
             Dir::Refused => "refused",
             Dir::Changed => "changed",
-            Dir::LightAccepted => "light/accepted",
-            Dir::LightRefused => "light/refused",
-            Dir::LightChanged => "light/changed",
         }
-    }
-
-    /// Whether the directory is one of the lighter level.
-    pub fn is_light(self) -> bool {
-        Dir::OF_THE_LIGHTER_LEVEL.contains(&self)
     }
 }
 
-/// A schema file that a class changes: one for each exchange, and the schema of exchange B at the
-/// lighter level.
+/// A schema file that a class changes: one for each exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Schema {
     A,
-    /// Exchange B at the detailed level.
     B,
-    /// Exchange B at the lighter level.
-    BLight,
     C,
 }
 
 impl Schema {
     /// The schemas in the order of their classes.
-    const ALL: [Schema; 4] = [Schema::A, Schema::B, Schema::BLight, Schema::C];
+    const ALL: [Schema; 3] = [Schema::A, Schema::B, Schema::C];
 
-    /// What a class id begins with: `A`, `B`, `B-light` or `C`.
+    /// What a class id begins with: `A`, `B` or `C`.
     pub fn letter(self) -> &'static str {
         match self {
             Schema::A => "A",
             Schema::B => "B",
-            Schema::BLight => "B-light",
             Schema::C => "C",
         }
     }
@@ -128,21 +101,13 @@ impl Schema {
     fn exchange(self) -> Exchange {
         match self {
             Schema::A => Exchange::A,
-            Schema::B | Schema::BLight => Exchange::B,
+            Schema::B => Exchange::B,
             Schema::C => Exchange::C,
         }
     }
 
-    /// The level at which the schema judges a report.
-    fn level(self) -> Level {
-        match self {
-            Schema::BLight => Level::Light,
-            Schema::A | Schema::B | Schema::C => Level::Detailed,
-        }
-    }
-
     fn file(self) -> &'static str {
-        self.exchange().schema_file_at(self.level())
+        self.exchange().schema_file()
     }
 }
 
@@ -173,8 +138,6 @@ pub struct Case {
     /// The path under the repository root, as D3 and D4 print it.
     pub path: String,
     pub exchange: Exchange,
-    /// The level at which the case is read: only a report has the lighter one.
-    pub level: Level,
     /// The directory of the case.
     pub dir: Dir,
     pub record: Value,
@@ -187,8 +150,7 @@ pub struct Case {
 pub struct Row {
     pub class: Class,
     /// Every case whose printed lines differ under the mutant, accepted, refused and changed ones,
-    /// of every exchange, in the order of the paths. A report that is read at both levels is named
-    /// once: the class says which level.
+    /// of every exchange, in the order of the paths.
     pub pinned_by: Vec<String>,
     /// Whether D2 would still pass with the mutant in place.
     pub survives_d2: bool,
@@ -266,7 +228,7 @@ fn keyword_sites(node: &Value, pointer: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Every class of the four schemas, in the order of the schemas, and in each schema in the order
+/// Every class of the three schemas, in the order of the schemas, and in each schema in the order
 /// of the keys of each object.
 fn classes(docs: &[(Schema, Value)]) -> Vec<Class> {
     let mut out = Vec::new();
@@ -335,79 +297,40 @@ fn read_json(path: &Path) -> Result<Value, String> {
 }
 
 /// The `<name>.json` files of a directory that exists, sorted (a name that ends in
-/// `.expect.json` is an expect file), and whether each has an expect file beside it. `None` for a
-/// directory that does not exist.
-fn listed(path: &Path, rel: &str) -> Result<Option<Vec<(String, bool)>>, String> {
+/// `.expect.json` is an expect file). `None` for a directory that does not exist.
+fn listed(path: &Path, rel: &str) -> Result<Option<Vec<String>>, String> {
     let entries = match fs::read_dir(path) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {rel}: {e}")),
     };
     let mut names = Vec::new();
-    let mut expects = BTreeSet::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("cannot read {rel}: {e}"))?;
         if let Some(name) = entry.file_name().to_str() {
-            if let Some(stem) = name.strip_suffix(".expect.json") {
-                expects.insert(format!("{stem}.json"));
-            } else if name.ends_with(".json") {
+            if name.ends_with(".json") && !name.ends_with(".expect.json") {
                 names.push(name.to_owned());
             }
         }
     }
     names.sort();
-    Ok(Some(
-        names
-            .into_iter()
-            .map(|name| {
-                let has_expect = expects.contains(&name);
-                (name, has_expect)
-            })
-            .collect(),
-    ))
+    Ok(Some(names))
 }
 
 /// The cases under `examples/`: for each exchange, the `<name>.json` files of the directories that
-/// exist, read at the level that the check reads them at. A report of `accepted/` is read at both
-/// levels, and a report of `light/accepted/` that has an expect file is read at both: the lighter
-/// level, and the detailed level for which the expect file says what is printed.
+/// exist.
 pub fn load_cases(root: &Path) -> Result<Vec<Case>, String> {
     let mut cases = Vec::new();
     for exchange in Exchange::ALL {
-        // The directories of the exchange and the levels that each is read at. The lighter level
-        // of a report is a directory of its own.
-        let mut places: Vec<(String, Dir, Vec<Level>)> = Dir::OF_AN_EXCHANGE
-            .iter()
-            .map(|dir| {
-                let levels = if exchange == Exchange::B && *dir == Dir::Accepted {
-                    vec![Level::Detailed, Level::Light]
-                } else {
-                    vec![Level::Detailed]
-                };
-                (
-                    format!("examples/{}/{}", exchange.example_dir(), dir.name()),
-                    *dir,
-                    levels,
-                )
-            })
-            .collect();
-        if exchange == Exchange::B {
-            for dir in Dir::OF_THE_LIGHTER_LEVEL {
-                places.push((
-                    format!("examples/{}/{}", exchange.example_dir(), dir.name()),
-                    dir,
-                    vec![Level::Light],
-                ));
-            }
-        }
-        for (rel, dir, levels) in places {
+        for dir in Dir::OF_AN_EXCHANGE {
+            let rel = format!("examples/{}/{}", exchange.example_dir(), dir.name());
             let path = root.join(&rel);
             let Some(names) = listed(&path, &rel)? else {
                 continue;
             };
-            for (name, has_expect) in names {
+            for name in names {
                 let record = read_json(&path.join(&name))?;
-                let expect_pointer = if matches!(dir, Dir::Refused | Dir::LightRefused) {
+                let expect_pointer = if dir == Dir::Refused {
                     let sidecar = format!(
                         "{}.expect.json",
                         name.strip_suffix(".json").unwrap_or(&name)
@@ -419,20 +342,13 @@ pub fn load_cases(root: &Path) -> Result<Vec<Case>, String> {
                 } else {
                     None
                 };
-                let mut levels = levels.clone();
-                if dir == Dir::LightAccepted && has_expect {
-                    levels.push(Level::Detailed);
-                }
-                for level in levels {
-                    cases.push(Case {
-                        path: format!("{rel}/{name}"),
-                        exchange,
-                        level,
-                        dir,
-                        record: record.clone(),
-                        expect_pointer: expect_pointer.clone(),
-                    });
-                }
+                cases.push(Case {
+                    path: format!("{rel}/{name}"),
+                    exchange,
+                    dir,
+                    record,
+                    expect_pointer,
+                });
             }
         }
     }
@@ -441,7 +357,7 @@ pub fn load_cases(root: &Path) -> Result<Vec<Case>, String> {
 
 /// The lines that the `aealp-check` binary prints for the record, in the checker `checker`.
 fn printed(checker: &Checker, case: &Case, names: &Names) -> Vec<String> {
-    match checker.validate_at(case.exchange, case.level, &case.record) {
+    match checker.validate(case.exchange, &case.record) {
         Ok(()) => vec!["accepted".to_owned()],
         Err(violations) => violations
             .iter()
@@ -453,10 +369,6 @@ fn printed(checker: &Checker, case: &Case, names: &Names) -> Vec<String> {
 /// Whether D2 would fail on the case: an accepted case that is refused, or a refused case that is
 /// accepted, is not refused for the item its expect file names, or is refused for another too.
 fn d2_fails_on(checker: &Checker, case: &Case) -> bool {
-    // D2 reads the examples of `accepted/` and `refused/` at the detailed level only.
-    if case.level != Level::Detailed {
-        return false;
-    }
     let result = checker.validate(case.exchange, &case.record);
     match (case.dir, case.expect_pointer.as_deref(), result) {
         (Dir::Accepted, _, result) => result.is_err(),
@@ -469,10 +381,7 @@ fn d2_fails_on(checker: &Checker, case: &Case) -> bool {
         },
         // A refused case without a pointer is read as an error of the case, and D2 reads no other
         // directory.
-        (Dir::Refused, None, _)
-        | (Dir::Changed | Dir::LightAccepted | Dir::LightRefused | Dir::LightChanged, _, _) => {
-            false
-        }
+        (Dir::Refused, None, _) | (Dir::Changed, _, _) => false,
     }
 }
 
@@ -493,12 +402,7 @@ pub fn sweep(root: &Path) -> Result<Vec<Row>, String> {
                 .map(|(_, doc)| doc.to_string())
                 .ok_or_else(|| format!("the schema {} is not read", schema.letter()))
         };
-        Checker::from_sources_with_light(
-            &text(Schema::A)?,
-            &text(Schema::B)?,
-            &text(Schema::C)?,
-            &text(Schema::BLight)?,
-        )
+        Checker::from_sources(&text(Schema::A)?, &text(Schema::B)?, &text(Schema::C)?)
     };
     let baseline = compile(&texts)?;
     let before: Vec<Vec<String>> = cases

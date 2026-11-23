@@ -17,7 +17,7 @@ fn accepted_task() -> String {
 
 fn bare_followed_report() -> String {
     repository_root()
-        .join("examples/exchange-b/light/accepted/report-followed.json")
+        .join("examples/exchange-b/changed/followed-instead-of-statuses.json")
         .display()
         .to_string()
 }
@@ -72,31 +72,47 @@ fn an_exchange_given_twice_is_a_usage_error() {
     assert_usage_error(&["--exchange", "a", "--exchange", "a", &accepted_task()]);
 }
 
-#[test]
-fn a_level_without_a_value_is_a_usage_error() {
-    assert_usage_error(&["--exchange", "b", &bare_followed_report(), "--level"]);
-}
+/// The word that an option of an earlier version of this program began with. The program takes no such option.
+const REMOVED_OPTION: &str = "--level";
 
 #[test]
-fn an_unknown_level_is_a_usage_error() {
-    for value in ["medium", "Light", "", "full"] {
-        assert_usage_error(&["--exchange", "b", "--level", value, &bare_followed_report()]);
-    }
-}
-
-#[test]
-fn a_level_with_exchange_a_or_c_is_a_usage_error() {
-    for exchange in ["a", "c"] {
-        for level in ["light", "detailed"] {
-            assert_usage_error(&["--exchange", exchange, "--level", level, &accepted_task()]);
+fn an_option_of_the_removed_kind_is_a_usage_error_for_every_exchange() {
+    let report = bare_followed_report();
+    let task = accepted_task();
+    for exchange in ["a", "b", "c"] {
+        let file = if exchange == "b" { &report } else { &task };
+        for value in ["detailed", "x", ""] {
+            assert_usage_error(&["--exchange", exchange, REMOVED_OPTION, value, file]);
         }
+        // Without a value, before the exchange, and with no file.
+        assert_usage_error(&["--exchange", exchange, file, REMOVED_OPTION]);
+        assert_usage_error(&[REMOVED_OPTION, "detailed", "--exchange", exchange, file]);
+        assert_usage_error(&["--exchange", exchange, REMOVED_OPTION, "detailed"]);
     }
+}
+
+#[test]
+fn an_option_of_the_removed_kind_is_named_as_an_option_that_is_not_known() {
+    let output = run(&[
+        "--exchange",
+        "b",
+        REMOVED_OPTION,
+        "x",
+        &bare_followed_report(),
+    ]);
+    assert_error(&output, "an option that is not known");
+    assert_eq!(
+        stderr_of(&output),
+        format!(
+            "error: The option {REMOVED_OPTION} is not known. Run with --help for the usage.\n"
+        )
+    );
 }
 
 #[test]
 fn a_missing_file_argument_is_a_usage_error() {
     assert_usage_error(&["--exchange", "a"]);
-    assert_usage_error(&["--exchange", "b", "--level", "light"]);
+    assert_usage_error(&["--exchange", "b"]);
 }
 
 #[test]
@@ -133,11 +149,14 @@ fn help_prints_the_usage_and_exits_0() {
     assert_eq!(output.status.code(), Some(0));
     assert!(stderr_of(&output).is_empty());
     let usage = stdout_of(&output);
-    assert!(usage
-        .starts_with("Usage: aealp-second-check --exchange a|b|c [--level light|detailed] <file>"));
-    for word in ["--exchange", "--level", "--help"] {
+    assert!(usage.starts_with("Usage: aealp-second-check --exchange a|b|c <file>"));
+    for word in ["--exchange", "--help"] {
         assert!(usage.contains(word), "the usage does not mention {word}");
     }
+    assert!(
+        !usage.contains(REMOVED_OPTION),
+        "the usage names an option that the program does not take"
+    );
 }
 
 #[test]
@@ -249,43 +268,14 @@ fn a_file_name_that_holds_a_control_character_is_written_on_one_line() {
 }
 
 #[test]
-fn a_level_that_is_given_twice_is_the_last_one() {
-    let file = bare_followed_report();
-    let last_light = run(&[
-        "--exchange",
-        "b",
-        "--level",
-        "detailed",
-        "--level",
-        "light",
-        &file,
-    ]);
-    assert_eq!(stdout_of(&last_light), "accepted\n");
-    assert_eq!(last_light.status.code(), Some(0));
-    let last_detailed = run(&[
-        "--exchange",
-        "b",
-        "--level",
-        "light",
-        "--level",
-        "detailed",
-        &file,
-    ]);
+fn a_report_with_a_bare_followed_and_no_statuses_is_refused_for_the_statuses() {
+    let output = run(&["--exchange", "b", &bare_followed_report()]);
     assert_eq!(
-        stdout_of(&last_detailed),
+        stdout_of(&output),
         "refused: missing B5 status for each requirement\n"
     );
-    assert_eq!(last_detailed.status.code(), Some(1));
-}
-
-#[test]
-fn the_detailed_level_is_the_default() {
-    let file = bare_followed_report();
-    let default = run(&["--exchange", "b", &file]);
-    let explicit = run(&["--exchange", "b", "--level", "detailed", &file]);
-    assert_eq!(stdout_of(&default), stdout_of(&explicit));
-    assert_eq!(default.status.code(), explicit.status.code());
-    assert_eq!(default.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr_of(&output).is_empty());
 }
 
 #[test]

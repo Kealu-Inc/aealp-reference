@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/issuer/relationship",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B3 issuer relationship",
-  "reason": "does not match the pattern \\S"
-}

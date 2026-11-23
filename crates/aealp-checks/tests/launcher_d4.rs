@@ -86,9 +86,8 @@ fn the_launcher_passes_on_a_status_of_1() {
     let output = run_launcher(dir.path());
     assert_eq!(code(&output), 1, "{}{}", stdout(&output), stderr(&output));
     assert!(
-        stdout(&output).contains(
-            "D4 fails: no refusal case for /task_id (B1 task ID) in exchange B at the detailed level"
-        ),
+        stdout(&output)
+            .contains("D4 fails: no refusal case for /task_id (B1 task ID) in exchange B"),
         "{}",
         stdout(&output)
     );
@@ -97,15 +96,11 @@ fn the_launcher_passes_on_a_status_of_1() {
 #[test]
 fn the_launcher_passes_on_a_status_of_2() {
     let dir = scratch_workspace();
-    fs::remove_file(
-        dir.path()
-            .join("schemas/exchange-b-report-light.schema.json"),
-    )
-    .unwrap();
+    fs::remove_file(dir.path().join("schemas/exchange-b-report.schema.json")).unwrap();
     let output = run_launcher(dir.path());
     assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
     assert!(
-        stdout(&output).contains("unmeasured: cannot derive the required items of exchange B at the light level from its schema: cannot read "),
+        stdout(&output).contains("unmeasured: cannot derive the required items of exchange B from its schema: cannot read "),
         "{}",
         stdout(&output)
     );
@@ -996,7 +991,7 @@ fn a_launcher_given_a_checker_that_prints_accepted_for_everything_exits_1() {
     assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
     assert!(
         out.contains(
-            "D4 fails: case examples/exchange-b/refused/missing-task-id.json at the detailed level: expected exit 1"
+            "D4 fails: case examples/exchange-b/refused/missing-task-id.json: expected exit 1"
         ),
         "{out}"
     );
@@ -1007,7 +1002,7 @@ fn a_launcher_given_a_checker_that_prints_accepted_for_everything_exits_1() {
 fn a_launcher_of_another_clone_measures_that_clone_and_not_the_one_that_starts_it() {
     // The launcher of the copy is started from the repository that holds this test, as a program.
     let dir = scratch_workspace();
-    let refused = dir.path().join("examples/exchange-b/light/refused");
+    let refused = dir.path().join("examples/exchange-b/refused");
     fs::remove_file(refused.join("missing-record-id.json")).unwrap();
     fs::remove_file(refused.join("missing-record-id.expect.json")).unwrap();
     let output = run_building(
@@ -1018,7 +1013,7 @@ fn a_launcher_of_another_clone_measures_that_clone_and_not_the_one_that_starts_i
     let out = stdout(&output);
     assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
     assert!(
-        out.contains("D4 fails: no refusal case for /record_id (B1 record ID) in exchange B at the light level"),
+        out.contains("D4 fails: no refusal case for /record_id (B1 record ID) in exchange B"),
         "{out}"
     );
     // The launcher of this repository, started from inside the copy, measures this repository.
@@ -1027,7 +1022,7 @@ fn a_launcher_of_another_clone_measures_that_clone_and_not_the_one_that_starts_i
 }
 
 #[test]
-fn the_launcher_prints_the_pass_line_of_both_levels_and_exits_0() {
+fn the_launcher_prints_the_pass_line_of_the_reports_and_exits_0() {
     let output = run_building(&mut launcher_with_the_copy(&repo()));
     let out = stdout(&output);
     assert_eq!(code(&output), 0, "{out}{}", stderr(&output));
@@ -1035,22 +1030,25 @@ fn the_launcher_prints_the_pass_line_of_both_levels_and_exits_0() {
         .lines()
         .find(|line| line.starts_with("D4 passes: "))
         .expect("a pass line");
-    assert!(line.starts_with("D4 passes: light "), "{line}");
+    assert!(line.starts_with("D4 passes: reports "), "{line}");
     assert!(
-        line.ends_with(", every required item of B has a refusal case at each level, bare followed accepted at light and refused at detailed, 0 mismatches"),
+        line.ends_with(" refused), every required item of B has a refusal case, bare followed refused, 0 mismatches"),
         "{line}"
     );
     assert_eq!(out.lines().count(), 2, "{out}");
 }
 
 #[test]
-fn a_launcher_given_a_checker_that_refuses_the_bare_followed_report_at_the_lighter_level_exits_1() {
-    // The checker refuses everything for the status of each requirement, at both levels.
+fn a_launcher_given_a_checker_that_accepts_the_bare_followed_report_exits_1() {
+    // The checker is the real one, except that it accepts the bare-followed report.
     let dir = tempfile::tempdir().unwrap();
     let stub = dir.path().join("aealp-check");
     fs::write(
         &stub,
-        "#!/bin/sh\necho 'refused: missing B5 status for each requirement'\nexit 1\n",
+        format!(
+            "#!/bin/sh\ncase \"$3\" in\n*/followed-instead-of-statuses.json) echo accepted; exit 0 ;;\nesac\nexec '{}' \"$@\"\n",
+            first_program("launcher-d4").display()
+        ),
     )
     .unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1063,7 +1061,7 @@ fn a_launcher_given_a_checker_that_refuses_the_bare_followed_report_at_the_light
     let out = stdout(&output);
     assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
     assert!(
-        out.contains("D4 fails: the bare-followed pair: examples/exchange-b/light/accepted/report-followed.json at the light level: expected exit 0"),
+        out.contains("D4 fails: the bare-followed pair: examples/exchange-b/changed/followed-instead-of-statuses.json: expected exit 1"),
         "{out}"
     );
     assert!(!out.contains("D4 passes:"), "{out}");

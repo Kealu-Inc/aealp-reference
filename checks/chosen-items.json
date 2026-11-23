@@ -1,5 +1,5 @@
 {
-  "note": "The fields of the schemas that the site does not state, each with the name that the validator prints for it (the section \"Chosen by this repository\" of the README says why each exists), and the entries of the lists that the site items hold. A field that the site states is in site-items.json and is not listed here. The validator embeds this file and site-items.json at build time: a pointer is in one of them, and writes 0 for the index of a list entry. A field that a schema requires carries \"required\": true, or \"required\": \"detailed\" where only the schema of a report at the detailed level requires it. The check D2 fails when the schema of an exchange does not require a field that carries the flag, and D4 fails when the schema of the lighter level does not require one that carries true. The validator and the second program read the item and the pointer of each entry and ignore the flag.",
+  "note": "The fields of the schemas that the site does not state, each with the name that the validator prints for it (the section \"Chosen by this repository\" of the README says why each exists), and the entries of the lists that the site items hold. A field that the site states is in site-items.json and is not listed here. The validator embeds this file and site-items.json at build time: a pointer is in one of them, and writes 0 for the index of a list entry. A field that a schema requires carries \"required\": true. The check D2 fails when the schema of an exchange does not require a field that carries the flag. The validator and the second program read the item and the pointer of each entry and ignore the flag.",
   "exchanges": {
     "A": [
       {"item": "A4 delegated scope: description", "pointer": "/delegated_scope/description"},
@@ -29,10 +29,9 @@
       {"item": "B4 exact input artifact identifiers or digests: digest", "pointer": "/input_artifacts/0/digest"},
       {"item": "B4 exact output artifact identifiers or digests: one artifact", "pointer": "/output_artifacts/0"},
       {"item": "B4 exact output artifact identifiers or digests: digest", "pointer": "/output_artifacts/0/digest"},
-      {"item": "B5 status for each requirement: bare confirmation of the lighter level", "pointer": "/followed"},
       {"item": "B5 status for each requirement: one status", "pointer": "/requirement_statuses/0"},
-      {"item": "B5 status for each requirement: assigned by", "pointer": "/requirement_statuses/0/assigned_by", "required": "detailed"},
-      {"item": "B5 status for each requirement: basis", "pointer": "/requirement_statuses/0/basis", "required": "detailed"},
+      {"item": "B5 status for each requirement: assigned by", "pointer": "/requirement_statuses/0/assigned_by", "required": true},
+      {"item": "B5 status for each requirement: basis", "pointer": "/requirement_statuses/0/basis", "required": true},
       {"item": "B6 supporting record references: one reference", "pointer": "/supporting_record_refs/0"},
       {"item": "B8 exceptions and limitations: one statement", "pointer": "/exceptions_and_limitations/0"},
       {"item": "B9 parent evidence references: one reference", "pointer": "/parent_evidence_refs/0"},

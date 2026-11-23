@@ -1,7 +1,7 @@
 //! Runs the built program over every case of the corpus of examples and compares what it prints and its exit
 //! code with what the specification says for that case.
 //!
-//! Each exchange and level is one test, and a test lists every case that differs, by name, before it fails.
+//! Each exchange is one test, and a test lists every case that differs, by name, before it fails.
 
 mod common;
 
@@ -81,8 +81,7 @@ fn missing_line(item: &str) -> String {
     format!("refused: missing {item}")
 }
 
-/// The lines for a case of `changed/`, and for the expect file beside a lighter report that is read at the
-/// detailed level.
+/// The lines for a case of `changed/`.
 fn lines_for_verdict(expect: &Value, record: &Path) -> Vec<String> {
     let item = || text_of(expect, "item", record).to_string();
     match text_of(expect, "verdict", record) {
@@ -143,7 +142,7 @@ fn case(
     }
 }
 
-/// The cases of one directory, read at the exchange and level that the arguments name.
+/// The cases of one directory, read at the exchange that the arguments name.
 fn cases_in(directory: &'static str, role: Role, arguments: &[&'static str]) -> Vec<Case> {
     records_in(&examples_root().join(directory))
         .iter()
@@ -154,24 +153,6 @@ fn cases_in(directory: &'static str, role: Role, arguments: &[&'static str]) -> 
                 Role::Changed => lines_for_verdict(&read_json(&expect_path(record)), record),
             };
             case(record, directory, arguments, lines)
-        })
-        .collect()
-}
-
-/// The reports of the lighter level that are also read at the detailed level: those with an expect file.
-fn light_reports_read_in_detail() -> Vec<Case> {
-    let directory = "exchange-b/light/accepted";
-    records_in(&examples_root().join(directory))
-        .iter()
-        .filter(|record| expect_path(record).exists())
-        .map(|record| {
-            let lines = lines_for_verdict(&read_json(&expect_path(record)), record);
-            case(
-                record,
-                "exchange-b/light/accepted at the detailed level",
-                &["--exchange", "b"],
-                lines,
-            )
         })
         .collect()
 }
@@ -280,51 +261,17 @@ fn exchange_c_matches_every_case() {
 }
 
 #[test]
-fn exchange_b_at_the_detailed_level_matches_every_case() {
+fn exchange_b_matches_every_case() {
     let arguments = ["--exchange", "b"];
     let mut cases = cases_in("exchange-b/accepted", Role::Accepted, &arguments);
     cases.extend(cases_in("exchange-b/refused", Role::Refused, &arguments));
     cases.extend(cases_in("exchange-b/changed", Role::Changed, &arguments));
-    cases.extend(light_reports_read_in_detail());
     check_group(
-        "exchange b detailed",
+        "exchange b",
         &[
             "exchange-b/accepted",
             "exchange-b/refused",
             "exchange-b/changed",
-            "exchange-b/light/accepted at the detailed level",
-        ],
-        &cases,
-    );
-}
-
-#[test]
-fn exchange_b_at_the_lighter_level_matches_every_case() {
-    let arguments = ["--exchange", "b", "--level", "light"];
-    // The lighter level reads the accepted examples of the detailed level as well.
-    let mut cases = cases_in("exchange-b/accepted", Role::Accepted, &arguments);
-    cases.extend(cases_in(
-        "exchange-b/light/accepted",
-        Role::Accepted,
-        &arguments,
-    ));
-    cases.extend(cases_in(
-        "exchange-b/light/refused",
-        Role::Refused,
-        &arguments,
-    ));
-    cases.extend(cases_in(
-        "exchange-b/light/changed",
-        Role::Changed,
-        &arguments,
-    ));
-    check_group(
-        "exchange b light",
-        &[
-            "exchange-b/accepted",
-            "exchange-b/light/accepted",
-            "exchange-b/light/refused",
-            "exchange-b/light/changed",
         ],
         &cases,
     );

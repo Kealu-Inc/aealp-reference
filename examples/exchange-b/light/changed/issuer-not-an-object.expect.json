@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/issuer",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B3 issuer",
-  "reason": "expected object"
-}

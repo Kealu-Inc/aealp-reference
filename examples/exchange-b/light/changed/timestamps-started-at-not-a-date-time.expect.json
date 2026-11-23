@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/timestamps/started_at",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B7 timestamps: started",
-  "reason": "is not a valid date-time"
-}

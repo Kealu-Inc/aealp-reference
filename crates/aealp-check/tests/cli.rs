@@ -25,19 +25,6 @@ fn check(exchange: &str, file: &Path) -> Output {
         .unwrap()
 }
 
-/// Checks a report at `level`, which is given to the command as `--level <level>`.
-fn check_at(level: &str, file: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_aealp-check"))
-        .args(["--exchange", "b", "--level", level])
-        .arg(file)
-        .output()
-        .unwrap()
-}
-
-fn light_example(name: &str) -> PathBuf {
-    example("b", "light/accepted", name)
-}
-
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
@@ -505,13 +492,7 @@ fn an_argument_that_is_not_utf_8_exits_2_with_error_and_no_panic() {
     let bad = std::ffi::OsStr::from_bytes(b"li\xffght");
     let runs: [Vec<&std::ffi::OsStr>; 3] = [
         vec!["--exchange".as_ref(), "b".as_ref(), bad, file.as_os_str()],
-        vec![
-            "--exchange".as_ref(),
-            "b".as_ref(),
-            "--level".as_ref(),
-            bad,
-            file.as_os_str(),
-        ],
+        vec!["--exchange".as_ref(), bad, file.as_os_str()],
         vec!["--exchange".as_ref(), "b".as_ref(), bad],
     ];
     for args in runs {
@@ -530,7 +511,7 @@ fn an_argument_that_is_not_utf_8_exits_2_with_error_and_no_panic() {
     }
 }
 
-const USAGE: &str = "usage: aealp-check --exchange a|b|c [--level light|detailed] <file>";
+const USAGE: &str = "usage: aealp-check --exchange a|b|c <file>";
 
 #[test]
 fn help_prints_the_usage_and_exits_0() {
@@ -642,21 +623,11 @@ fn a_string_that_is_not_a_date_time_is_invalid_and_says_what_format_it_is_not() 
     );
 }
 
-// The two levels of a report.
+// A report.
 
 #[test]
-fn the_bare_followed_report_is_accepted_at_the_lighter_level_and_refused_at_the_detailed_level() {
-    let file = light_example("report-followed.json");
-    let output = check_at("light", &file);
-    assert_eq!(stdout(&output), "accepted\n");
-    assert_eq!(stderr(&output), "");
-    assert_eq!(code(&output), 0);
-    let output = check_at("detailed", &file);
-    assert_eq!(
-        refusal(&output),
-        ["refused: missing B5 status for each requirement"]
-    );
-    // The detailed level is the default.
+fn the_bare_followed_report_is_refused_for_the_status_of_each_requirement() {
+    let file = example("b", "changed", "followed-instead-of-statuses.json");
     let output = check("b", &file);
     assert_eq!(
         refusal(&output),
@@ -665,49 +636,52 @@ fn the_bare_followed_report_is_accepted_at_the_lighter_level_and_refused_at_the_
 }
 
 #[test]
-fn a_report_with_neither_statuses_nor_followed_is_refused_at_both_levels_for_the_same_item() {
-    let mut record = read_json(&light_example("report-followed.json"));
+fn a_report_with_neither_statuses_nor_followed_is_refused_for_the_same_item() {
+    let mut record = read_json(&example(
+        "b",
+        "changed",
+        "followed-instead-of-statuses.json",
+    ));
     record.as_object_mut().unwrap().remove("followed");
-    for level in ["light", "detailed"] {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("record.json");
-        std::fs::write(&file, serde_json::to_string_pretty(&record).unwrap()).unwrap();
-        assert_eq!(
-            refusal(&check_at(level, &file)),
-            ["refused: missing B5 status for each requirement"],
-            "{level}"
-        );
-    }
-}
-
-#[test]
-fn a_followed_that_is_not_the_value_true_is_invalid_at_the_lighter_level() {
-    for value in [json!(false), json!("true"), json!(null), json!(1)] {
-        let mut record = read_json(&light_example("report-followed.json"));
-        record["followed"] = value.clone();
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("record.json");
-        std::fs::write(&file, serde_json::to_string_pretty(&record).unwrap()).unwrap();
-        assert_eq!(
-            refusal(&check_at("light", &file)),
-            ["refused: invalid B5 status for each requirement: bare confirmation of the lighter level: expected the value true"],
-            "{value}"
-        );
-        // At the detailed level the field is not one of the record, and the statuses are missing.
-        assert_eq!(
-            refusal(&check_at("detailed", &file)),
-            ["refused: missing B5 status for each requirement"],
-            "{value}"
-        );
-    }
-}
-
-#[test]
-fn statuses_without_an_assigner_or_a_basis_are_accepted_at_the_lighter_level_only() {
-    let file = light_example("report-statuses.json");
-    assert_eq!(stdout(&check_at("light", &file)), "accepted\n");
     assert_eq!(
-        refusal(&check_at("detailed", &file)),
+        refusal(&check_record("b", &record)),
+        ["refused: missing B5 status for each requirement"]
+    );
+}
+
+#[test]
+fn a_followed_of_any_value_is_not_read_and_the_statuses_are_missing() {
+    for value in [
+        json!(true),
+        json!(false),
+        json!("true"),
+        json!(null),
+        json!(1),
+    ] {
+        let mut record = read_json(&example(
+            "b",
+            "changed",
+            "followed-instead-of-statuses.json",
+        ));
+        record["followed"] = value.clone();
+        assert_eq!(
+            refusal(&check_record("b", &record)),
+            ["refused: missing B5 status for each requirement"],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn statuses_without_an_assigner_or_a_basis_are_refused_for_each_entry_and_field() {
+    let mut record = read_json(&example("b", "accepted", "report-detailed.json"));
+    for entry in record["requirement_statuses"].as_array_mut().unwrap() {
+        let entry = entry.as_object_mut().unwrap();
+        entry.remove("assigned_by");
+        entry.remove("basis");
+    }
+    assert_eq!(
+        refusal(&check_record("b", &record)),
         [
             "refused: missing B5 status for each requirement: assigned by",
             "refused: missing B5 status for each requirement: basis",
@@ -715,126 +689,41 @@ fn statuses_without_an_assigner_or_a_basis_are_accepted_at_the_lighter_level_onl
             "refused: missing B5 status for each requirement: basis",
         ]
     );
-    // A report that holds them is accepted at both.
-    for level in ["light", "detailed"] {
-        let output = check_at(level, &example("b", "accepted", "report-minimal.json"));
-        assert_eq!(stdout(&output), "accepted\n", "{level}");
-    }
+    // A report that holds them is accepted.
+    let output = check("b", &example("b", "accepted", "report-minimal.json"));
+    assert_eq!(stdout(&output), "accepted\n");
+    assert_eq!(code(&output), 0);
 }
 
+// The command line has one option beside the exchange and the file.
+
 #[test]
-fn the_level_is_a_usage_error_for_a_task_and_a_handoff_and_for_a_level_that_is_unknown() {
+fn the_option_level_is_an_unknown_option_whatever_follows_it_and_whatever_the_exchange() {
     let task = example("a", "accepted", "task-original.json");
     let report = example("b", "accepted", "report-minimal.json");
-    let runs: Vec<(Vec<&std::ffi::OsStr>, &str)> = vec![
-        (
-            vec![
-                "--exchange".as_ref(),
-                "a".as_ref(),
-                "--level".as_ref(),
-                "light".as_ref(),
-                task.as_os_str(),
-            ],
-            "--level applies to exchange b only, and exchange a has one level",
-        ),
-        (
-            vec![
-                "--exchange".as_ref(),
-                "a".as_ref(),
-                "--level".as_ref(),
-                "detailed".as_ref(),
-                task.as_os_str(),
-            ],
-            "--level applies to exchange b only",
-        ),
-        (
-            vec![
-                "--level".as_ref(),
-                "light".as_ref(),
-                "--exchange".as_ref(),
-                "c".as_ref(),
-                task.as_os_str(),
-            ],
-            "--level applies to exchange b only, and exchange c has one level",
-        ),
-        (
-            vec![
-                "--exchange".as_ref(),
-                "b".as_ref(),
-                "--level".as_ref(),
-                "lighter".as_ref(),
-                report.as_os_str(),
-            ],
-            "unknown level \"lighter\", use light or detailed",
-        ),
-        (
-            vec![
-                "--exchange".as_ref(),
-                "b".as_ref(),
-                "--level".as_ref(),
-                "Light".as_ref(),
-                report.as_os_str(),
-            ],
-            "unknown level \"Light\"",
-        ),
-        (
-            vec![
-                "--exchange".as_ref(),
-                "b".as_ref(),
-                "--level".as_ref(),
-                "".as_ref(),
-                report.as_os_str(),
-            ],
-            "unknown level \"\"",
-        ),
-        (
-            vec![
-                "--exchange".as_ref(),
-                "b".as_ref(),
-                report.as_os_str(),
-                "--level".as_ref(),
-            ],
-            "--level needs a value",
-        ),
-        // An unknown level is named whatever the exchange is.
-        (
-            vec![
-                "--exchange".as_ref(),
-                "a".as_ref(),
-                "--level".as_ref(),
-                "x".as_ref(),
-                task.as_os_str(),
-            ],
-            "unknown level \"x\"",
-        ),
+    let handoff = example("c", "accepted", "handoff-derived.json");
+    let (task, report, handoff) = (task.as_os_str(), report.as_os_str(), handoff.as_os_str());
+    let (exchange, level) = ("--exchange".as_ref(), "--level".as_ref());
+    let runs: Vec<Vec<&std::ffi::OsStr>> = vec![
+        vec![exchange, "b".as_ref(), level, "detailed".as_ref(), report],
+        vec![exchange, "b".as_ref(), level, "x".as_ref(), report],
+        vec![exchange, "b".as_ref(), level, "".as_ref(), report],
+        vec![exchange, "b".as_ref(), report, level],
+        vec![exchange, "a".as_ref(), level, "detailed".as_ref(), task],
+        vec![exchange, "c".as_ref(), level, "detailed".as_ref(), handoff],
+        vec![level, "detailed".as_ref(), exchange, "b".as_ref(), report],
+        vec![level],
     ];
-    for (args, message) in runs {
-        let output = Command::new(env!("CARGO_BIN_EXE_aealp-check"))
-            .args(&args)
-            .output()
-            .unwrap();
-        assert_eq!(code(&output), 2, "{args:?}");
-        assert_eq!(stdout(&output), "", "{args:?}");
-        assert!(
-            stderr(&output).starts_with("error: ") && stderr(&output).contains(message),
-            "{args:?}: {}",
-            stderr(&output)
+    for args in runs {
+        assert_eq!(
+            error_of(&args),
+            format!("error: unknown option --level. {USAGE}"),
+            "{args:?}"
         );
     }
-}
-
-#[test]
-fn a_level_that_is_given_twice_is_the_last_one_and_the_exchange_may_follow_it() {
-    let file = light_example("report-followed.json");
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_aealp-check"))
-            .args(args)
-            .arg(&file)
-            .output()
-            .unwrap()
-    };
-    let output = run(&["--level", "detailed", "--level", "light", "--exchange", "b"]);
-    assert_eq!(stdout(&output), "accepted\n");
-    let output = run(&["--exchange", "b", "--level", "light", "--level", "detailed"]);
-    assert_eq!(code(&output), 1);
+    // The option written with a value of its own is an unknown option as well.
+    assert_eq!(
+        error_of(&[exchange, "b".as_ref(), "--level=detailed".as_ref(), report]),
+        format!("error: unknown option --level=detailed. {USAGE}")
+    );
 }

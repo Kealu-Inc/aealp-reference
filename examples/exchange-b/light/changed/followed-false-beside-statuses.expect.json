@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/followed",
-  "change": "added",
-  "verdict": "invalid",
-  "item": "B5 status for each requirement: bare confirmation of the lighter level",
-  "reason": "expected the value true"
-}

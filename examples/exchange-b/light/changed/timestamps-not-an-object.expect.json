@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/timestamps",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B7 timestamps",
-  "reason": "expected object"
-}
