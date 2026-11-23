@@ -1,6 +1,6 @@
 [package]
 name = "aealp-second-check"
-description = "A second, independently written checker for records of the AEALP exchanges (version 0.1, Proposed)"
+description = "A second checker for records of the AEALP exchanges (version 0.1, Proposed). It shares no code with aealp-check."
 version = "0.1.0"
 edition = "2021"
 # The rust-version of the workspace, which the test rust_version.rs holds this manifest to.

@@ -121,8 +121,8 @@
     "C:/properties/requirements/items/properties/origin/properties/requirement_id/$ref": {"survives_d2": true, "pinned_by": ["examples/exchange-c/changed/origin-requirement-id-with-a-space.json"]},
     "C:/properties/requirements/items/properties/origin/properties/task_id/$ref": {"survives_d2": true, "pinned_by": ["examples/exchange-c/changed/origin-task-id-not-a-string.json"]},
     "C:/properties/requirements/items/properties/origin/type": {"survives_d2": true, "pinned_by": ["examples/exchange-c/changed/origin-not-an-object.json"]},
-    "C:/properties/requirements/items/type": {"survives_d2": true, "unpinned": "Equivalent mutant: the schema of A, which the schema of C takes in with allOf, holds the same keyword on the same field, so the schema of C judges no record differently with it deleted."},
-    "C:/properties/requirements/type": {"survives_d2": true, "unpinned": "Equivalent mutant: the schema of A, which the schema of C takes in with allOf, holds the same keyword on the same field, so the schema of C judges no record differently with it deleted."},
-    "C:/type": {"survives_d2": true, "unpinned": "Equivalent mutant: the schema of A, which the schema of C takes in with allOf, holds the same keyword on the same field, so the schema of C judges no record differently with it deleted."}
+    "C:/properties/requirements/items/type": {"survives_d2": true, "unpinned": "Equivalent: the schema of A, which the schema of C takes in with allOf, holds the same keyword on the same field, so the schema of C judges no record differently with it deleted."},
+    "C:/properties/requirements/type": {"survives_d2": true, "unpinned": "Equivalent: the schema of A, which the schema of C takes in with allOf, holds the same keyword on the same field, so the schema of C judges no record differently with it deleted."},
+    "C:/type": {"survives_d2": true, "unpinned": "Equivalent: the schema of A, which the schema of C takes in with allOf, holds the same keyword on the same field, so the schema of C judges no record differently with it deleted."}
   }
 }

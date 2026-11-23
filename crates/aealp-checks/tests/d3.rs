@@ -1444,7 +1444,7 @@ fn a_workspace_that_cannot_be_built_is_unmeasured() {
     assert!(error.starts_with("cannot run cargo: "), "{error}");
 }
 
-/// CE-9581: the regression of a directory that holds no manifest and lies inside another clone.
+/// The regression of a directory that holds no manifest and lies inside another clone.
 #[test]
 fn an_empty_directory_inside_a_clone_is_not_built_as_that_clone() {
     // `cargo build` without `--manifest-path` takes the nearest `Cargo.toml` of a parent

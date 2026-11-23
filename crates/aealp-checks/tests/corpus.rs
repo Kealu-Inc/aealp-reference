@@ -495,7 +495,7 @@ fn the_site_items_of_c_are_those_of_the_policy_package() {
 
 #[test]
 fn the_site_items_do_not_hold_what_this_repository_chose() {
-    // These are the choices of the README section "Chosen by this repository" that name a field
+    // These are the choices of the README section "Where the protocol is silent" that name a field
     // of a record: the site states no field name, so the required status of each is the
     // repository's.
     let chosen = [

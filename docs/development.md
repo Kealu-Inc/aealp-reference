@@ -1,0 +1,92 @@
+# Development
+
+This document covers how to build and test the workspace, which Rust version it needs and what the tests do.
+
+For what the programs under `checks/` do, see [checks.md](checks.md). For the checker, see [checker.md](checker.md). For the installer, see [installer.md](installer.md). The overview is in [README.md](../README.md).
+
+## The workspace
+
+All code is Rust. `install.sh` and the executables under `checks/` are shell launchers that start Rust programs and hold no logic of their own.
+
+| Crate | Kind | What it is |
+| --- | --- | --- |
+| `crates/aealp-check` | Library and binary | The checker. |
+| `crates/aealp-second-check` | Binary | A second checker, written apart from the first. |
+| `crates/aealp-install` | Library and binary | The installer of the skill. |
+| `crates/aealp-checks` | Library and binaries | The code that the checks share, and one binary for each check (`d2`, `d3`, `d4`, `d5` and `d6-install`) and for `pins`. |
+
+## Build and test
+
+```
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+```
+
+The first command builds every crate. The second runs every test. The third runs clippy and treats a warning as an error. The fourth checks the formatting and changes nothing.
+
+## Rust version
+
+The workspace sets `rust-version` to 1.88 in `[workspace.package]` of `Cargo.toml`, and each crate inherits it.
+
+- 1.88 is the highest `rust-version` that a package of `Cargo.lock` declares. `time` 0.3.55 declares 1.88, and `jsonschema` 0.61.2 declares 1.85.
+- The code of this repository needs 1.82, for `Option::is_none_or`.
+- A toolchain below 1.88 stops with the version message of cargo, and not with a compiler error.
+
+The version is read from the declarations of the packages. No test builds the workspace with a 1.88 toolchain.
+
+`crates/aealp-checks/tests/rust_version.rs` fails when a crate does not declare the version, when a package of `Cargo.lock` requires more, or when the version is higher than the highest that a package outside the workspace declares.
+
+## What the tests do
+
+### The checker
+
+`crates/aealp-check/tests` holds three files:
+
+- `cli.rs` runs the command on tasks, handoffs and reports. It checks what the command prints on each stream and its exit status, including the branches that print `error:`.
+- `validate.rs` tests the library on the examples under `examples/` and on records that it changes in memory.
+- `lines.rs` checks exact lines and statuses where the other two read a prefix. These are the reason of a timestamp that fails the pattern and of one that fails the format, and the lines that no text of a record can forge.
+
+### The second checker
+
+`crates/aealp-second-check` has unit tests beside its source files and three files under `tests/`:
+
+- `command_line.rs` tests the usage errors, `--help` and the files that cannot be judged. Every error must exit 2, print `error:` on standard error and print nothing on standard output.
+- `corpus.rs` runs the built program over every case of the examples and compares what it prints and its exit status with what the case expects. Each exchange is one test, and a test lists every case that differs by name before it fails.
+- `records.rs` tests records that are not what an exchange expects: values that are not objects, and objects with many faults at once.
+
+### The installer
+
+`crates/aealp-install/tests/install.rs` starts the installer as a program in a scratch repository. Each test has a `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` of its own, and no test touches a real home. A directory that a test expects to survive a removal is one the test creates.
+
+The test that stops a run with a directory that the user cannot write is `the_list_is_written_before_the_first_target_so_that_a_run_that_stops_is_still_reached`. It prints `skipped` and passes when the user can write there, as root can.
+
+### The checks
+
+`crates/aealp-checks/tests` holds the tests of the programs under `checks/`, of their launchers and of the data files.
+
+**Programs.** `d2.rs`, `d3.rs`, `d4.rs` and `d5.rs` run each program on the real repository and on scratch copies of it that are broken in one way each.
+
+- The tests of `d3` and `d4` use stand-ins for the command line that print what a broken checker would.
+- The tests of `d5` use scratch copies that hold a stand-in for the second program. The stand-in is a small Rust package of its own. It starts the checker and passes the output through. Each test changes the stand-in or its files in one way. All tests of `d5` and of its launcher share one stand-in: `crates/aealp-checks/tests/second_stand_in/mod.rs`.
+- `d2_cli.rs` runs the program `d2` with each form of its arguments. `arguments.rs` checks that each program that takes arguments prints `unmeasured:` and exits 2 for an argument that is not valid UTF-8, and does not panic.
+- `d6_install.rs` runs the installer check on this repository, through the real `install.sh`, with a `HOME` that must be as it was afterwards. It also runs it on scratch repositories whose `install.sh` is a stand-in that carries one fault each.
+
+**Launchers.** `launcher.rs` tests `checks/d2`, `launcher_d3.rs` tests `checks/d3`, `launcher_d4.rs` tests `checks/d4`, `launcher_d5.rs` tests `checks/d5`, and `install_launcher.rs` tests `install.sh`.
+
+- They start `cargo` in scratch copies of the workspace.
+- For the cases that need no build, they run the launcher with a `cargo` of their own first in the `PATH`.
+- The tests of the four check launchers run them under `sh`, `dash`, `bash` and `zsh`, with `-e` set and without, where the system has the shell, and with a `PATH` that holds no `dirname`. A shell that is missing is skipped, and the test prints that it was. A test fails when `sh` did not run.
+- `crates/aealp-checks/tests/launcher_support/mod.rs` holds a lock. `cargo build` replaces the file of a program under `target/` each time it runs, so a launcher that starts a program while another launcher builds it can print `cannot run the checker`. The launcher tests of `checks/d3`, `checks/d4` and `checks/d5` hold the lock while a launcher runs with the real `cargo`. The tests of the programs `d3`, `d4` and `d5` hold a lock for the same reason. So no test starts a program while another builds it.
+- A test that reads a launcher and not the build gives it a copy of the checker that no build replaces.
+- The tests of `install.sh` run it one at a time. Two runs at once can end each other, because `cargo run` links its binary again at the start of a run.
+
+The locks keep the tests apart from each other, and not from another process. A `cargo build` that another process runs in the same target directory while the tests run can replace the checker that a test starts. A test then prints `cannot run the checker`.
+
+**Data files.**
+
+- `corpus.rs` checks that every item that a schema requires has a refused example in which it is removed, and that `checks/site-items.json` and `checks/chosen-items.json` agree with the required items of the schemas. [checks.md](checks.md#the-lists-of-item-names) lists these tests.
+- `names.rs` checks that every field of the schemas has a name, that the names the site lists are the labels of `checks/site-items.json`, and that the expect files of the refused examples carry the names that the checker prints.
+- `pins.rs` checks that `checks/constraint-pins.json` is true, and that it stops being true when a case is removed, a class is added or a class is listed wrongly. [checker.md](checker.md#value-constraints) describes the list.
+- `skill.rs` checks the front matter of `skill/aealp/SKILL.md` and the statements it makes about the checker, such as the refusal lines it quotes.

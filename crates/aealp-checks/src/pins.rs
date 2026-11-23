@@ -447,7 +447,7 @@ pub fn sweep(root: &Path) -> Result<Vec<Row>, String> {
 ///     },
 ///     "C:/type": {
 ///       "survives_d2": true,
-///       "unpinned": "Equivalent mutant."
+///       "unpinned": "Equivalent."
 ///     }
 ///   }
 /// }
