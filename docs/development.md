@@ -11,9 +11,11 @@ All code is Rust. `install.sh` and the executables under `checks/` are shell lau
 | Crate | Kind | What it is |
 | --- | --- | --- |
 | `crates/aealp-check` | Library and binary | The checker. |
-| `crates/aealp-second-check` | Binary | A second checker, written apart from the first. |
+| `crates/aealp-second-check` | Binary | A second checker, written apart from the first. It is outside the workspace and has its own `Cargo.lock`. |
 | `crates/aealp-install` | Library and binary | The installer of the skill. |
 | `crates/aealp-checks` | Library and binaries | The code that the checks share, and one binary for each check (`d2`, `d3`, `d4`, `d5` and `d6-install`) and for `pins`. |
+
+The root manifest lists `crates/aealp-check`, `crates/aealp-checks` and `crates/aealp-install` as the members of the workspace, and excludes `crates/aealp-second-check`. The manifest of the second crate holds an empty `[workspace]` table of its own, and gives the package fields that the other crates take from the workspace (`version`, `edition`, `rust-version`, `license` and `publish`) as values. [checks.md](checks.md#the-second-program-over-every-case) says what `checks/d5` does when the directory of the second crate is gone or broken.
 
 ## Build and test
 
@@ -24,19 +26,34 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-The first command builds every crate. The second runs every test. The third runs clippy and treats a warning as an error. The fourth checks the formatting and changes nothing.
+The first command builds every crate of the workspace. The second runs every test. The third runs clippy and treats a warning as an error. The fourth checks the formatting and changes nothing.
+
+The second crate is outside the workspace, so these four commands leave it out. `cargo test --workspace` runs its tests all the same, through `crates/aealp-checks/tests/second_crate.rs`. That test starts `cargo test --locked --offline --manifest-path crates/aealp-second-check/Cargo.toml` and requires:
+
+- exit status 0;
+- one result line for each of the four test targets of the crate, which are its binary and the three files under its `tests/`;
+- at least one passed test in each target;
+- a count of passed tests that is not below the number that the file states.
+
+The other three commands are made for the second crate with the manifest path:
+
+```
+cargo build --locked --manifest-path crates/aealp-second-check/Cargo.toml
+cargo clippy --all-targets --manifest-path crates/aealp-second-check/Cargo.toml -- -D warnings
+cargo fmt --check --manifest-path crates/aealp-second-check/Cargo.toml
+```
 
 ## Rust version
 
-The workspace sets `rust-version` to 1.88 in `[workspace.package]` of `Cargo.toml`, and each crate inherits it.
+The workspace sets `rust-version` to 1.88 in `[workspace.package]` of `Cargo.toml`, and each crate of the workspace inherits it. The second crate declares 1.88 in its own manifest, and has its own `Cargo.lock`.
 
-- 1.88 is the highest `rust-version` that a package of `Cargo.lock` declares. `time` 0.3.55 declares 1.88, and `jsonschema` 0.61.2 declares 1.85.
+- 1.88 is the highest `rust-version` that a package of either `Cargo.lock` declares. `time` 0.3.55 declares 1.88, and `jsonschema` 0.61.2 declares 1.85.
 - The code of this repository needs 1.82, for `Option::is_none_or`.
 - A toolchain below 1.88 stops with the version message of cargo, and not with a compiler error.
 
 The version is read from the declarations of the packages. No test builds the workspace with a 1.88 toolchain.
 
-`crates/aealp-checks/tests/rust_version.rs` fails when a crate does not declare the version, when a package of `Cargo.lock` requires more, or when the version is higher than the highest that a package outside the workspace declares.
+`crates/aealp-checks/tests/rust_version.rs` fails when a crate, the second crate among them, does not declare the version, when a package of either `Cargo.lock` requires more, or when the version is higher than the highest that a package outside the workspace and the second crate declares.
 
 ## What the tests do
 
@@ -55,6 +72,8 @@ The version is read from the declarations of the packages. No test builds the wo
 - `command_line.rs` tests the usage errors, `--help` and the files that cannot be judged. Every error must exit 2, print `error:` on standard error and print nothing on standard output.
 - `corpus.rs` runs the built program over every case of the examples and compares what it prints and its exit status with what the case expects. Each exchange is one test, and a test lists every case that differs by name before it fails.
 - `records.rs` tests records that are not what an exchange expects: values that are not objects, and objects with many faults at once.
+
+`cargo test --workspace` does not run these tests itself, because the crate is outside the workspace. `crates/aealp-checks/tests/second_crate.rs` starts them, as the section "Build and test" says. It also compares the `Cargo.lock` of the second crate with the root `Cargo.lock`. The second holds the versions of the root for the packages that both use, and the test fails when it holds a version of a shared package that the root does not.
 
 ### The installer
 

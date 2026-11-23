@@ -528,7 +528,7 @@ Every name and text that a line holds is escaped as `checks/d3` escapes it.
 
 `checks/d5` runs a second program on every case of the corpus and compares its verdicts with the checker's. The crate of the second program is `crates/aealp-second-check` by default. Its binary `aealp-second-check` has the command line of the first, `--exchange a|b|c <file>`, and prints the same lines and exits with the same statuses.
 
-`checks/d5` builds both programs and starts both on each case that `checks/d3` and `checks/d4` read. It compares what each prints and its exit status with what the case expects and with what the other did. It also reads the files of the second crate, to find out whether the crate stands apart from the first.
+`checks/d5` builds both programs and starts both on each case that `checks/d3` and `checks/d4` read. It compares what each prints and its exit status with what the case expects and with what the other did. It also reads the files of the second crate, and the manifest and files of the first crate toward it, to find out whether the two crates stand apart.
 
 The second program writes its `error:` message on one line. Each control character of the message, and U+2028 and U+2029, is written out as [Escaped text](#escaped-text) says (`\n`, `\r`, `\xNN`, `\u{2028}`), with a backslash left as it is. So an option, an exchange or a file name from the command line cannot start a line of its own.
 
@@ -541,18 +541,32 @@ The second program writes its `error:` message on one line. Each control charact
 
 Without `--second-bin`, the program builds the second crate with `cargo build --manifest-path <dir>/Cargo.toml` in that directory. It starts the executable of the binary that has the name of the package, as cargo names it. It builds the second program first and the first program after it. It builds neither when the Rust check below says the second crate is not Rust. It builds the first only when it has a second program to compare it with. So a launcher starts the programs of the clone that holds it.
 
-In a clone, cargo loads the whole workspace before it builds the program `d5`. Two cases stop cargo before `checks/d5` reads anything:
+The second crate is outside the workspace:
 
-- the root manifest lists the second crate as a member and the directory is gone;
-- the package of the second crate has the name of the first package.
+- The root manifest lists the three other crates as members and excludes `crates/aealp-second-check`.
+- The manifest of the second crate holds an empty `[workspace]` table of its own. It gives the package fields that the other crates take from the workspace (`version`, `edition`, `rust-version`, `license` and `publish`) as values.
+- The second crate has a `Cargo.lock` of its own. It holds the versions of the root `Cargo.lock` for the packages that both use. `crates/aealp-checks/tests/second_crate.rs` compares the two files. It fails when the second holds a version of a shared package that the root does not.
 
-The launcher then prints the message of cargo and `unmeasured: cargo exited 101`, and exits 2. That is not a pass. The lines `the second crate is missing` and `the second program is not a separate crate` appear when the root manifest does not list the second crate, and when the program `d5` is started with `--second` and `--bin` on a copy that cargo can load.
+Cargo loads the clone, and the program `d5` starts, whatever the directory of the second crate holds. Each of these gives the line `D5 fails: ...` of the static checks below and exit status 1. None gives `unmeasured: cargo exited 101` and exit status 2:
+
+- the directory is gone;
+- the `Cargo.toml` is missing or is not TOML;
+- the package has the name of the first package.
+
+`checks/d5` builds the second crate whenever the Rust check holds. So two of these cases print a line `unmeasured: cannot build the second program: ...` after the failure, and the exit status is 1 all the same:
+
+- A package that has the name of the first package and a binary of another name (`cargo build named no executable for aealp-check`).
+- A directory that is a symbolic link to the first crate. It prints two lines `D5 fails: ...` and then `unmeasured: cannot build the second program: cargo build exited 101: ` and what cargo printed. What cargo prints there depends on the directories above the clone, and this section does not state it.
+
+The second crate is a workspace of its own. So cargo builds it into `target/` in its own directory unless `CARGO_TARGET_DIR` is set. `cargo test` runs these cases through the launcher and through the program.
 
 ### The four static checks
 
-`checks/d5` makes four checks on the files of the second crate, before it builds any program. Each is yes or no. The first no of a check is one line `D5 fails: <reason>` that names the file and, where the file has one, the line and the key. A check that holds is yes. The pass line says yes for all four.
+`checks/d5` makes four checks on the files of the second crate, before it builds any program. The check Separate crate reads the first crate toward the second as well. Each is yes or no. The first no of a check is one line `D5 fails: <reason>` that names the file and, where the file has one, the line and the key. A check that holds is yes. The pass line says yes for all four.
 
-**Rust.** The second directory has a `Cargo.toml` with a `[package]` that has a name, and at least one `.rs` file under it.
+**Rust.** The second directory has a `Cargo.toml` with a `[package]` that has a name, and at least one `.rs` file under it that is not in the directory `target` directly under it.
+
+The files are the ones that the walk of the second directory finds. The walk does not follow a symbolic link to a directory. So a file that a target of the manifest names outside the directory is no Rust under it, whether its path is spelled with `..` segments or through a link.
 
 **Separate crate.** All of these hold:
 
@@ -562,7 +576,21 @@ The launcher then prints the message of cargo and `unmeasured: cargo exited 101`
 
 Two names are the same when they differ only in the case of a letter or in a hyphen where the other has an underscore.
 
-**Manifest independent.** No dependency of the second manifest is the first package or the package of the repository checks. A dependency is one of them by its key, by a `package = "..."` rename, or by a `path` that lies inside the directory of either package, with `..` segments and symbolic links resolved.
+The first crate is read toward the second as well, so that the two programs are not the source of one crate. All of these hold for the first crate:
+
+- No path of its manifest lies inside the second directory, with `..` segments and symbolic links resolved. The paths are the `path` of `[lib]` and of each `[[bin]]`, `[[test]]`, `[[bench]]` and `[[example]]`, `build` of `[package]`, and the `path` of every dependency, in every table that Manifest independent lists. A dependency with `workspace = true` is read through the entry of the workspace.
+- No symbolic link under the first crate's directory leads into the second directory.
+- No `.rs` file of the first crate holds an `include!`, `include_str!`, `include_bytes!` or `path` attribute with a string that lies inside the second directory. The strings of a macro are joined as No source reference says, and the joined string is read the same way.
+
+The first crate is not read for words, since its text may mention the second.
+
+**Manifest independent.** No dependency of the second manifest is the first package or the package of the repository checks, and none is a crate outside the second directory.
+
+A dependency is the first package or the checks package by its key, by a `package = "..."` rename, or by a `path` that lies inside the directory of either package, with `..` segments and symbolic links resolved.
+
+A dependency with a `path` that, resolved, lies outside the second directory is a crate that is not part of the second program. It fails the check whatever the crate there depends on. A helper crate beside the second one that depends on the first would otherwise carry the first into the second. A path that goes out of the second directory and comes back in is inside. A symbolic link under the second directory that leads out is outside.
+
+The second manifest is not the only one that is read. Every file named `Cargo.toml` under the second directory is read the same way: its own first, and the others in the order of their paths. The paths of each are resolved from its own directory. The name is `Cargo.toml` as written, and a symbolic link to a directory is not followed.
 
 Every table that can hold a dependency is read:
 
@@ -572,16 +600,18 @@ Every table that can hold a dependency is read:
 - every table `patch.<source>`;
 - `replace`, whose keys are package specifications such as `aealp-check:0.1.0`.
 
-A dependency with `workspace = true` is the entry of the same key in `[workspace.dependencies]` of the manifest of the workspace. That entry is read as a dependency is, with its `path` taken from the directory of the workspace manifest. The workspace manifest is the directory that `workspace` of the package names, or the first `Cargo.toml` with a `[workspace]` in the directories above the second crate, up to the root. When the second directory is not below the root, the search goes up to the root of the file system. The workspace manifest is read only when the second manifest has such a dependency and no `[workspace]` of its own.
+A dependency with `workspace = true` is the entry of the same key in `[workspace.dependencies]` of the manifest of the workspace. That entry is read as a dependency is, with its `path` taken from the directory of the workspace manifest. The workspace manifest is the directory that `workspace` of the package names, or the first `Cargo.toml` with a `[workspace]` in the directories above the manifest, up to the root. When the second directory is not below the root, the search goes up to the root of the file system. The workspace manifest is read only when the manifest has such a dependency and no `[workspace]` of its own.
 
 The manifest is read with a TOML parser (the `toml` crate). A dotted key, a quoted key, an inline table, a table with its own header and an array over several lines are read as cargo reads them.
 
 **No source reference.** All of these hold:
 
-- No `.rs` file under the second directory names `aealp_check`, `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, whatever the case of its letters. The files are `src`, `tests`, `benches`, `examples`, `build.rs` and any other. The name counts in code, in a comment or in a string. A whole word is one that has no letter, digit or underscore on either side.
-- No file holds an `include!`, `include_str!` or `include_bytes!`, or a `path` attribute, with a string literal that lies inside the directory of either package when it is resolved against the directory of the file. For a macro the string is also resolved against the directory of the manifest, which is where `concat!(env!("CARGO_MANIFEST_DIR"), "/...")` starts.
+- No `.rs` file under the second directory names `aealp_check`, `aealp_checks`, `aealp-check` or `aealp-checks` as a whole word, whatever the case of its letters. The files are `src`, `tests`, `benches`, `examples`, `build.rs` and any other. The files in the directory `target` directly under the second directory are not read, because it holds the build output of the second crate. The name counts in code, in a comment or in a string. A whole word is one that has no letter, digit or underscore on either side.
+- No file holds an `include!`, `include_str!` or `include_bytes!`, or a `path` attribute, with a string literal that lies inside the directory of either package when it is resolved against the directory of the file. The directory of the file is the base of a `path` attribute wherever it stands in the file.
+- For a macro the string is also resolved against the second directory, which is the directory of the second manifest. That is where `concat!(env!("CARGO_MANIFEST_DIR"), "/...")` starts in the files of the second crate itself. The files of a crate that has a manifest of its own below the second directory are resolved against the second directory too, and not against the directory of that manifest, which is what cargo gives them.
+- For a macro the string literals of its arguments are also joined in order, with the literal that is the argument of `env!(` left out. The joined string is resolved in the same two ways. `include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../aealp-", "check/src/lib.rs"))` reaches the first crate by `/../aealp-check/src/lib.rs`, which none of its literals does alone.
 - No symbolic link under the second directory leads into either package.
-- The files that the second manifest names are checked too: the `path` of `[lib]` and of each `[[bin]]`, `[[test]]`, `[[bench]]` and `[[example]]`, and `build` of `[package]`. None lies inside the directory of either package, with `..` segments and symbolic links resolved. A `.rs` file among them that lies outside the second directory is read as the files of the tree are, after them.
+- The files that a manifest under the second directory names are checked too: the `path` of `[lib]` and of each `[[bin]]`, `[[test]]`, `[[bench]]` and `[[example]]`, and `build` of `[package]`, each resolved from the directory of the manifest that names it. None lies inside the directory of either package, with `..` segments and symbolic links resolved. A `.rs` file among them that lies outside the second directory is read, after the files of the tree, as that one file, for words, includes and `path` attributes. The files that it declares with `mod` are not read.
 
 A path into `schemas/`, `examples/` or the data files of `checks/` is allowed.
 
@@ -589,28 +619,43 @@ A path into `schemas/`, `examples/` or the data files of `checks/` is allowed.
 
 The start of each line after `D5 fails: `:
 
-- `the second crate is missing: <dir> does not exist` and `the second crate is missing: <dir> is not a directory`. The other checks are not made then.
+- `the second crate is missing: <dir> does not exist` and `the second crate is missing: <dir> is not a directory`. The other checks are not made then. A second directory that cannot be looked at, such as one below a directory that cannot be searched, is neither of the two. It is unmeasured: `cannot read <dir>: <error>`.
 - Rust: `the second program is not Rust: <dir> has no Cargo.toml`, `the second program is not Rust: <file> is not valid TOML: <message> (line <n>)`, `the second program is not Rust: <file> has no [package]`, `the second program is not Rust: <file> has no [package] name` and `the second program is not Rust: no .rs file under <dir>`.
 - Separate crate:
   - `the second program is not a separate crate: <file> is the manifest of the first crate`
   - `the second program is not a separate crate: <file>:<line>: the package name <name> is the name of the package <package> of this repository`
   - `the second program is not a separate crate: <dir> is inside the first crate <dir>`
   - `the second program is not a separate crate: the first crate <dir> is inside <dir>`
+
+  The first crate toward the second:
+  - `the second program is not a separate crate: <first manifest>:<line>: <key> "<text>" is inside the second crate <second dir>`, where `<key>` is `[lib] path`, `[[bin]] path`, `[[test]] path`, `[[bench]] path`, `[[example]] path`, `[package] build` or, for a dependency, `[<table>] key <name> path`. A dependency with `workspace = true` is named with `takes the entry of the workspace`, as under Manifest independent below.
+  - `the second program is not a separate crate: <link> is a symbolic link into the second crate <second dir>`
+  - `the second program is not a separate crate: <file>:<line>: <form> of "<string>" reaches the second crate <second dir>`, with `<form>` as under No source reference, and the joined string for a macro that joins.
 - Manifest independent:
   - `the second manifest depends on the first crate: <file>:<line>: [<table>] key <key> names the package <package>`
   - `... key <key> renames the package <package> (package = "<text>")`
   - `... key <key> has the path "<text>", which is inside the package <package>`
+  - `the second manifest depends on a crate outside its own directory: <file>:<line>: [<table>] key <key> has the path "<text>", which is outside <second dir>`
 
-  The table is written as a header is, such as `dev-dependencies`, `target.'cfg(unix)'.dependencies` or `patch.crates-io`. A dependency with `workspace = true` is named as `... <file>:<line>: [<table>] key <key> takes the entry of the workspace: <manifest>:<line>: [workspace.dependencies] key <key> ...`, with one of the three tails above for the entry. Of the dependencies that the check finds, the one that stands first in the file is named.
+  The table is written as a header is, such as `dev-dependencies`, `target.'cfg(unix)'.dependencies` or `patch.crates-io`. A dependency with `workspace = true` is named as `... <file>:<line>: [<table>] key <key> takes the entry of the workspace: <manifest>:<line>: [workspace.dependencies] key <key> ...`, with one of the first three tails above for the entry. Of the dependencies that the check finds, the one that stands first in the file is named, in the first manifest that has one. `<file>` is the manifest that holds the dependency, which can be a `Cargo.toml` below the second directory.
+
+  A dependency whose path lies outside the second directory is named with the line about a crate outside its own directory. For an entry of the workspace that line is written with `takes the entry of the workspace` too. A dependency that is the first package or the checks package by its key, its rename or a path inside either is named as the first crate and not as outside, whatever its path.
 - No source reference:
   - `the second program refers to the source of the first crate: <file>:<line>: names <word>`
   - `... <file>:<line>: <form> of "<string>" reaches the package <package>`, where `<form>` is `include!`, `include_str!`, `include_bytes!` or `#[path]`
   - `... <file> is a symbolic link into the package <package>`
-  - `... <manifest>:<line>: <key> "<text>" is inside the package <package>`, where `<key>` is `[lib] path`, `[[bin]] path`, `[[test]] path`, `[[bench]] path`, `[[example]] path` or `[package] build`
+  - `... <manifest>:<line>: <key> "<text>" is inside the package <package>`, where `<key>` is `[lib] path`, `[[bin]] path`, `[[test]] path`, `[[bench]] path`, `[[example]] path` or `[package] build`, and `<manifest>` is a `Cargo.toml` under the second directory
 
-  The check names the first reference in the first file that holds one, and it names an include rather than a word inside its own string. It looks at the symbolic links of the tree first, then reads the `.rs` files of the tree, then the `.rs` files that the manifest names outside the second directory, and the keys of the manifest last. So a reference in a file is named before a key of the manifest that reaches the same package. `<word>` is written in lower case, as the scan compares it: `// AEALP-CHECK` is named `names aealp-check`.
+  For a macro that joins its strings, `<string>` is the joined string, such as `include_str! of "/../aealp-check/src/lib.rs" reaches the package aealp-check`. The check names the first reference in the first file that holds one, and it names an include rather than a word inside its own string. It looks at the symbolic links of the tree first, then reads the `.rs` files of the tree, then the `.rs` files that the manifest names outside the second directory, and the keys of the manifest last. So a reference in a file is named before a key of the manifest that reaches the same package. `<word>` is written in lower case, as the scan compares it: `// AEALP-CHECK` is named `names aealp-check`.
 
-A file that cannot be read is unmeasured (`cannot read <file>: <error>`). So is a manifest of the first crate or of the checks crate that cannot be read or has no package name.
+A file that cannot be read is unmeasured (`cannot read <file>: <error>`). So is a manifest of the first crate or of the checks crate that cannot be read or has no package name. More cases:
+
+- A `Cargo.toml` below the second directory, other than the second crate's own, that is not valid TOML (`<file> is not valid TOML: <message> (line <n>)`) or not valid UTF-8 (`cannot read <file>: stream did not contain valid UTF-8`) is unmeasured. The exit status is 2 when nothing else failed.
+- The second crate's own manifest that is not valid TOML is the failure `the second program is not Rust: <file> is not valid TOML: <message> (line <n>)`, and the exit status is 1. One that is not valid UTF-8 is unmeasured, as every file that cannot be read is.
+- `the second program is not Rust: no .rs file under <dir>` is printed only when the walk of the second directory could look at everything under it.
+- Each of these is `cannot read <path>: <error>`: a directory that the walk cannot list, an entry of a directory that can be listed and not searched (mode 444), and a symbolic link that the walk cannot follow for a reason other than that the file it names is not there. A link through a file that is not a directory and a link to itself are links of that kind. A link to a file that is not there is not one. The walk is then incomplete, `checks/d5` does not say that no `.rs` file is there, and the exit status is 2 when nothing else failed.
+- A file outside the second directory that a manifest names, and that `checks/d5` cannot look at, is `cannot read <file>: <error>` too. An example is a file in a directory that cannot be searched. It is said once for however many targets name it. It does not make the walk incomplete, so a failure that `checks/d5` observed in the same run, `no .rs file under <dir>` included, is still printed.
+- A path of a manifest that names a file that is not there, that runs through a file that is not a directory, or that is not a regular file, such as a directory, is not read and is not unmeasured.
 
 ### The cases
 
@@ -653,8 +698,8 @@ The causes are those of `checks/d3`, and these:
 
 - `cannot build the second program: <why>`, when `cargo build` for the second crate fails or names no executable for the package. `cannot build the checker: <why>` for the first program.
 - `cannot run the second program <path>: <error>` and `cannot run the checker <path>: <error>`, when a program does not exist or cannot be started. The reason is printed once, and no further case is run.
-- `cannot read <file>: <error>` for a file of the second crate, for the manifests below `crates/aealp-check` and `crates/aealp-checks`, and for a manifest of a workspace that the second manifest takes a dependency from.
-- `<file> is not valid TOML: <message> (line <n>)` and `<file> has no [package] name` for the manifests below `crates/aealp-check` and `crates/aealp-checks`. `<file> is not valid TOML: ...` for the manifest of a workspace that the second manifest takes a dependency from.
+- `cannot read <file>: <error>` for a file of the second crate, for a `.rs` file and a directory of the first crate (`crates/aealp-check`), which `checks/d5` reads toward the second, for the manifests below `crates/aealp-check` and `crates/aealp-checks`, and for a manifest of a workspace that the second manifest takes a dependency from.
+- `<file> is not valid TOML: <message> (line <n>)` and `<file> has no [package] name` for the manifests below `crates/aealp-check` and `crates/aealp-checks`. `<file> is not valid TOML: ...` for the manifest of a workspace that the second manifest takes a dependency from, and for a `Cargo.toml` below the second directory other than its own. The own manifest that is not TOML is the failure `the second program is not Rust`.
 - Bad arguments: `unknown argument ...`, `--root needs a directory`, `--bin needs a file`, `--second needs a directory`, `--second-bin needs a file` and `an argument is not valid UTF-8`.
 
 Every name and text that a line holds is escaped as `checks/d3` escapes it.
@@ -663,7 +708,23 @@ Every name and text that a line holds is escaped as `checks/d3` escapes it.
 
 - **That the second builder never read the source of the first.** The static checks show that the files of the second crate do not refer to the first crate. They do not show how the second crate was written. A copy of the first crate's code under other names passes them. So does a second program that starts the first program through a path that its source builds at run time, and a program given with `--second-bin` that is a script that starts the first program. The second program that `checks/d5` accepts is one whose files carry no reference that the four checks find.
 - **A manifest that cargo refuses.** `checks/d5` reads the keys that it knows, and skips a `path`, `build` or `workspace` that is not a string, a `workspace = false`, and an inherited dependency that the workspace does not hold. With a build, cargo refuses the manifest and the check is unmeasured. With `--second-bin` nothing is built, and `checks/d5` passes such a manifest when the four checks hold.
-- **A reference that a check does not see.** This includes a string that is put together at run time or escaped (`"aealp\x5fcheck"`), a path that reaches the first crate through a symbolic link to a directory that is under the second directory (a link is checked, and not followed), a dependency that cargo reads from another file than the manifest, such as `.cargo/config.toml`, and a file that is not a `.rs` file.
+- **A reference that a check does not see.** This includes:
+  - a path that a build script or the code puts together at run time, such as an environment variable that a build script sets and an include reads, or a program that opens a file by a path it builds;
+  - a string that is escaped (`"aealp\x5fcheck"`);
+  - a string that a macro other than `concat!` and `env!(` puts together;
+  - a path that reaches the first crate through a symbolic link to a directory that is under the second directory (a link is checked, and not followed);
+  - a dependency that cargo reads from another file than a `Cargo.toml`, such as `.cargo/config.toml`;
+  - a file that is not a `.rs` file.
+
+  Of the first crate toward the second the same is true. The crate of the repository checks is not read toward the second.
+- **The build output of the second crate.** The directory `target` directly under the second directory is not read, because the second crate is built where it stands and a dependency's build script writes `.rs` files there. A `.rs` file in it that the source of the crate declares with `#[path]` or includes is not read either, though the string that names it is checked as any other. A directory named `target` anywhere else is read.
+- **A crate below the second directory that reaches the first with the depth of its own directory.** `checks/d5` resolves the strings of an include macro against the second directory. Cargo gives a crate that has a manifest of its own below the second directory that directory as `CARGO_MANIFEST_DIR`. In `helper/src/lib.rs` of a package `helper/` under the second directory, `include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../aealp-", "check/src/lib.rs"))` reaches the first crate and is not found. The string `/../aealp-check/src/lib.rs` in the same place is found, though cargo resolves it to a place below the second directory.
+- **A file outside the second directory that a manifest names.** The `.rs` file that a `path` of `[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`, or `build`, of a manifest under the second directory names outside the second directory is read as that one file. The files that it declares with `mod x;` are not read, and the path itself is not refused. A `[[bin]] path` of `../aealp-helper/src/main.rs`, whose `mod inner;` is a file that names `aealp_check`, passes.
+- **A `path` attribute inside an inline module.** `checks/d5` resolves a `#[path]` against the directory of the file. Rustc resolves one inside an inline module, `mod outer { #[path = "..."] mod x; }` in a `main.rs`, `lib.rs` or `mod.rs`, against the directory of the file with the name of the module added, `src/outer/` for `src/main.rs`. A `#[path]` there that reaches the first crate with the depth of that directory is not found. One with the depth of the directory of the file is found, though rustc resolves it elsewhere.
+- **A manifest named `cargo.toml`.** `checks/d5` reads the files named `Cargo.toml` and no other spelling. A file system that does not tell the case of letters apart, such as the default one of macOS, gives cargo the manifest of a path dependency whose file is named `cargo.toml`. So cargo builds that dependency and `checks/d5` does not read its manifest.
+- **A crate that the first crate depends on by path, outside both crates, whose own manifest depends on the second crate by path.** The manifests of crates outside the first crate and the second directory are not read, so `checks/d5` passes.
+- **The lock file of the second crate.** The build of the second crate does not pass `--locked`. A `Cargo.lock` of the second crate that is missing or out of date is written by the build and not refused. The test of the repository with its own second crate fails when the build changes `crates/aealp-second-check/Cargo.lock` in the clone. No test covers the build of another second crate.
+- **The manifest of the second crate that is a FIFO.** `checks/d5` opens it to read it, waits for a writer and does not end.
 - **Cases that the corpus does not hold.** `checks/d5` runs the cases of the corpus. A second program that gives the right verdict for each of them and a wrong one for another record is not found. It does not fix the number of cases either: a deleted case of a class that has another case leaves `checks/d5` passing with a lower count, which the pass line shows. `pins` and `cargo test` fail when a class loses the case that pins it.
 - **The bare-followed pair.** `checks/d4` holds `changed/followed-instead-of-statuses.json` to `accepted/report-detailed.json` and requires the first program to refuse it. `checks/d5` reads the report as a changed case and does not run the pair. With the case deleted, `checks/d5` passes with one case less in the count of the reports, as it does for any deleted case, and `checks/d4` fails.
 - **The first program.** `checks/d3` and `checks/d4` compare it with the expectations, and `checks/d5` compares the second program with them. A first program that is wrong on a case fails `checks/d5` on that case too.
