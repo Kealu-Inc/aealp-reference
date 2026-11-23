@@ -4,19 +4,17 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::exchange::{Exchange, Level};
+use crate::exchange::Exchange;
 
 pub const USAGE: &str = "\
-Usage: aealp-second-check --exchange a|b|c [--level light|detailed] <file>
+Usage: aealp-second-check --exchange a|b|c <file>
 
 Checks one JSON record against the rules of an AEALP exchange, version 0.1.
 
 Options:
-  --exchange a|b|c        The exchange whose rules apply: a for a task with its Policy Package,
-                          b for a report with its Evidence Record, c for a handoff.
-  --level light|detailed  The level at which a report is checked. It applies to exchange b only.
-                          The default is detailed. When it is given twice, the last one applies.
-  --help                  Print this usage and exit.
+  --exchange a|b|c  The exchange whose rules apply: a for a task with its Policy Package,
+                    b for a report with its Evidence Record, c for a handoff.
+  --help            Print this usage and exit.
 
 When the record is accepted, the program prints accepted and exits 0. When it is refused, the program
 prints one line for each refused item and exits 1. When the command line is wrong, or the file cannot be
@@ -34,7 +32,6 @@ pub enum Command {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request {
     pub exchange: Exchange,
-    pub level: Level,
     pub file: PathBuf,
 }
 
@@ -69,7 +66,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
         match word.as_str() {
             "--help" => return Ok(Command::Help),
             "--exchange" => draft.take_exchange(words.next())?,
-            "--level" => draft.take_level(words.next())?,
             option if option.starts_with('-') && option != "-" => {
                 return Err(UsageError(format!("The option {option} is not known.")));
             }
@@ -83,7 +79,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageE
 #[derive(Default)]
 struct Draft {
     exchange: Option<Exchange>,
-    level: Option<Level>,
     file: Option<String>,
 }
 
@@ -101,20 +96,6 @@ impl Draft {
         }
     }
 
-    /// A level that is given twice is the last one, as the specification says.
-    fn take_level(&mut self, value: Option<String>) -> Result<(), UsageError> {
-        let value = value.ok_or_else(|| {
-            UsageError::new("The option --level needs a value: light or detailed.")
-        })?;
-        let level = Level::from_flag(&value).ok_or_else(|| {
-            UsageError(format!(
-                "The level {value} is not known: use light or detailed."
-            ))
-        })?;
-        self.level = Some(level);
-        Ok(())
-    }
-
     fn take_file(&mut self, value: String) -> Result<(), UsageError> {
         match self.file.replace(value) {
             Some(_) => Err(UsageError::new("Only one file can be checked at a time.")),
@@ -126,17 +107,11 @@ impl Draft {
         let exchange = self
             .exchange
             .ok_or_else(|| UsageError::new("The option --exchange is required."))?;
-        if self.level.is_some() && exchange != Exchange::B {
-            return Err(UsageError::new(
-                "The option --level applies to exchange b only.",
-            ));
-        }
         let file = self
             .file
             .ok_or_else(|| UsageError::new("A file to check is required."))?;
         Ok(Command::Check(Request {
             exchange,
-            level: self.level.unwrap_or(Level::Detailed),
             file: PathBuf::from(file),
         }))
     }

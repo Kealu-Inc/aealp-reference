@@ -5,9 +5,8 @@
 //! read `accepted/`, `refused/` and `changed/` of an exchange with these functions, so that an
 //! entry that is not a file of an allowed name is an `unexpected entry` in each of them, and a
 //! name in a line is written the same way. The entries of `examples/` and of an exchange directory
-//! are read with [`check_examples_directory`], [`check_exchange_directory`] and
-//! [`check_light_directory`]: an entry there that is not a directory of an allowed name is an
-//! `unexpected entry` too.
+//! are read with [`check_examples_directory`] and [`check_exchange_directory`]: an entry there that
+//! is not a directory of an allowed name is an `unexpected entry` too.
 
 use std::ffi::OsString;
 use std::fs;
@@ -83,9 +82,6 @@ pub(crate) enum Kind {
     /// `changed/`: the expect file names what the case changed in its base and what the command
     /// prints for it.
     Changed,
-    /// `light/accepted/` of exchange B: a report that is accepted at the lighter level, with an
-    /// expect file that says how it is read at the detailed level.
-    AcceptedWithExpect,
 }
 
 impl Kind {
@@ -93,7 +89,7 @@ impl Kind {
     fn allows_expect(self) -> bool {
         match self {
             Kind::Accepted => false,
-            Kind::Refused | Kind::Changed | Kind::AcceptedWithExpect => true,
+            Kind::Refused | Kind::Changed => true,
         }
     }
 }
@@ -219,7 +215,7 @@ fn list_entries(
     Some(listing)
 }
 
-/// The directories that an exchange directory holds. `light/` is the lighter level of exchange B.
+/// The directories that an exchange directory holds.
 const EXCHANGE_DIRECTORIES: [&str; 3] = ["accepted", "refused", "changed"];
 
 /// Records an `unexpected entry` for each entry of `dir` that is not a directory with a name of
@@ -281,23 +277,9 @@ pub(crate) fn check_examples_directory(root: &Path, found: &mut Findings) {
     only_directories(&root.join("examples"), root, &names, found);
 }
 
-/// The entries of the directory of `exchange`: `accepted/`, `refused/` and `changed/`, and for
-/// exchange B `light/`.
+/// The entries of the directory of an exchange: `accepted/`, `refused/` and `changed/`.
 pub(crate) fn check_exchange_directory(root: &Path, exchange: Exchange, found: &mut Findings) {
-    let mut names = EXCHANGE_DIRECTORIES.to_vec();
-    if exchange == Exchange::B {
-        names.push("light");
-    }
     let dir = root.join("examples").join(exchange.example_dir());
-    only_directories(&dir, root, &names, found);
-}
-
-/// The entries of `examples/exchange-b/light/`: the three directories of an exchange.
-pub(crate) fn check_light_directory(root: &Path, found: &mut Findings) {
-    let dir = root
-        .join("examples")
-        .join(Exchange::B.example_dir())
-        .join("light");
     only_directories(&dir, root, &EXCHANGE_DIRECTORIES, found);
 }
 
@@ -410,21 +392,15 @@ pub(crate) fn rel(root: &Path, path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_examples_directory, check_exchange_directory, check_light_directory, classify, list,
-        list_entries, only_directories_in, parse_expect, restore, Entry, Findings, Kind, Seen,
-        Taken,
+        check_examples_directory, check_exchange_directory, classify, list, list_entries,
+        only_directories_in, parse_expect, restore, Entry, Findings, Kind, Seen, Taken,
     };
     use aealp_check::Exchange;
     use serde_json::{json, Value};
     use std::fs;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
-    const KINDS: [Kind; 4] = [
-        Kind::Accepted,
-        Kind::Refused,
-        Kind::Changed,
-        Kind::AcceptedWithExpect,
-    ];
+    const KINDS: [Kind; 3] = [Kind::Accepted, Kind::Refused, Kind::Changed];
 
     #[test]
     fn an_expect_file_is_an_entry_of_the_directories_that_allow_one() {
@@ -526,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn an_exchange_directory_holds_its_three_directories_and_exchange_b_holds_light_too() {
+    fn an_exchange_directory_holds_its_three_directories_and_nothing_else() {
         for exchange in Exchange::ALL {
             let check = |root: &std::path::Path, found: &mut Findings| {
                 check_exchange_directory(root, exchange, found)
@@ -535,20 +511,16 @@ mod tests {
             let found = stray_entries(
                 below,
                 &["stray.txt", "accepted.json"],
-                &["accepted", "refused", "changed", "light", "stray-dir"],
+                &["accepted", "refused", "changed", "stray-dir"],
                 &[("link", "accepted")],
                 check,
             );
-            let mut expected = vec![
+            let expected = vec![
                 format!("unexpected entry examples/{below}/accepted.json"),
                 format!("unexpected entry examples/{below}/link"),
                 format!("unexpected entry examples/{below}/stray-dir"),
                 format!("unexpected entry examples/{below}/stray.txt"),
             ];
-            // Only exchange B has a lighter level.
-            if exchange != Exchange::B {
-                expected.insert(1, format!("unexpected entry examples/{below}/light"));
-            }
             assert_eq!(found.failures, expected, "{exchange:?}");
         }
     }
@@ -565,25 +537,6 @@ mod tests {
         assert_eq!(
             found.failures,
             ["unexpected entry examples/exchange-c/accepted"]
-        );
-    }
-
-    #[test]
-    fn the_light_directory_holds_the_three_directories_of_an_exchange() {
-        let found = stray_entries(
-            "exchange-b/light",
-            &["stray.txt"],
-            &["accepted", "refused", "changed", "detailed", "light"],
-            &[],
-            check_light_directory,
-        );
-        assert_eq!(
-            found.failures,
-            [
-                "unexpected entry examples/exchange-b/light/detailed",
-                "unexpected entry examples/exchange-b/light/light",
-                "unexpected entry examples/exchange-b/light/stray.txt",
-            ]
         );
     }
 
@@ -642,7 +595,6 @@ mod tests {
         let mut found = Findings::default();
         check_examples_directory(root.path(), &mut found);
         check_exchange_directory(root.path(), Exchange::A, &mut found);
-        check_light_directory(root.path(), &mut found);
         assert!(found.failures.is_empty() && found.unmeasured.is_empty());
         let examples = root.path().join("examples");
         fs::create_dir(&examples).unwrap();

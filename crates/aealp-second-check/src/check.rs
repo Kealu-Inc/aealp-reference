@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use crate::exchange::{Exchange, Level, SCHEMA_SOURCES};
+use crate::exchange::{Exchange, SCHEMA_SOURCES};
 use crate::interpret;
 use crate::names::{Names, NamesError};
 use crate::report;
@@ -40,10 +40,10 @@ impl From<NamesError> for CheckError {
     }
 }
 
-pub fn judge(record: &Value, exchange: Exchange, level: Level) -> Result<Verdict, CheckError> {
+pub fn judge(record: &Value, exchange: Exchange) -> Result<Verdict, CheckError> {
     let registry = Registry::compile(&SCHEMA_SOURCES)?;
     let names = Names::load(exchange)?;
-    let root = registry.root(exchange.schema_index(level)).ok_or_else(|| {
+    let root = registry.root(exchange.schema_index()).ok_or_else(|| {
         CheckError("the built-in schemas lack the schema of the exchange".to_string())
     })?;
     let violations = interpret::validate(&registry, root, record);

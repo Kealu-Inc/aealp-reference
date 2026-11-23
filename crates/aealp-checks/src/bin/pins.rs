@@ -2,7 +2,7 @@
 //!
 //! Prints, for each case, the classes that it pins, and the classes that no case pins with the
 //! reason that `checks/constraint-pins.json` gives; with `--classes`, each class first. The cases
-//! are those of D3 (exchanges A and C) and of D4 (exchange B, at both levels). Exit 0: the list is
+//! are those of D3 (exchanges A and C) and of D4 (exchange B). Exit 0: the list is
 //! true. Exit 1: the list differs from what was measured. Exit 2: unmeasured.
 //!
 //! The repository root is the current directory, or the directory given with `--root`.

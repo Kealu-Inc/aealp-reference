@@ -60,14 +60,13 @@ pub fn write_json(path: &Path, value: &Value) {
     fs::write(path, text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
 
-/// The directories that hold directories of allowed names and nothing else: `examples/`, the
-/// directory of each exchange and the `light/` directory of exchange B.
-pub const STRAY_PLACES: [&str; 5] = [
+/// The directories that hold directories of allowed names and nothing else: `examples/` and the
+/// directory of each exchange.
+pub const STRAY_PLACES: [&str; 4] = [
     "examples",
     "examples/exchange-a",
     "examples/exchange-b",
     "examples/exchange-c",
-    "examples/exchange-b/light",
 ];
 
 /// Puts one entry of each kind that no check allows into `place` below `root`: a file, a

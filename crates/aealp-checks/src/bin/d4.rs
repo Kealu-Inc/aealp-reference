@@ -1,5 +1,5 @@
-//! D4: runs the `aealp-check` binary over every case of exchange B, at the lighter and the detailed
-//! level, and compares what it prints with what the case expects.
+//! D4: runs the `aealp-check` binary over every case of exchange B and compares what it prints with
+//! what the case expects.
 //!
 //! Exit 0: passes. Exit 1: fails: a failure was observed, even if something else could not be
 //! measured. Exit 2: unmeasured: no failure was observed and something could not be measured (the

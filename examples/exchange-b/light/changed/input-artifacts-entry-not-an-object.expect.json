@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/input_artifacts/0",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B4 exact input artifact identifiers or digests: one artifact",
-  "reason": "expected object"
-}

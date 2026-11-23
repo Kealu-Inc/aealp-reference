@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::exchange::{Level, SCHEMA_SOURCES};
+use crate::exchange::SCHEMA_SOURCES;
 use crate::schema::{Registry, Schema};
 
 const SITE: &str = r#"{"exchanges": {"A": [
@@ -177,9 +177,9 @@ fn described_pointers(
     }
 }
 
-fn pointers_of_schema(registry: &Registry, exchange: Exchange, level: Level) -> BTreeSet<String> {
+fn pointers_of_schema(registry: &Registry, exchange: Exchange) -> BTreeSet<String> {
     let root = registry
-        .root(exchange.schema_index(level))
+        .root(exchange.schema_index())
         .expect("the schema of the exchange exists");
     let mut found = BTreeSet::new();
     described_pointers(registry, root, "", &mut found, 0);
@@ -192,13 +192,11 @@ fn every_field_that_a_schema_describes_has_a_name() {
     for exchange in [Exchange::A, Exchange::B, Exchange::C] {
         let names = Names::load(exchange).expect("the built-in lists are valid");
         let named: BTreeSet<&String> = names.pointers().collect();
-        for level in [Level::Detailed, Level::Light] {
-            for pointer in pointers_of_schema(&registry, exchange, level) {
-                assert!(
-                    named.contains(&pointer),
-                    "exchange {exchange:?}, {level:?} level: the field {pointer} has no name"
-                );
-            }
+        for pointer in pointers_of_schema(&registry, exchange) {
+            assert!(
+                named.contains(&pointer),
+                "exchange {exchange:?}: the field {pointer} has no name"
+            );
         }
     }
 }
@@ -207,8 +205,7 @@ fn every_field_that_a_schema_describes_has_a_name() {
 fn every_name_in_a_list_belongs_to_a_field_that_a_schema_describes() {
     let registry = Registry::compile(&SCHEMA_SOURCES).expect("the built-in schemas compile");
     for exchange in [Exchange::A, Exchange::B, Exchange::C] {
-        let mut described = pointers_of_schema(&registry, exchange, Level::Detailed);
-        described.extend(pointers_of_schema(&registry, exchange, Level::Light));
+        let described = pointers_of_schema(&registry, exchange);
         let names = Names::load(exchange).expect("the built-in lists are valid");
         for pointer in names.pointers() {
             assert!(

@@ -1,6 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "item": "B5 status for each requirement",
-  "pointer": "/requirement_statuses",
-  "change": "removed"
-}

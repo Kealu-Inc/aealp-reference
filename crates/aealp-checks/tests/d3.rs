@@ -169,37 +169,6 @@ fn exchange_b_is_not_read() {
 }
 
 #[test]
-fn the_lighter_level_of_a_report_is_not_read_either() {
-    // D4 reads the schema of the lighter level and its cases. D3 passes without them, and with
-    // them broken.
-    let dir = scratch();
-    fs::remove_file(
-        dir.path()
-            .join("schemas/exchange-b-report-light.schema.json"),
-    )
-    .unwrap();
-    let report = run_real(dir.path());
-    assert_eq!(report.exit_code, 0, "{}", text(&report));
-    assert_eq!(report.lines, [pass_line()]);
-    let dir = scratch();
-    fs::write(
-        dir.path()
-            .join("schemas/exchange-b-report-light.schema.json"),
-        "{",
-    )
-    .unwrap();
-    fs::write(
-        dir.path()
-            .join("examples/exchange-b/light/accepted/report-followed.json"),
-        "{",
-    )
-    .unwrap();
-    let report = run_real(dir.path());
-    assert_eq!(report.exit_code, 0, "{}", text(&report));
-    assert_eq!(report.lines, [pass_line()]);
-}
-
-#[test]
 fn the_default_binary_is_built_from_the_workspace_of_the_current_directory() {
     let _building = checker_being_built();
     let output = Command::new(env!("CARGO_BIN_EXE_d3"))

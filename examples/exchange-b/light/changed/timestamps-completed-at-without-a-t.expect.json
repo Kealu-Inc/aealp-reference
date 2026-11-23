@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/timestamps/completed_at",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B7 timestamps: completed",
-  "reason": "does not match the pattern ^\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:\\d{2})$"
-}

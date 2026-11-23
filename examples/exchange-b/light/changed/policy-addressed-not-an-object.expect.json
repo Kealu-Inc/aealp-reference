@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/policy_addressed",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B2 policy version addressed",
-  "reason": "expected object"
-}

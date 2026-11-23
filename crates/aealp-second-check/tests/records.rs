@@ -9,21 +9,13 @@ use serde_json::{json, Value};
 
 use common::{repository_root, run, scratch_file, stderr_of, stdout_of};
 
-const EXCHANGES: [(&str, &[&str]); 3] = [("a", &[]), ("b", &["--level", "light"]), ("c", &[])];
+const EXCHANGES: [&str; 3] = ["a", "b", "c"];
 
-fn judge(
-    name: &str,
-    record: &Value,
-    exchange: &str,
-    extra: &[&str],
-) -> (String, Option<i32>, String) {
+fn judge(name: &str, record: &Value, exchange: &str) -> (String, Option<i32>, String) {
     let file = scratch_file(name, record.to_string().as_bytes())
         .display()
         .to_string();
-    let mut arguments = vec!["--exchange", exchange];
-    arguments.extend_from_slice(extra);
-    arguments.push(&file);
-    let output = run(&arguments);
+    let output = run(&["--exchange", exchange, &file]);
     (stdout_of(&output), output.status.code(), stderr_of(&output))
 }
 
@@ -44,9 +36,9 @@ fn a_record_that_is_not_an_object_is_refused_for_the_record_as_a_whole() {
         ("boolean", json!(true)),
     ];
     for (kind, record) in records {
-        for (exchange, extra) in EXCHANGES {
+        for exchange in EXCHANGES {
             let name = format!("not-an-object-{kind}-{exchange}.json");
-            let (stdout, code, stderr) = judge(&name, &record, exchange, extra);
+            let (stdout, code, stderr) = judge(&name, &record, exchange);
             assert_eq!(
                 stdout, "refused: invalid (record): expected object\n",
                 "{kind} as {exchange}"
@@ -58,20 +50,8 @@ fn a_record_that_is_not_an_object_is_refused_for_the_record_as_a_whole() {
 }
 
 #[test]
-fn a_record_that_is_not_an_object_is_refused_at_the_detailed_level_too() {
-    let (stdout, code, _) = judge(
-        "not-an-object-detailed.json",
-        &json!("text"),
-        "b",
-        &["--level", "detailed"],
-    );
-    assert_eq!(stdout, "refused: invalid (record): expected object\n");
-    assert_eq!(code, Some(1));
-}
-
-#[test]
 fn an_empty_object_lists_every_item_that_a_task_requires_in_the_order_of_the_pointers() {
-    let (stdout, code, _) = judge("empty-object-a.json", &json!({}), "a", &[]);
+    let (stdout, code, _) = judge("empty-object-a.json", &json!({}), "a");
     let expected = "\
 refused: missing A4 delegated scope
 refused: missing A7 expected evidence
@@ -90,7 +70,7 @@ refused: missing A2 task ID
 
 #[test]
 fn an_empty_object_is_refused_for_a_handoff_and_names_what_a_handoff_adds() {
-    let (stdout, code, _) = judge("empty-object-c.json", &json!({}), "c", &[]);
+    let (stdout, code, _) = judge("empty-object-c.json", &json!({}), "c");
     assert_eq!(code, Some(1));
     assert!(
         stdout.contains("refused: missing C derivation: a handoff is derived or delegated work\n")
@@ -107,7 +87,7 @@ fn faults_in_several_places_each_give_a_line_and_the_same_fault_in_two_entries_g
     record["requirements"][0]["text"] = json!("  ");
     record["requirements"][1]["text"] = json!("\t");
     record["policy"]["immutable_ref"] = json!("");
-    let (stdout, code, _) = judge("several-faults-a.json", &record, "a", &[]);
+    let (stdout, code, _) = judge("several-faults-a.json", &record, "a");
     let expected = "\
 refused: missing A5 immutable version reference or digest (empty)
 refused: invalid A1 record ID: does not match the pattern ^\\S+$
@@ -123,27 +103,15 @@ fn a_member_that_the_schema_does_not_list_is_accepted() {
     let mut record = load("exchange-a/accepted/task-original.json");
     record["not_in_the_schema"] = json!({"anything": [1, 2, 3]});
     record["requirements"][0]["extra"] = json!(null);
-    let (stdout, code, _) = judge("extra-members-a.json", &record, "a", &[]);
+    let (stdout, code, _) = judge("extra-members-a.json", &record, "a");
     assert_eq!(stdout, "accepted\n");
     assert_eq!(code, Some(0));
 }
 
 #[test]
-fn an_empty_object_is_refused_for_a_report_at_each_level_with_its_own_item_five() {
-    let (detailed, _, _) = judge("empty-object-b-detailed.json", &json!({}), "b", &[]);
-    let (light, _, _) = judge(
-        "empty-object-b-light.json",
-        &json!({}),
-        "b",
-        &["--level", "light"],
-    );
-    let status_line = "refused: missing B5 status for each requirement\n";
-    assert!(detailed.contains(status_line));
-    assert!(light.contains(status_line));
-    assert_eq!(detailed.lines().count(), 15);
-    assert_eq!(
-        light.lines().count(),
-        15,
-        "the lighter level asks for the statuses through its condition"
-    );
+fn an_empty_object_is_refused_for_a_report_with_its_item_five() {
+    let (stdout, code, _) = judge("empty-object-b.json", &json!({}), "b");
+    assert_eq!(code, Some(1));
+    assert!(stdout.contains("refused: missing B5 status for each requirement\n"));
+    assert_eq!(stdout.lines().count(), 15);
 }

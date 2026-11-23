@@ -1,6 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "item": "B2 policy version addressed",
-  "pointer": "/policy_addressed",
-  "change": "removed"
-}

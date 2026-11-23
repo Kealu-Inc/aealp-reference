@@ -117,9 +117,8 @@ fn the_launcher_passes_on_a_status_of_1() {
     let output = run_launcher(dir.path());
     assert_eq!(code(&output), 1, "{}{}", stdout(&output), stderr(&output));
     assert!(
-        stdout(&output).contains(
-            "D5 fails: no refusal case for /task_id (B1 task ID) in exchange B at the detailed level"
-        ),
+        stdout(&output)
+            .contains("D5 fails: no refusal case for /task_id (B1 task ID) in exchange B"),
         "{}",
         stdout(&output)
     );
@@ -128,15 +127,11 @@ fn the_launcher_passes_on_a_status_of_1() {
 #[test]
 fn the_launcher_passes_on_a_status_of_2() {
     let dir = scratch_with_second();
-    fs::remove_file(
-        dir.path()
-            .join("schemas/exchange-b-report-light.schema.json"),
-    )
-    .unwrap();
+    fs::remove_file(dir.path().join("schemas/exchange-b-report.schema.json")).unwrap();
     let output = run_launcher(dir.path());
     assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
     assert!(
-        stdout(&output).contains("unmeasured: cannot derive the required items of exchange B at the light level from its schema: cannot read "),
+        stdout(&output).contains("unmeasured: cannot derive the required items of exchange B from its schema: cannot read "),
         "{}",
         stdout(&output)
     );
@@ -1231,7 +1226,7 @@ fn a_launcher_given_a_checker_that_prints_accepted_for_everything_exits_1() {
     assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
     assert!(
         out.contains(
-            "D5 fails: case examples/exchange-b/refused/missing-task-id.json at the detailed level: expected exit 1"
+            "D5 fails: case examples/exchange-b/refused/missing-task-id.json: expected exit 1"
         ),
         "{out}"
     );
@@ -1247,7 +1242,7 @@ fn a_launcher_given_a_second_program_that_prints_accepted_for_everything_exits_1
     assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
     assert!(
         out.contains(
-            "D5 fails: case examples/exchange-b/refused/missing-task-id.json at the detailed level: expected exit 1"
+            "D5 fails: case examples/exchange-b/refused/missing-task-id.json: expected exit 1"
         ),
         "{out}"
     );
@@ -1258,14 +1253,14 @@ fn a_launcher_given_a_second_program_that_prints_accepted_for_everything_exits_1
 fn a_launcher_of_another_clone_measures_that_clone_and_not_the_one_that_starts_it() {
     // The launcher of the copy is started from the repository that holds this test, as a program.
     let dir = scratch_with_second();
-    let refused = dir.path().join("examples/exchange-b/light/refused");
+    let refused = dir.path().join("examples/exchange-b/refused");
     fs::remove_file(refused.join("missing-record-id.json")).unwrap();
     fs::remove_file(refused.join("missing-record-id.expect.json")).unwrap();
     let output = run_launcher_with(dir.path(), &repo(), &[]);
     let out = stdout(&output);
     assert_eq!(code(&output), 1, "{out}{}", stderr(&output));
     assert!(
-        out.contains("D5 fails: no refusal case for /record_id (B1 record ID) in exchange B at the light level"),
+        out.contains("D5 fails: no refusal case for /record_id (B1 record ID) in exchange B"),
         "{out}"
     );
     // The launcher of this repository, started from inside the copy, measures this repository.
@@ -1288,7 +1283,9 @@ fn the_launcher_prints_the_pass_line_with_the_four_readings_and_exits_0() {
         .find(|line| line.starts_with("D5 passes: "))
         .expect("a pass line");
     assert!(
-        line.starts_with("D5 passes: 328 cases (tasks 88, handoffs 67, reports at the lighter level 89, reports at the detailed level 84), 0 differences, "),
+        line.starts_with(
+            "D5 passes: 239 cases (tasks 88, handoffs 67, reports 84), 0 differences, "
+        ),
         "{line}"
     );
     assert!(

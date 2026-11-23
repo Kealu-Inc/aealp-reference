@@ -1,6 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/requirement_statuses/0/basis",
-  "change": "added",
-  "verdict": "accepted"
-}

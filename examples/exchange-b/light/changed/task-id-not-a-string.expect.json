@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/task_id",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B1 task ID",
-  "reason": "expected string"
-}

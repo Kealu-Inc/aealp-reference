@@ -6,29 +6,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
-use aealp_check::{Exchange, Level, Names};
+use aealp_check::{Exchange, Names};
 use aealp_checks::required::required_pointers;
 use serde_json::Value;
 
 mod common;
 use common::{read_json, repo};
 
-/// The schema files that describe the records of `exchange`: one, and for exchange B the schema of
-/// the lighter level as well.
-fn schema_files(exchange: Exchange) -> Vec<&'static str> {
-    let mut files = vec![exchange.schema_file()];
-    if exchange.schema_file_at(Level::Light) != exchange.schema_file() {
-        files.push(exchange.schema_file_at(Level::Light));
-    }
-    files
-}
-
 fn schemas() -> BTreeMap<String, Value> {
     Exchange::ALL
         .iter()
-        .flat_map(|exchange| schema_files(*exchange))
-        .map(|file| {
-            let doc = read_json(&repo().join("schemas").join(file));
+        .map(|exchange| {
+            let doc = read_json(&repo().join("schemas").join(exchange.schema_file()));
             (doc["$id"].as_str().unwrap().to_owned(), doc)
         })
         .collect()
@@ -78,23 +67,10 @@ fn walk(
     }
 }
 
-/// The fields of the records of `exchange`: those of each of its schemas, so that a field that
-/// only the lighter level of a report describes is one of exchange B.
+/// The fields of the records of `exchange`: those of its schema.
 fn fields(exchange: Exchange) -> BTreeSet<String> {
     let docs = schemas();
-    let mut out = BTreeSet::new();
-    for file in schema_files(exchange) {
-        let doc = read_json(&repo().join("schemas").join(file));
-        let id = doc["$id"].as_str().unwrap().to_owned();
-        walk(&docs, &id, &docs[&id], "", 0, &mut out);
-    }
-    out
-}
-
-/// The fields that the schema in `file` describes, for one schema alone.
-fn fields_of(file: &str) -> BTreeSet<String> {
-    let docs = schemas();
-    let id = read_json(&repo().join("schemas").join(file))["$id"]
+    let id = read_json(&repo().join("schemas").join(exchange.schema_file()))["$id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -125,37 +101,11 @@ fn every_field_of_every_schema_has_a_name() {
 }
 
 #[test]
-fn every_field_of_the_lighter_schema_has_the_name_of_the_detailed_one_and_followed_is_named() {
-    let light = fields_of(Exchange::B.schema_file_at(Level::Light));
-    let detailed = fields_of(Exchange::B.schema_file());
-    // The one field that the lighter level adds.
-    assert_eq!(
-        light.difference(&detailed).collect::<Vec<_>>(),
-        ["/followed"]
-    );
-    assert_eq!(detailed.difference(&light).count(), 0);
-    for pointer in &light {
-        assert!(names().lookup(Exchange::B, pointer).is_some(), "{pointer}");
+fn a_bare_followed_is_not_a_field_of_the_schema_and_has_no_name() {
+    assert!(!fields(Exchange::B).contains("/followed"));
+    for exchange in Exchange::ALL {
+        assert_eq!(names().lookup(exchange, "/followed"), None);
     }
-    // `followed` belongs to site item 5, and the site does not state it.
-    let name = names().lookup(Exchange::B, "/followed").unwrap();
-    assert_eq!(
-        name,
-        "B5 status for each requirement: bare confirmation of the lighter level"
-    );
-    let status = names()
-        .lookup(Exchange::B, "/requirement_statuses")
-        .unwrap();
-    assert!(name.starts_with(&format!("{status}: ")));
-    let site = read_json(&repo().join("checks/site-items.json"));
-    assert!(site["exchanges"]["B"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|entry| entry["pointer"] != "/followed"));
-    // And it is a name of exchange B only.
-    assert_eq!(names().lookup(Exchange::A, "/followed"), None);
-    assert_eq!(names().lookup(Exchange::C, "/followed"), None);
 }
 
 #[test]
@@ -249,16 +199,12 @@ fn a_field_that_the_site_does_not_state_has_a_name_of_the_chosen_list() {
     }
 }
 
-/// The directories of refused cases, changed cases and accepted cases of exchange `exchange`, with
-/// the exchange that the names are those of: the lighter level of exchange B is a directory of
-/// its own.
-fn case_dirs(exchange: Exchange, kind: &str) -> Vec<PathBuf> {
-    let dir = repo().join("examples").join(exchange.example_dir());
-    let mut dirs = vec![dir.join(kind)];
-    if exchange == Exchange::B {
-        dirs.push(dir.join("light").join(kind));
-    }
-    dirs
+/// The directory of refused cases, changed cases or accepted cases of exchange `exchange`.
+fn case_dir(exchange: Exchange, kind: &str) -> PathBuf {
+    repo()
+        .join("examples")
+        .join(exchange.example_dir())
+        .join(kind)
 }
 
 /// The number of cases, the `<name>.json` files that are no expect file, in the directories of
@@ -266,8 +212,7 @@ fn case_dirs(exchange: Exchange, kind: &str) -> Vec<PathBuf> {
 fn cases_of(exchanges: &[Exchange], kind: &str) -> usize {
     exchanges
         .iter()
-        .flat_map(|exchange| case_dirs(*exchange, kind))
-        .flat_map(|dir| fs::read_dir(dir).unwrap())
+        .flat_map(|exchange| fs::read_dir(case_dir(*exchange, kind)).unwrap())
         .filter(|entry| {
             let name = entry.as_ref().unwrap().file_name();
             let name = name.to_string_lossy();
@@ -280,10 +225,7 @@ fn cases_of(exchanges: &[Exchange], kind: &str) -> usize {
 fn the_expect_files_of_the_refused_examples_carry_the_names_that_the_validator_prints() {
     let mut checked = 0;
     for exchange in Exchange::ALL {
-        for entry in case_dirs(exchange, "refused")
-            .into_iter()
-            .flat_map(|dir| fs::read_dir(dir).unwrap())
-        {
+        for entry in fs::read_dir(case_dir(exchange, "refused")).unwrap() {
             let path = entry.unwrap().path();
             if !path.to_string_lossy().ends_with(".expect.json") {
                 continue;
@@ -368,10 +310,7 @@ fn the_expect_files_of_the_changed_cases_name_an_item_of_the_lists() {
     let mut accepted = 0;
     for exchange in Exchange::ALL {
         let known = labels(exchange);
-        for entry in case_dirs(exchange, "changed")
-            .into_iter()
-            .flat_map(|dir| fs::read_dir(dir).unwrap())
-        {
+        for entry in fs::read_dir(case_dir(exchange, "changed")).unwrap() {
             let path = entry.unwrap().path();
             if !path.to_string_lossy().ends_with(".expect.json") {
                 continue;
@@ -403,36 +342,19 @@ fn the_expect_files_of_the_changed_cases_name_an_item_of_the_lists() {
 }
 
 #[test]
-fn the_expect_file_of_a_report_that_is_read_at_the_detailed_level_names_an_item_of_the_lists() {
-    // The bare-followed report is accepted at the lighter level, and the expect file beside it says
-    // what the command prints for it at the detailed level.
-    let dir = repo().join("examples/exchange-b/light/accepted");
-    let mut checked = 0;
-    let mut accepted = 0;
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if !path.to_string_lossy().ends_with(".expect.json") {
-            continue;
-        }
-        let expect = read_json(&path);
-        // D4 takes `accepted` there too: the report is then accepted at the detailed level, and
-        // names no item.
-        if expect["verdict"] == "accepted" {
-            accepted += 1;
-            continue;
-        }
-        assert_eq!(expect["verdict"], "missing", "{}", path.display());
-        assert!(
-            labels(Exchange::B).contains(expect["item"].as_str().unwrap()),
-            "{}",
-            path.display()
-        );
-        assert_eq!(
-            expect["item"].as_str(),
-            names().lookup(Exchange::B, "/requirement_statuses")
-        );
-        checked += 1;
-    }
-    // The reports that are read at the detailed level are the ones that have an expect file.
-    assert_eq!((checked, accepted), (1, 0));
+fn the_expect_file_of_the_bare_followed_report_names_the_item_of_the_statuses() {
+    // A bare followed does not stand for the status of each requirement, and the expect file beside
+    // the report says which item the command prints for it.
+    let path = case_dir(Exchange::B, "changed").join("followed-instead-of-statuses.expect.json");
+    let expect = read_json(&path);
+    assert_eq!(expect["verdict"], "missing", "{}", path.display());
+    assert!(
+        labels(Exchange::B).contains(expect["item"].as_str().unwrap()),
+        "{}",
+        path.display()
+    );
+    assert_eq!(
+        expect["item"].as_str(),
+        names().lookup(Exchange::B, "/requirement_statuses")
+    );
 }

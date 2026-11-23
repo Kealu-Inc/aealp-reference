@@ -1,6 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "item": "B4 exact output artifact identifiers or digests",
-  "pointer": "/output_artifacts",
-  "change": "removed"
-}

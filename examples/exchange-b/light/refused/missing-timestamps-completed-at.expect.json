@@ -1,6 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "item": "B7 timestamps: completed",
-  "pointer": "/timestamps/completed_at",
-  "change": "removed"
-}

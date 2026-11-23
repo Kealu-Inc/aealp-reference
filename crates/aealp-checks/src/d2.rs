@@ -25,8 +25,8 @@
 //! `refused/` holds `<name>.json` and `<name>.expect.json`; another extension or case, a
 //! directory and a symlink are `unexpected entry`). So is an entry of `examples/` that is not the
 //! directory of an exchange, and an entry of an exchange directory that is not `accepted/`,
-//! `refused/`, `changed/` or, for exchange B, `light/`: a file, a directory of another name and a
-//! symlink, even one named like an allowed directory.
+//! `refused/` or `changed/`: a file, a directory of another name and a symlink, even one named
+//! like an allowed directory.
 //!
 //! The required items of each exchange are derived from its schema
 //! ([`crate::required::required_pointers`]). The check fails when such an item is named by no
@@ -59,7 +59,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use aealp_check::{Checker, Exchange, Level, Violation};
+use aealp_check::{Checker, Exchange, Violation};
 use serde_json::Value;
 
 use crate::chosen::{self, ChosenItems};
@@ -415,9 +415,10 @@ fn measure_exchange(
                 }
             }
             if let Some(items) = lists.chosen.and_then(|chosen| chosen.get(&letter)) {
-                for item in items.iter().filter(|item| {
-                    item.at.holds_at(Level::Detailed) && !required.contains(&item.pointer)
-                }) {
+                for item in items
+                    .iter()
+                    .filter(|item| !required.contains(&item.pointer))
+                {
                     found.failures.push(format!(
                         "chosen item {} ({}) is not required by the exchange {letter} schema",
                         item.item, item.pointer

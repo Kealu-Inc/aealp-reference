@@ -16,7 +16,7 @@ fn example(path: &str) -> Value {
 fn an_accepted_example_is_accepted() {
     let record = example("exchange-a/accepted/task-original.json");
     assert_eq!(
-        judge(&record, Exchange::A, Level::Detailed).expect("the judgement is made"),
+        judge(&record, Exchange::A).expect("the judgement is made"),
         Verdict::Accepted
     );
 }
@@ -25,20 +25,16 @@ fn an_accepted_example_is_accepted() {
 fn a_refused_example_is_refused_with_the_lines_of_its_items() {
     let record = example("exchange-a/refused/missing-task-id.json");
     assert_eq!(
-        judge(&record, Exchange::A, Level::Detailed).expect("the judgement is made"),
+        judge(&record, Exchange::A).expect("the judgement is made"),
         Verdict::Refused(vec!["refused: missing A2 task ID".to_string()])
     );
 }
 
 #[test]
-fn the_level_chooses_the_schema_of_a_report() {
-    let record = example("exchange-b/light/accepted/report-followed.json");
+fn a_report_with_a_bare_followed_and_no_statuses_is_refused_for_the_statuses() {
+    let record = example("exchange-b/changed/followed-instead-of-statuses.json");
     assert_eq!(
-        judge(&record, Exchange::B, Level::Light).expect("the judgement is made"),
-        Verdict::Accepted
-    );
-    assert_eq!(
-        judge(&record, Exchange::B, Level::Detailed).expect("the judgement is made"),
+        judge(&record, Exchange::B).expect("the judgement is made"),
         Verdict::Refused(vec![
             "refused: missing B5 status for each requirement".to_string()
         ])
@@ -47,7 +43,7 @@ fn the_level_chooses_the_schema_of_a_report() {
 
 #[test]
 fn a_record_that_is_not_an_object_is_refused_and_is_not_a_fault() {
-    let verdict = judge(&json!([]), Exchange::C, Level::Detailed).expect("the judgement is made");
+    let verdict = judge(&json!([]), Exchange::C).expect("the judgement is made");
     assert!(matches!(verdict, Verdict::Refused(lines) if !lines.is_empty()));
 }
 

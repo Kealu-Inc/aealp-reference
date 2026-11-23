@@ -1,10 +1,10 @@
-//! The exchanges and levels that the command line names, and the schemas and name lists that are built in.
+//! The exchanges that the command line names, and the schemas and name lists that are built in.
 //!
 //! The schemas and the two lists are read from the repository when the program is built, so that they stay the
 //! single source of every rule and every name.
 
 /// The schemas, in the order in which `Exchange::schema_index` counts them.
-pub const SCHEMA_SOURCES: [&str; 4] = [
+pub const SCHEMA_SOURCES: [&str; 3] = [
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../schemas/exchange-a-task.schema.json"
@@ -12,10 +12,6 @@ pub const SCHEMA_SOURCES: [&str; 4] = [
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../schemas/exchange-b-report.schema.json"
-    )),
-    include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../schemas/exchange-b-report-light.schema.json"
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -61,30 +57,12 @@ impl Exchange {
         }
     }
 
-    /// The position in `SCHEMA_SOURCES` of the schema that judges this exchange at this level.
-    pub fn schema_index(self, level: Level) -> usize {
-        match (self, level) {
-            (Exchange::A, Level::Light | Level::Detailed) => 0,
-            (Exchange::B, Level::Detailed) => 1,
-            (Exchange::B, Level::Light) => 2,
-            (Exchange::C, Level::Light | Level::Detailed) => 3,
-        }
-    }
-}
-
-/// The level at which a report is checked. The other exchanges have one level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    Light,
-    Detailed,
-}
-
-impl Level {
-    pub fn from_flag(text: &str) -> Option<Level> {
-        match text {
-            "light" => Some(Level::Light),
-            "detailed" => Some(Level::Detailed),
-            _ => None,
+    /// The position in `SCHEMA_SOURCES` of the schema that judges this exchange.
+    pub fn schema_index(self) -> usize {
+        match self {
+            Exchange::A => 0,
+            Exchange::B => 1,
+            Exchange::C => 2,
         }
     }
 }

@@ -1,8 +1,0 @@
-{
-  "base": "report-statuses.json",
-  "pointer": "/exceptions_and_limitations",
-  "change": "replaced",
-  "verdict": "invalid",
-  "item": "B8 exceptions and limitations",
-  "reason": "expected array"
-}
