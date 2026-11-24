@@ -277,10 +277,27 @@ fn exchange_b_matches_every_case() {
     );
 }
 
+#[test]
+fn the_acknowledgement_matches_every_case() {
+    let arguments = ["--exchange", "ack"];
+    let mut cases = cases_in("exchange-ack/accepted", Role::Accepted, &arguments);
+    cases.extend(cases_in("exchange-ack/refused", Role::Refused, &arguments));
+    cases.extend(cases_in("exchange-ack/changed", Role::Changed, &arguments));
+    check_group(
+        "acknowledgement",
+        &[
+            "exchange-ack/accepted",
+            "exchange-ack/refused",
+            "exchange-ack/changed",
+        ],
+        &cases,
+    );
+}
+
 /// The corpus is read as a whole too, so that a directory that is renamed or emptied is noticed.
 #[test]
 fn every_exchange_has_a_corpus() {
-    for exchange in ["exchange-a", "exchange-b", "exchange-c"] {
+    for exchange in ["exchange-a", "exchange-b", "exchange-c", "exchange-ack"] {
         let accepted = records_in(&examples_root().join(exchange).join("accepted"));
         assert!(!accepted.is_empty(), "{exchange} has no accepted example");
     }

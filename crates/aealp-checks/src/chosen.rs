@@ -14,7 +14,8 @@
 //!       {"item": "A4 delegated scope: what the recipient may change", "pointer": "/delegated_scope/may_change", "required": true}
 //!     ],
 //!     "B": [{"item": "B5 status for each requirement: basis", "pointer": "/requirement_statuses/0/basis", "required": true}],
-//!     "C": [{"item": "C derivation: a handoff is derived or delegated work", "pointer": "/derivation", "required": true}]
+//!     "C": [{"item": "C derivation: a handoff is derived or delegated work", "pointer": "/derivation", "required": true}],
+//!     "ACK": [{"item": "ACK1 record ID", "pointer": "/record_id", "required": true}]
 //!   }
 //! }
 //! ```
@@ -46,9 +47,9 @@ pub struct ChosenItem {
     pub pointer: String,
 }
 
-/// The chosen fields that a schema requires, by the letter of the exchange. A field that carries
-/// no flag is not in it.
-pub type ChosenItems = BTreeMap<char, Vec<ChosenItem>>;
+/// The chosen fields that a schema requires, by the letter of the exchange (`A`, `B`, `C` or
+/// `ACK`). A field that carries no flag is not in it.
+pub type ChosenItems = BTreeMap<&'static str, Vec<ChosenItem>>;
 
 /// Reads the list from `root`. An error is the reason, ready for an `unmeasured:` line.
 pub fn read(root: &Path) -> Result<ChosenItems, String> {
@@ -102,11 +103,30 @@ mod tests {
     #[test]
     fn the_fields_that_carry_a_flag_are_read_and_the_others_are_not() {
         let items = parse(&valid()).unwrap();
-        assert_eq!(items[&'A'].len(), 1);
-        assert_eq!(items[&'A'][0].pointer, "/delegated_scope/may_change");
-        assert_eq!(items[&'B'].len(), 1);
-        assert_eq!(items[&'B'][0].pointer, "/requirement_statuses/0/basis");
-        assert!(items[&'C'].is_empty());
+        assert_eq!(items["A"].len(), 1);
+        assert_eq!(items["A"][0].pointer, "/delegated_scope/may_change");
+        assert_eq!(items["B"].len(), 1);
+        assert_eq!(items["B"][0].pointer, "/requirement_statuses/0/basis");
+        assert!(items["C"].is_empty());
+    }
+
+    #[test]
+    fn the_fields_of_the_acknowledgement_that_carry_a_flag_are_read_under_ack() {
+        let mut doc = valid();
+        doc["exchanges"]["ACK"] = json!([
+            {"item": "ACK1 record ID", "pointer": "/record_id", "required": true},
+            {"item": "ACK protocol version", "pointer": "/protocol_version"}
+        ]);
+        let items = parse(&doc).unwrap();
+        assert_eq!(items["ACK"].len(), 1);
+        assert_eq!(items["ACK"][0].item, "ACK1 record ID");
+        assert_eq!(items["ACK"][0].pointer, "/record_id");
+        // The list of the acknowledgement is held to the same shape as the others.
+        doc["exchanges"]["ACK"][0]["required"] = json!(false);
+        assert_eq!(
+            parse(&doc).unwrap_err(),
+            "entry 0 of exchange ACK: required must be true"
+        );
     }
 
     #[test]

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use common::{repository_root, run, scratch_file, stderr_of, stdout_of};
 
-const EXCHANGES: [&str; 3] = ["a", "b", "c"];
+const EXCHANGES: [&str; 4] = ["a", "b", "c", "ack"];
 
 fn judge(name: &str, record: &Value, exchange: &str) -> (String, Option<i32>, String) {
     let file = scratch_file(name, record.to_string().as_bytes())
@@ -114,4 +114,66 @@ fn an_empty_object_is_refused_for_a_report_with_its_item_five() {
     assert_eq!(code, Some(1));
     assert!(stdout.contains("refused: missing B5 status for each requirement\n"));
     assert_eq!(stdout.lines().count(), 15);
+}
+
+#[test]
+fn an_empty_object_is_refused_for_an_acknowledgement_with_each_item_that_it_requires() {
+    let (stdout, code, stderr) = judge("empty-object-ack.json", &json!({}), "ack");
+    let expected = "\
+refused: missing ACK6 issued at
+refused: missing ACK4 issuer
+refused: missing ACK3 policy version addressed
+refused: missing ACK1 record ID
+refused: missing ACK5 requirement acknowledgements
+refused: missing ACK2 task ID
+";
+    assert_eq!(stdout, expected);
+    assert_eq!(code, Some(1));
+    assert!(stderr.is_empty());
+}
+
+#[test]
+fn an_acknowledgement_that_reports_execution_has_a_line_for_each_member_that_does() {
+    let mut record = load("exchange-ack/accepted/acknowledgement-supported.json");
+    record["run_id"] = json!("run-1");
+    record["attempt_id"] = json!("attempt-1");
+    record["output_artifacts"] = json!([]);
+    record["completed_at"] = json!("2026-11-19T09:20:00Z");
+    let (stdout, code, stderr) = judge("execution-members-ack.json", &record, "ack");
+    let expected = "\
+refused: invalid ACK execution: attempt ID: is a value that the schema forbids
+refused: invalid ACK execution: completion time: is a value that the schema forbids
+refused: invalid ACK execution: output artifacts: is a value that the schema forbids
+refused: invalid ACK execution: run ID: is a value that the schema forbids
+";
+    assert_eq!(stdout, expected);
+    assert_eq!(code, Some(1));
+    assert!(stderr.is_empty());
+}
+
+#[test]
+fn the_statuses_of_a_report_are_refused_in_an_acknowledgement_and_its_own_are_accepted() {
+    let mut record = load("exchange-ack/accepted/acknowledgement-supported.json");
+    for (status, accepted) in [
+        ("supported", true),
+        ("unsupported", true),
+        ("conflicting", true),
+        ("met", false),
+        ("not_met", false),
+        ("not_evaluated", false),
+    ] {
+        record["requirement_acknowledgements"][0]["status"] = json!(status);
+        let (stdout, code, _) = judge("status-ack.json", &record, "ack");
+        if accepted {
+            assert_eq!(stdout, "accepted\n", "{status}");
+            assert_eq!(code, Some(0), "{status}");
+        } else {
+            assert_eq!(
+                stdout,
+                "refused: invalid ACK5 requirement acknowledgements: status: expected one of \"supported\", \"unsupported\", \"conflicting\"\n",
+                "{status}"
+            );
+            assert_eq!(code, Some(1), "{status}");
+        }
+    }
 }

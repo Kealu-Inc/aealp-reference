@@ -1,0 +1,21 @@
+{
+  "record_id": "rec-ack-0003",
+  "task_id": "task-0003",
+  "policy_addressed": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "issuer": {
+    "party_id": "agent-writer-1",
+    "relationship": "recipient"
+  },
+  "requirement_acknowledgements": [
+    {
+      "requirement_id": "req-2",
+      "status": "conflicting",
+      "assigned_by": "agent-writer-1",
+      "basis": "Requirement req-2 asks for an entry for each unmerged pull request, and requirement req-1 asks for no entry for one."
+    }
+  ],
+  "issued_at": "2026-11-19T11:15:00Z"
+}

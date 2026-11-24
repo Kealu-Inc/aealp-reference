@@ -50,6 +50,11 @@ fn is_b(id: &str) -> bool {
     id.starts_with("B:")
 }
 
+/// Whether a class id is one of the schema of the acknowledgement.
+fn is_ack(id: &str) -> bool {
+    id.starts_with("ACK:")
+}
+
 #[test]
 fn every_class_that_a_case_can_pin_is_pinned() {
     let declared = read_declared(&repo()).unwrap();
@@ -79,7 +84,7 @@ fn every_class_that_a_case_can_pin_is_pinned() {
 fn the_classes_that_d2_would_not_notice_are_pinned_by_cases_of_d3() {
     let survivors: Vec<&Row> = rows()
         .iter()
-        .filter(|row| row.survives_d2 && !is_b(&row.class.id))
+        .filter(|row| row.survives_d2 && !is_b(&row.class.id) && !is_ack(&row.class.id))
         .collect();
     // A floor and not a count: the classes change with the schemas. The sweep that stops reading
     // the schemas gives a number far below it, and the loop below would then pass over nothing.
@@ -114,6 +119,88 @@ fn the_classes_of_exchange_b_that_d2_would_not_notice_are_pinned_by_cases_of_d4(
     for row in rows().iter().filter(|row| !is_b(&row.class.id)) {
         assert!(row.pinned_by_d4().is_empty(), "{}", row.class.id);
     }
+}
+
+#[test]
+fn the_classes_of_the_acknowledgement_are_all_pinned_by_cases_of_its_own_directories() {
+    // The schema of the acknowledgement stands alone: 30 classes, 26 of which D2 would not notice.
+    // The cases of D2 are all of its accepted and refused examples, so the four classes that fail D2
+    // are those that make the schema stricter, and the others are pinned by changed cases.
+    let count = |survivors: bool| {
+        rows()
+            .iter()
+            .filter(|row| is_ack(&row.class.id) && (!survivors || row.survives_d2))
+            .count()
+    };
+    assert_eq!((count(false), count(true)), (30, 26));
+    for row in rows().iter().filter(|row| is_ack(&row.class.id)) {
+        assert!(
+            !row.pinned_by.is_empty(),
+            "{} is pinned by no case",
+            row.class.id
+        );
+        // No case of another exchange is pinned by a class of this schema, and the other way round:
+        // C takes A in, and nothing takes the acknowledgement in.
+        assert!(
+            row.pinned_by
+                .iter()
+                .all(|path| path.starts_with("examples/exchange-ack/")),
+            "{}: {:?}",
+            row.class.id,
+            row.pinned_by
+        );
+    }
+    for row in rows().iter().filter(|row| !is_ack(&row.class.id)) {
+        assert!(
+            row.pinned_by
+                .iter()
+                .all(|path| !path.starts_with("examples/exchange-ack/")),
+            "{}: {:?}",
+            row.class.id,
+            row.pinned_by
+        );
+    }
+}
+
+#[test]
+fn the_constraints_that_the_acknowledgement_adds_are_pinned_by_these_cases() {
+    let pinned = |id: &str, case: &str| {
+        let row = row(rows(), id);
+        assert!(
+            row.pinned_by.iter().any(|path| path == case),
+            "{id}: {:?}",
+            row.pinned_by
+        );
+    };
+    // The closed set of statuses: the case that holds a status of a report, and the cases that hold
+    // each of the three that the acknowledgement takes.
+    let status = "ACK:/properties/requirement_acknowledgements/items/properties/status/enum";
+    pinned(
+        status,
+        "examples/exchange-ack/changed/requirement-acknowledgements-status-met.json",
+    );
+    for value in ["supported", "unsupported", "conflicting"] {
+        pinned(
+            &format!("{status} without \"{value}\""),
+            "examples/exchange-ack/accepted/acknowledgement-all-statuses.json",
+        );
+    }
+    pinned(
+        "ACK:/properties/requirement_acknowledgements/minItems",
+        "examples/exchange-ack/refused/empty-requirement-acknowledgements.json",
+    );
+    pinned(
+        "ACK:/$defs/timestamp/format",
+        "examples/exchange-ack/changed/issued-at-not-a-date-time.json",
+    );
+    pinned(
+        "ACK:/$defs/identifier/minLength",
+        "examples/exchange-ack/changed/task-id-empty.json",
+    );
+    pinned(
+        "ACK:/$defs/text/type",
+        "examples/exchange-ack/changed/issuer-relationship-not-a-string.json",
+    );
 }
 
 #[test]
@@ -402,6 +489,9 @@ fn cases_are_read_from_the_three_directories_of_each_exchange() {
     // added with the keyword that it is about. The counts of the other directories are exact.
     assert!(in_dir("a", "changed") > 30 && in_dir("c", "changed") > 5);
     assert_eq!(in_dir("b", "changed"), 42);
+    assert_eq!(in_dir("ack", "accepted"), 4);
+    assert_eq!(in_dir("ack", "refused"), 20);
+    assert_eq!(in_dir("ack", "changed"), 35);
     // A refused case carries the pointer of its expect file, and the others do not.
     let refused = cases
         .iter()
@@ -431,7 +521,7 @@ fn a_case_is_read_once_from_its_own_directory() {
         .iter()
         .filter(|case| case.dir == Dir::Refused)
         .collect();
-    assert_eq!(refused.len(), 46 + 39 + 53);
+    assert_eq!(refused.len(), 46 + 39 + 53 + 20);
     assert!(refused.iter().all(|case| case.expect_pointer.is_some()));
 }
 

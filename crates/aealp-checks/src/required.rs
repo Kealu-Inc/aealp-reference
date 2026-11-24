@@ -76,9 +76,9 @@ const REFERENCES_NOT_FOLLOWED: [&str; 2] = ["$dynamicRef", "$recursiveRef"];
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Unfollowed {
     /// The letter of the exchange whose schema file the walk was reading where it found the
-    /// keyword. The schema of C takes in the schema of A with a `$ref`, so a keyword that a walk
-    /// of C meets in A is A's, and D2 prints it once.
-    pub exchange: char,
+    /// keyword (`ACK` for the acknowledgement). The schema of C takes in the schema of A with a
+    /// `$ref`, so a keyword that a walk of C meets in A is A's, and D2 prints it once.
+    pub exchange: &'static str,
     pub keyword: String,
     /// The pointer of the schema the keyword sits in; `""` is the record itself.
     pub pointer: String,
@@ -143,14 +143,14 @@ struct Found {
     required: BTreeSet<String>,
     unfollowed: BTreeSet<Unfollowed>,
     /// The letter of the exchange of each schema, by the `$id` of the schema.
-    exchanges: BTreeMap<String, char>,
+    exchanges: BTreeMap<String, &'static str>,
 }
 
 impl Found {
     /// The exchange of the schema whose `$id` is `id`. `required_pointers` fills `exchanges`
     /// with a letter for each schema it reads, so a schema without one is an error of the caller
     /// and is reported, not given a letter.
-    fn exchange_of(&self, id: &str) -> Result<char, String> {
+    fn exchange_of(&self, id: &str) -> Result<&'static str, String> {
         self.exchanges
             .get(id)
             .copied()
@@ -191,7 +191,7 @@ pub fn required_pointers(schemas: &Path, exchange: Exchange) -> Result<BTreeSet<
 /// followed.
 fn required_in(
     docs: &BTreeMap<String, Value>,
-    exchanges: BTreeMap<String, char>,
+    exchanges: BTreeMap<String, &'static str>,
     start: &str,
 ) -> Result<BTreeSet<String>, Error> {
     let root = docs
@@ -508,7 +508,10 @@ mod tests {
     fn required_in(docs: &BTreeMap<String, Value>, start: &str) -> Result<BTreeSet<String>, Error> {
         let exchanges = docs
             .keys()
-            .filter_map(|id| Some((id.clone(), id.chars().last()?.to_ascii_uppercase())))
+            .filter_map(|id| {
+                let letter = id.chars().last()?.to_ascii_uppercase().to_string();
+                Some((id.clone(), &*Box::leak(letter.into_boxed_str())))
+            })
             .collect();
         super::required_in(docs, exchanges, start)
     }
@@ -738,7 +741,7 @@ mod tests {
             panic!("expected unfollowed keywords");
         };
         let expected = ["not", "oneOf"].map(|keyword| Unfollowed {
-            exchange: 'B',
+            exchange: "B",
             keyword: keyword.to_owned(),
             pointer: String::new(),
         });
@@ -904,7 +907,7 @@ mod tests {
             panic!("expected unfollowed keywords");
         };
         let expected = ["not", "oneOf"].map(|keyword| Unfollowed {
-            exchange: 'A',
+            exchange: "A",
             keyword: keyword.to_owned(),
             pointer: String::new(),
         });
@@ -1042,7 +1045,7 @@ mod tests {
         }
     }
 
-    fn message_without_required(keyword: &str, at: &str, exchange: char) -> String {
+    fn message_without_required(keyword: &str, at: &str, exchange: &str) -> String {
         format!(
             "schema keyword {keyword} at {at} is not followed in the schema of exchange {exchange}"
         )
@@ -1112,9 +1115,9 @@ mod tests {
                 // The walk follows a `$ref` into `urn:b` and walks it as schema B. A search below
                 // `oneOf` reads `urn:b` for a keyword and stays in the schema of exchange A.
                 let held_by = if case["properties"]["p"] == reference("urn:b") {
-                    'B'
+                    "B"
                 } else {
-                    'A'
+                    "A"
                 };
                 assert_eq!(
                     found,
@@ -1135,8 +1138,8 @@ mod tests {
         assert_eq!(
             unfollowed(&docs),
             [
-                message_without_required("$dynamicRef", "(root)", 'A'),
-                message_without_required("$dynamicRef", "/p", 'A')
+                message_without_required("$dynamicRef", "(root)", "A"),
+                message_without_required("$dynamicRef", "/p", "A")
             ]
         );
     }
@@ -1146,7 +1149,7 @@ mod tests {
         let docs = docs(vec![json!({"$id": "urn:a", "$dynamicRef": "#anchor"})]);
         assert_eq!(
             unfollowed(&docs),
-            [message_without_required("$dynamicRef", "(root)", 'A')]
+            [message_without_required("$dynamicRef", "(root)", "A")]
         );
     }
 
@@ -1159,7 +1162,7 @@ mod tests {
         assert_eq!(
             unfollowed(&docs),
             [
-                message_without_required("$dynamicRef", "/p", 'A'),
+                message_without_required("$dynamicRef", "/p", "A"),
                 message("oneOf", "/p")
             ]
         );
@@ -1171,7 +1174,7 @@ mod tests {
         );
         assert_eq!(
             unfollowed(&docs),
-            [message_without_required("$dynamicRef", "/p", 'A')]
+            [message_without_required("$dynamicRef", "/p", "A")]
         );
     }
 

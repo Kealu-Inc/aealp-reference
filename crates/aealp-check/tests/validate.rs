@@ -45,6 +45,10 @@ fn accepted_examples_are_accepted() {
         (Exchange::C, "handoff-delegated.json"),
         (Exchange::C, "handoff-derived.json"),
         (Exchange::C, "handoff-parent-task-only.json"),
+        (Exchange::Ack, "acknowledgement-supported.json"),
+        (Exchange::Ack, "acknowledgement-unsupported.json"),
+        (Exchange::Ack, "acknowledgement-conflicting.json"),
+        (Exchange::Ack, "acknowledgement-all-statuses.json"),
     ] {
         let record = example(exchange, "accepted", name);
         assert_eq!(validate(exchange, &record), Ok(()), "{name}");
@@ -639,8 +643,13 @@ fn a_member_of_an_object_that_is_missing_as_a_whole_is_not_a_line_of_its_own() {
     };
     let mut c: Value = serde_json::from_str(&read(Exchange::C)).expect("schema of C");
     c["properties"]["lineage"]["required"] = json!(["prior_evidence_refs"]);
-    let checker = Checker::from_sources(&read(Exchange::A), &read(Exchange::B), &c.to_string())
-        .expect("schemas compile");
+    let checker = Checker::from_sources(
+        &read(Exchange::A),
+        &read(Exchange::B),
+        &c.to_string(),
+        &read(Exchange::Ack),
+    )
+    .expect("schemas compile");
     let pointers = |record: &Value| -> Vec<(String, ViolationKind)> {
         checker
             .validate(Exchange::C, record)
@@ -879,12 +888,146 @@ fn an_item_of_a_report_is_named_by_the_lists() {
 #[test]
 fn a_schema_that_is_not_valid_is_an_error_of_its_own() {
     let read = |name: &str| std::fs::read_to_string(repo().join("schemas").join(name)).unwrap();
-    let broken = Checker::from_sources(
-        &read(Exchange::A.schema_file()),
-        "not json",
-        &read(Exchange::C.schema_file()),
+    let (a, c, ack) = (
+        read(Exchange::A.schema_file()),
+        read(Exchange::C.schema_file()),
+        read(Exchange::Ack.schema_file()),
     );
+    let broken = Checker::from_sources(&a, "not json", &c, &ack);
     assert!(broken
         .err()
         .is_some_and(|why| why.contains("exchange B schema is not valid JSON")));
+    let b = read(Exchange::B.schema_file());
+    let broken = Checker::from_sources(&a, &b, &c, "not json");
+    assert!(broken
+        .err()
+        .is_some_and(|why| why.contains("acknowledgement schema is not valid JSON")));
+}
+
+// An acknowledgement.
+
+fn acknowledgement() -> Value {
+    example(
+        Exchange::Ack,
+        "accepted",
+        "acknowledgement-all-statuses.json",
+    )
+}
+
+#[test]
+fn every_item_that_the_schema_of_an_acknowledgement_requires_is_required() {
+    let record = acknowledgement();
+    for pointer in [
+        "/record_id",
+        "/task_id",
+        "/policy_addressed",
+        "/policy_addressed/policy_id",
+        "/policy_addressed/immutable_ref",
+        "/issuer",
+        "/issuer/party_id",
+        "/issuer/relationship",
+        "/requirement_acknowledgements",
+        "/requirement_acknowledgements/0/requirement_id",
+        "/requirement_acknowledgements/0/status",
+        "/requirement_acknowledgements/0/assigned_by",
+        "/requirement_acknowledgements/0/basis",
+        "/requirement_acknowledgements/2/basis",
+        "/issued_at",
+    ] {
+        assert_eq!(
+            pointers(Exchange::Ack, &without(record.clone(), pointer)),
+            vec![(pointer.to_owned(), ViolationKind::Missing)],
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn the_protocol_version_of_an_acknowledgement_is_optional_and_is_0_1() {
+    let mut record = example(Exchange::Ack, "accepted", "acknowledgement-supported.json");
+    assert!(record.get("protocol_version").is_none());
+    record["protocol_version"] = json!("0.1");
+    assert_eq!(validate(Exchange::Ack, &record), Ok(()));
+    for wrong in [json!("0.2"), json!(0.1), json!(null)] {
+        record["protocol_version"] = wrong.clone();
+        assert_eq!(
+            pointers(Exchange::Ack, &record),
+            vec![("/protocol_version".to_owned(), ViolationKind::Invalid)],
+            "{wrong}"
+        );
+    }
+}
+
+#[test]
+fn an_acknowledgement_takes_three_statuses_and_refuses_the_statuses_of_a_report() {
+    let mut record = acknowledgement();
+    let at = "/requirement_acknowledgements/1/status";
+    for status in ["supported", "unsupported", "conflicting"] {
+        *record.pointer_mut(at).unwrap() = json!(status);
+        assert_eq!(validate(Exchange::Ack, &record), Ok(()), "{status}");
+    }
+    for status in ["met", "not_met", "not_evaluated", "Supported", ""] {
+        *record.pointer_mut(at).unwrap() = json!(status);
+        let violations = validate(Exchange::Ack, &record).expect_err(status);
+        assert_eq!(violations.len(), 1, "{status}");
+        assert_eq!(violations[0].pointer, at, "{status}");
+        assert_eq!(violations[0].kind, ViolationKind::Invalid, "{status}");
+        assert_eq!(
+            violations[0].reason, r#"expected one of "supported", "unsupported", "conflicting""#,
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn an_acknowledgement_that_carries_a_member_of_execution_is_refused_for_that_member() {
+    for member in ["run_id", "attempt_id", "output_artifacts", "completed_at"] {
+        for value in [json!("x"), json!(null), json!([]), json!({"a": 1})] {
+            let mut record = acknowledgement();
+            record[member] = value.clone();
+            let violations = validate(Exchange::Ack, &record).expect_err(member);
+            assert_eq!(violations.len(), 1, "{member} {value}");
+            assert_eq!(violations[0].pointer, format!("/{member}"));
+            assert_eq!(violations[0].kind, ViolationKind::Invalid);
+            assert_eq!(violations[0].reason, "is a value that the schema forbids");
+        }
+    }
+}
+
+#[test]
+fn a_report_is_not_accepted_as_an_acknowledgement_and_the_other_way_round() {
+    let report = example(Exchange::B, "accepted", "report-detailed.json");
+    assert!(validate(Exchange::Ack, &report).is_err());
+    assert!(validate(Exchange::B, &acknowledgement()).is_err());
+    // A report whose members are all present is refused as an acknowledgement for the members that
+    // report execution, and for what an acknowledgement requires and the report lacks.
+    let found = pointers(Exchange::Ack, &report);
+    for pointer in [
+        "/run_id",
+        "/attempt_id",
+        "/output_artifacts",
+        "/requirement_acknowledgements",
+    ] {
+        assert!(
+            found.iter().any(|(at, _)| at == pointer),
+            "{pointer}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_exchange_without_an_acknowledgement_is_accepted_as_it_was() {
+    // The records of the exchanges A, B and C do not change: the accepted examples of each are
+    // accepted, and none of them has a member of an acknowledgement that the schemas of A, B and C
+    // would refuse or require.
+    for (exchange, name) in [
+        (Exchange::A, "task-original.json"),
+        (Exchange::B, "report-detailed.json"),
+        (Exchange::C, "handoff-delegated.json"),
+    ] {
+        let mut record = example(exchange, "accepted", name);
+        assert_eq!(validate(exchange, &record), Ok(()), "{name}");
+        record["requirement_acknowledgements"] = json!([]);
+        assert_eq!(validate(exchange, &record), Ok(()), "{name}");
+    }
 }

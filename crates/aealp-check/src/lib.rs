@@ -5,6 +5,10 @@
 //!
 //! This crate does not claim conformance to AEALP. It checks a record against this repository's
 //! schemas.
+//!
+//! It checks four kinds of record: the records of the three exchanges, A, B and C, and the
+//! acknowledgement, which a receiving agent can return about a Policy Package and which is a
+//! record of its own.
 
 mod names;
 
@@ -22,34 +26,42 @@ pub use names::Names;
 const SCHEMA_A: &str = include_str!("../../../schemas/exchange-a-task.schema.json");
 const SCHEMA_B: &str = include_str!("../../../schemas/exchange-b-report.schema.json");
 const SCHEMA_C: &str = include_str!("../../../schemas/exchange-c-handoff.schema.json");
+const SCHEMA_ACK: &str = include_str!("../../../schemas/exchange-ack-acknowledgement.schema.json");
 
-/// One of the three exchanges.
+/// One of the three exchanges, or the acknowledgement, which is a record of its own and not part
+/// of an exchange.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Exchange {
     A,
     B,
     C,
+    /// The acknowledgement that a receiving agent returns about a Policy Package.
+    Ack,
 }
 
 impl Exchange {
-    /// All exchanges, in order.
-    pub const ALL: [Exchange; 3] = [Exchange::A, Exchange::B, Exchange::C];
+    /// All kinds of record, in order: the exchanges A, B and C, then the acknowledgement.
+    pub const ALL: [Exchange; 4] = [Exchange::A, Exchange::B, Exchange::C, Exchange::Ack];
 
-    /// The letter of the exchange, upper case.
-    pub fn letter(self) -> char {
+    /// The letter of the exchange, upper case: `A`, `B` or `C`, and `ACK` for the acknowledgement.
+    /// It is the key under which `checks/site-items.json` and `checks/chosen-items.json` keep the
+    /// items of the exchange.
+    pub fn letter(self) -> &'static str {
         match self {
-            Exchange::A => 'A',
-            Exchange::B => 'B',
-            Exchange::C => 'C',
+            Exchange::A => "A",
+            Exchange::B => "B",
+            Exchange::C => "C",
+            Exchange::Ack => "ACK",
         }
     }
 
-    /// Parses `a`, `b` or `c`, in either case.
+    /// Parses `a`, `b`, `c` or `ack`, in either case.
     pub fn parse(text: &str) -> Option<Exchange> {
         match text {
             "a" | "A" => Some(Exchange::A),
             "b" | "B" => Some(Exchange::B),
             "c" | "C" => Some(Exchange::C),
+            "ack" | "ACK" => Some(Exchange::Ack),
             _ => None,
         }
     }
@@ -60,6 +72,7 @@ impl Exchange {
             Exchange::A => "exchange-a-task.schema.json",
             Exchange::B => "exchange-b-report.schema.json",
             Exchange::C => "exchange-c-handoff.schema.json",
+            Exchange::Ack => "exchange-ack-acknowledgement.schema.json",
         }
     }
 
@@ -69,6 +82,7 @@ impl Exchange {
             Exchange::A => "exchange-a",
             Exchange::B => "exchange-b",
             Exchange::C => "exchange-c",
+            Exchange::Ack => "exchange-ack",
         }
     }
 
@@ -77,6 +91,7 @@ impl Exchange {
             Exchange::A => 0,
             Exchange::B => 1,
             Exchange::C => 2,
+            Exchange::Ack => 3,
         }
     }
 }
@@ -105,8 +120,8 @@ pub struct Violation {
     pub message: String,
     /// For [`ViolationKind::Invalid`], what is wrong with the value, in wording that this crate
     /// fixes: `expected string`, `expected the value "0.1"`, `expected one of "a", "b"`, `does not
-    /// match the pattern ^\S+$` or `is not a valid date-time`. For any other wrong value and for
-    /// the other kinds it is the `message`.
+    /// match the pattern ^\S+$`, `is not a valid date-time` or `is a value that the schema
+    /// forbids`. For any other wrong value and for the other kinds it is the `message`.
     pub reason: String,
 }
 
@@ -147,17 +162,18 @@ impl fmt::Display for Violation {
     }
 }
 
-/// The compiled schemas: A, B and C.
+/// The compiled schemas: A, B, C and the acknowledgement.
 pub struct Checker {
-    validators: [Validator; 3],
+    validators: [Validator; 4],
 }
 
 impl Checker {
-    /// Compiles the three schemas from their JSON text, in the order A, B, C.
-    pub fn from_sources(a: &str, b: &str, c: &str) -> Result<Checker, String> {
+    /// Compiles the four schemas from their JSON text, in the order A, B, C, acknowledgement.
+    pub fn from_sources(a: &str, b: &str, c: &str, ack: &str) -> Result<Checker, String> {
         let a_doc = parse(a, "exchange A schema")?;
         let b_doc = parse(b, "exchange B schema")?;
         let c_doc = parse(c, "exchange C schema")?;
+        let ack_doc = parse(ack, "acknowledgement schema")?;
         let a_id = a_doc
             .get("$id")
             .and_then(Value::as_str)
@@ -182,16 +198,18 @@ impl Checker {
                 build(&a_doc, "exchange A schema")?,
                 build(&b_doc, "exchange B schema")?,
                 build(&c_doc, "exchange C schema")?,
+                build(&ack_doc, "acknowledgement schema")?,
             ],
         })
     }
 
-    /// Reads the three schema files from `dir` and compiles them.
+    /// Reads the four schema files from `dir` and compiles them.
     pub fn from_dir(dir: &Path) -> Result<Checker, String> {
         Checker::from_sources(
             &read_schema(dir, Exchange::A.schema_file())?,
             &read_schema(dir, Exchange::B.schema_file())?,
             &read_schema(dir, Exchange::C.schema_file())?,
+            &read_schema(dir, Exchange::Ack.schema_file())?,
         )
     }
 
@@ -199,7 +217,7 @@ impl Checker {
     pub fn embedded() -> Result<&'static Checker, String> {
         static EMBEDDED: OnceLock<Result<Checker, String>> = OnceLock::new();
         EMBEDDED
-            .get_or_init(|| Checker::from_sources(SCHEMA_A, SCHEMA_B, SCHEMA_C))
+            .get_or_init(|| Checker::from_sources(SCHEMA_A, SCHEMA_B, SCHEMA_C, SCHEMA_ACK))
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -336,6 +354,7 @@ fn reason(error: &ValidationError<'_>, kind: ViolationKind) -> Option<String> {
             Some(format!("does not match the pattern {pattern}"))
         }
         ValidationErrorKind::Format { format } => Some(format!("is not a valid {format}")),
+        ValidationErrorKind::Not { .. } => Some("is a value that the schema forbids".to_owned()),
         _ => None,
     }
 }

@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/output_artifacts",
+  "change": "added",
+  "verdict": "invalid",
+  "item": "ACK execution: output artifacts",
+  "reason": "is a value that the schema forbids"
+}

@@ -58,6 +58,7 @@ fn the_repository_passes() {
     let line = &report.lines[0];
     assert!(line.starts_with("D2 passes: A "), "{line}");
     assert!(line.contains(", B ") && line.contains(", C "), "{line}");
+    assert!(line.contains(", ACK "), "{line}");
     let controls = line.split("control ").nth(1).expect("control count");
     let mut words = controls.split(' ');
     let ok = words.next().unwrap();
@@ -108,6 +109,111 @@ fn a_required_item_deleted_from_the_schema_fails() {
         text(&report).contains(
             "D2 fails: refused example examples/exchange-a/refused/missing-task-id.json is accepted"
         ),
+        "{}",
+        text(&report)
+    );
+}
+
+/// The acknowledgement is read as an exchange of its own: its accepted and refused examples, its
+/// schema and its two lists.
+#[test]
+fn the_acknowledgement_is_read_with_the_exchanges() {
+    let baseline = run(&repo());
+    assert_eq!(baseline.exit_code, 0, "{}", text(&baseline));
+    assert!(
+        baseline.lines[0].contains("ACK 4 accepted 20 refused"),
+        "{}",
+        baseline.lines[0]
+    );
+}
+
+#[test]
+fn a_required_item_deleted_from_the_schema_of_the_acknowledgement_fails() {
+    let dir = scratch();
+    let path = dir
+        .path()
+        .join("schemas/exchange-ack-acknowledgement.schema.json");
+    let mut schema = read_json(&path);
+    schema["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|item| item != "issued_at");
+    write_json(&path, &schema);
+
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    let out = text(&report);
+    assert!(
+        out.contains("D2 fails: refused example examples/exchange-ack/refused/missing-issued-at.json is accepted, but it lacks /issued_at (ACK6 issued at)"),
+        "{out}"
+    );
+    // The list of chosen fields flags the member, so D2 says that the schema does not require it.
+    assert!(
+        out.contains("D2 fails: chosen item ACK6 issued at (/issued_at) is not required by the exchange ACK schema"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_member_that_the_schema_of_the_acknowledgement_requires_and_no_refused_example_leaves_out_fails(
+) {
+    let dir = scratch();
+    let path = dir
+        .path()
+        .join("schemas/exchange-ack-acknowledgement.schema.json");
+    let mut schema = read_json(&path);
+    schema["required"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("note"));
+    schema["properties"]["note"] = json!({"type": "string"});
+    write_json(&path, &schema);
+
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert!(
+        text(&report).contains("D2 fails: no refused example for /note in exchange ACK"),
+        "{}",
+        text(&report)
+    );
+}
+
+#[test]
+fn a_status_that_a_report_has_and_the_acknowledgement_does_not_is_no_failure_of_d2() {
+    // D2 reads no changed case, so it does not notice an enumeration that takes one value more. D5
+    // does, with the case `requirement-acknowledgements-status-met.json`.
+    let dir = scratch();
+    let path = dir
+        .path()
+        .join("schemas/exchange-ack-acknowledgement.schema.json");
+    let mut schema = read_json(&path);
+    schema["properties"]["requirement_acknowledgements"]["items"]["properties"]["status"]["enum"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("met"));
+    write_json(&path, &schema);
+
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 0, "{}", text(&report));
+}
+
+#[test]
+fn the_acknowledgement_without_refused_examples_or_accepted_examples_fails() {
+    let dir = scratch();
+    fs::remove_dir_all(dir.path().join("examples/exchange-ack/refused")).unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert!(
+        text(&report).contains("D2 fails: exchange ACK has no refused examples"),
+        "{}",
+        text(&report)
+    );
+    let dir = scratch();
+    fs::remove_dir_all(dir.path().join("examples/exchange-ack/accepted")).unwrap();
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    assert!(
+        text(&report).contains("D2 fails: exchange ACK has no accepted examples"),
         "{}",
         text(&report)
     );
@@ -329,7 +435,7 @@ fn the_emptied_examples_of_the_repository_hold_an_empty_string_list_and_object()
     // The examples of the repository hold each of the three, and pass. The check itself is held by
     // the test above.
     let mut kinds = std::collections::BTreeSet::new();
-    for exchange in ["exchange-a", "exchange-b", "exchange-c"] {
+    for exchange in ["exchange-a", "exchange-b", "exchange-c", "exchange-ack"] {
         let refused = repo().join("examples").join(exchange).join("refused");
         for entry in fs::read_dir(refused).unwrap() {
             let path = entry.unwrap().path();
@@ -1932,7 +2038,7 @@ fn a_repository_whose_own_name_has_control_characters_is_printed_escaped() {
     assert_lines_are_safe(&report);
     assert_eq!(
         report.lines,
-        ['A', 'B', 'C']
+        ["A", "B", "C", "ACK"]
             .map(|letter| format!(
                 "unmeasured: cannot derive the required items of exchange {letter} from its schema: {}/schemas/exchange-b-report.schema.json has no $id",
                 shown("-no-id")

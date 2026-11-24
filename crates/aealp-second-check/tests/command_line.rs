@@ -15,6 +15,13 @@ fn accepted_task() -> String {
         .to_string()
 }
 
+fn accepted_acknowledgement() -> String {
+    repository_root()
+        .join("examples/exchange-ack/accepted/acknowledgement-supported.json")
+        .display()
+        .to_string()
+}
+
 fn bare_followed_report() -> String {
     repository_root()
         .join("examples/exchange-b/changed/followed-instead-of-statuses.json")
@@ -62,9 +69,31 @@ fn an_exchange_without_a_value_is_a_usage_error() {
 
 #[test]
 fn an_unknown_exchange_is_a_usage_error() {
-    for value in ["d", "A", "ab", ""] {
+    for value in ["d", "A", "ab", "", "Ack", "ACK", "acknowledgement"] {
         assert_usage_error(&["--exchange", value, &accepted_task()]);
     }
+}
+
+#[test]
+fn an_acknowledgement_is_checked_with_ack_in_lower_case() {
+    let output = run(&["--exchange", "ack", &accepted_acknowledgement()]);
+    assert_eq!(stdout_of(&output), "accepted\n");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stderr_of(&output).is_empty());
+}
+
+#[test]
+fn an_acknowledgement_is_not_judged_by_the_schema_of_an_exchange() {
+    let acknowledgement = accepted_acknowledgement();
+    for exchange in ["a", "b", "c"] {
+        let output = run(&["--exchange", exchange, &acknowledgement]);
+        assert_eq!(output.status.code(), Some(1), "{exchange}");
+        assert!(stderr_of(&output).is_empty(), "{exchange}");
+        assert_ne!(stdout_of(&output), "accepted\n", "{exchange}");
+    }
+    let output = run(&["--exchange", "ack", &accepted_task()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr_of(&output).is_empty());
 }
 
 #[test]
@@ -79,7 +108,7 @@ const REMOVED_OPTION: &str = "--level";
 fn an_option_of_the_removed_kind_is_a_usage_error_for_every_exchange() {
     let report = bare_followed_report();
     let task = accepted_task();
-    for exchange in ["a", "b", "c"] {
+    for exchange in ["a", "b", "c", "ack"] {
         let file = if exchange == "b" { &report } else { &task };
         for value in ["detailed", "x", ""] {
             assert_usage_error(&["--exchange", exchange, REMOVED_OPTION, value, file]);
@@ -149,7 +178,7 @@ fn help_prints_the_usage_and_exits_0() {
     assert_eq!(output.status.code(), Some(0));
     assert!(stderr_of(&output).is_empty());
     let usage = stdout_of(&output);
-    assert!(usage.starts_with("Usage: aealp-second-check --exchange a|b|c <file>"));
+    assert!(usage.starts_with("Usage: aealp-second-check --exchange a|b|c|ack <file>"));
     for word in ["--exchange", "--help"] {
         assert!(usage.contains(word), "the usage does not mention {word}");
     }
@@ -190,7 +219,7 @@ fn a_file_that_is_not_json_is_an_error() {
     ];
     for (name, contents) in cases {
         let file = scratch_file(name, contents).display().to_string();
-        for exchange in ["a", "b", "c"] {
+        for exchange in ["a", "b", "c", "ack"] {
             assert_error(
                 &run(&["--exchange", exchange, &file]),
                 &format!("{name} as exchange {exchange}"),
@@ -230,7 +259,7 @@ fn an_exchange_that_holds_a_control_character_is_written_on_one_line() {
         assert_error(&output, &format!("{shown:?}"));
         assert_eq!(
             stderr_of(&output),
-            format!("error: The exchange {shown} is not known: use a, b or c. Run with --help for the usage.\n")
+            format!("error: The exchange {shown} is not known: use a, b, c or ack. Run with --help for the usage.\n")
         );
     }
 }

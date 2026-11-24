@@ -1,5 +1,10 @@
 //! D2: the validator over every accepted and every refused example of each exchange.
 //!
+//! The acknowledgement, a record of its own that a receiving agent returns about a Policy Package,
+//! is read as a fourth exchange: its directory is `examples/exchange-ack/`, its letter in the
+//! lines and in the two lists of items is `ACK`, and everything below holds for it as for A, B and
+//! C.
+//!
 //! The corpus is `examples/<exchange>/accepted/<name>.json` and
 //! `examples/<exchange>/refused/<name>.json`. Each refused example `<name>.json` has a sibling
 //! `<name>.expect.json`:
@@ -75,7 +80,7 @@ use crate::{escape_controls, escape_name, show_path};
 
 #[derive(Default)]
 struct Counts {
-    per_exchange: Vec<(char, usize, usize)>,
+    per_exchange: Vec<(&'static str, usize, usize)>,
     control_total: usize,
     control_ok: usize,
 }
@@ -403,7 +408,7 @@ fn measure_exchange(
             }
             // Every item the site states, and every field that this repository chose and
             // requires, is required by the schema.
-            if let Some(items) = lists.site.and_then(|site| site.get(&letter)) {
+            if let Some(items) = lists.site.and_then(|site| site.get(letter)) {
                 for item in items
                     .iter()
                     .filter(|item| !required.contains(&item.pointer))
@@ -414,7 +419,7 @@ fn measure_exchange(
                     ));
                 }
             }
-            if let Some(items) = lists.chosen.and_then(|chosen| chosen.get(&letter)) {
+            if let Some(items) = lists.chosen.and_then(|chosen| chosen.get(letter)) {
                 for item in items
                     .iter()
                     .filter(|item| !required.contains(&item.pointer))

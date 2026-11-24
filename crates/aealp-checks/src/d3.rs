@@ -210,7 +210,7 @@ pub(crate) struct Measured {
 /// Runs D3 on the repository at `root`, with the binary `cli`.
 pub fn run(root: &Path, cli: &Cli) -> Report {
     let mut found = Findings::default();
-    let mut tallies: BTreeMap<char, Tally> = BTreeMap::new();
+    let mut tallies: BTreeMap<&'static str, Tally> = BTreeMap::new();
     let mut cases = Vec::new();
     measure(root, &mut found, &mut tallies, &mut cases);
     run_cases(cli, &cases, &mut found);
@@ -233,7 +233,7 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
         let parts: Vec<String> = EXCHANGES
             .iter()
             .map(|(exchange, word)| {
-                let tally = tallies.get(&exchange.letter());
+                let tally = tallies.get(exchange.letter());
                 let (accepted, refused) = tally.map_or((0, 0), |t| (t.accepted, t.refused));
                 format!(
                     "{word} {} cases ({accepted} accepted, {refused} refused)",
@@ -311,7 +311,7 @@ pub(crate) fn build_artifact(dir: &Path, args: &[&OsStr], name: &str) -> Result<
 fn measure(
     root: &Path,
     found: &mut Findings,
-    tallies: &mut BTreeMap<char, Tally>,
+    tallies: &mut BTreeMap<&'static str, Tally>,
     cases: &mut Vec<Case>,
 ) {
     if directories_exist(root, found) {
@@ -324,7 +324,7 @@ fn measure(
 pub(crate) fn measure_exchanges(
     root: &Path,
     found: &mut Findings,
-    tallies: &mut BTreeMap<char, Tally>,
+    tallies: &mut BTreeMap<&'static str, Tally>,
     cases: &mut Vec<Case>,
 ) {
     check_examples_directory(root, found);
@@ -334,6 +334,29 @@ pub(crate) fn measure_exchanges(
         let tally = tallies.entry(exchange.letter()).or_default();
         measure_corpus(root, &corpus, found, tally, cases);
     }
+}
+
+/// Reads the cases of the acknowledgement, `examples/exchange-ack/`, into `cases` and counts them
+/// in `tally`. Returns what was read of them, or `None` when a directory could not be listed. D5
+/// reads these cases, with the measurement that D3 and D4 make of theirs. D3 reads the exchanges A
+/// and C, and D4 reads B, so no launcher of them starts the command line on the acknowledgement:
+/// D2 reads its accepted and refused examples with the library, and D5 reads all three
+/// directories with the command line of both programs.
+pub(crate) fn measure_acknowledgements(
+    root: &Path,
+    found: &mut Findings,
+    tally: &mut Tally,
+    cases: &mut Vec<Case>,
+) -> Option<Measured> {
+    check_examples_directory(root, found);
+    check_exchange_directory(root, Exchange::Ack, found);
+    measure_corpus(
+        root,
+        &Corpus::of_exchange(root, Exchange::Ack),
+        found,
+        tally,
+        cases,
+    )
 }
 
 /// True when `schemas/` and `examples/` exist under `root`; the unmeasured line names each that
@@ -979,7 +1002,7 @@ pub(crate) fn observe(binary: &Path, exchange: Exchange, file: &Path) -> std::io
     let mut command = Command::new(binary);
     command
         .arg("--exchange")
-        .arg(exchange.letter().to_ascii_lowercase().to_string());
+        .arg(exchange.letter().to_ascii_lowercase());
     let output = command.arg(&file).stdin(Stdio::null()).output()?;
     Ok(Observed {
         code: output.status.code(),

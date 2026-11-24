@@ -269,9 +269,24 @@ fn pass_line_without(less: usize) -> String {
     };
     let (tasks, handoffs) = (number(&d3, "tasks "), number(&d3, "handoffs "));
     let reports = number(&d4, "reports ") - less;
+    // No launcher reads the acknowledgement but D5, so its cases are counted from the files: each
+    // record of the three directories is a case, and an expect file is not.
+    let acknowledgements: usize = ["accepted", "refused", "changed"]
+        .iter()
+        .map(|dir| {
+            fs::read_dir(repo().join("examples/exchange-ack").join(dir))
+                .unwrap()
+                .filter(|entry| {
+                    let name = entry.as_ref().unwrap().file_name();
+                    let name = name.to_string_lossy();
+                    name.ends_with(".json") && !name.ends_with(".expect.json")
+                })
+                .count()
+        })
+        .sum();
     format!(
-        "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports {reports}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
-        tasks + handoffs + reports
+        "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports {reports}, acknowledgements {acknowledgements}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
+        tasks + handoffs + reports + acknowledgements
     )
 }
 
@@ -393,11 +408,11 @@ fn d5_does_not_run_the_pair_of_d4_so_a_missing_bare_followed_case_is_one_case_le
 }
 
 #[test]
-fn the_count_of_the_cases_is_that_of_d3_and_d4() {
+fn the_count_of_the_cases_is_that_of_d3_and_d4_and_the_cases_of_the_acknowledgement() {
     let line = pass_line();
     assert!(
         line.starts_with(
-            "D5 passes: 239 cases (tasks 88, handoffs 67, reports 84), 0 differences, "
+            "D5 passes: 298 cases (tasks 88, handoffs 67, reports 84, acknowledgements 59), 0 differences, "
         ),
         "{line}"
     );
@@ -2971,6 +2986,74 @@ fn a_second_program_that_is_wrong_on_a_report_fails_and_names_the_case() {
 }
 
 #[test]
+fn a_second_program_that_is_wrong_on_a_case_of_the_acknowledgement_fails_and_names_the_case() {
+    // The status of a report is refused by the checker; the second program that accepts it is found
+    // by the changed case that holds it, which only D5 reads.
+    let file = "examples/exchange-ack/changed/requirement-acknowledgements-status-met.json";
+    let dir = with_fault(&on_file(
+        file,
+        "println!(\"accepted\"); return ExitCode::from(0);",
+    ));
+    let run = run_built(dir.path());
+    assert_fails_with(
+        &run,
+        r#"D5 fails: case examples/exchange-ack/changed/requirement-acknowledgements-status-met.json: expected exit 1 and output "refused: invalid ACK5 requirement acknowledgements: status: expected one of "supported", "unsupported", "conflicting"\n", the first program got exit 1 and output "refused: invalid ACK5 requirement acknowledgements: status: expected one of "supported", "unsupported", "conflicting"\n", the second program got exit 0 and output "accepted\n""#,
+    );
+    // The same for a member that reports execution, and for an accepted acknowledgement.
+    let file = "examples/exchange-ack/changed/run-id-present.json";
+    let dir = with_fault(&on_file(
+        file,
+        "println!(\"accepted\"); return ExitCode::from(0);",
+    ));
+    let run = run_built(dir.path());
+    assert_eq!(run.code, 1, "{}", run.text());
+    assert_eq!(run.fails().len(), 1, "{}", run.text());
+    assert!(run.fails()[0]
+        .starts_with("D5 fails: case examples/exchange-ack/changed/run-id-present.json:"));
+    let file = "examples/exchange-ack/accepted/acknowledgement-all-statuses.json";
+    let dir = with_fault(&on_file(file, WRONG_LINE));
+    let run = run_built(dir.path());
+    assert_fails_with(
+        &run,
+        r#"D5 fails: case examples/exchange-ack/accepted/acknowledgement-all-statuses.json: expected exit 0 and output "accepted\n", the first program got exit 0 and output "accepted\n", the second program got exit 1 and output "refused: missing X1 something\n""#,
+    );
+}
+
+#[test]
+fn a_member_that_the_schema_of_the_acknowledgement_requires_and_no_case_leaves_out_fails() {
+    // D5 reads the cases of the acknowledgement as D3 and D4 read theirs, so a required item of its
+    // schema that has no refused case is a failure of D5.
+    let dir = scratch();
+    let path = dir
+        .path()
+        .join("schemas/exchange-ack-acknowledgement.schema.json");
+    let mut schema: serde_json::Value = serde_json::from_str(&read(&path)).unwrap();
+    schema["required"]
+        .as_array_mut()
+        .unwrap()
+        .push("note".into());
+    schema["properties"]["note"] = serde_json::json!({"type": "string"});
+    fs::write(&path, serde_json::to_string_pretty(&schema).unwrap()).unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_fails_with(&run, "D5 fails: no refusal case for /note in exchange ACK");
+}
+
+#[test]
+fn an_acknowledgement_that_has_no_refused_case_fails_in_d5() {
+    let dir = scratch();
+    fs::remove_dir_all(dir.path().join("examples/exchange-ack/refused")).unwrap();
+    let run = run_prebuilt(dir.path());
+    assert_eq!(run.code, 1, "{}", run.text());
+    assert!(
+        run.fails().contains(
+            &"D5 fails: exchange ACK has no refused cases (examples/exchange-ack/refused)"
+        ),
+        "{}",
+        run.text()
+    );
+}
+
+#[test]
 fn a_second_program_that_exits_1_where_the_case_expects_0_fails() {
     let file = "examples/exchange-a/accepted/task-derived.json";
     let dir = with_fault(&on_file(
@@ -3095,9 +3178,38 @@ fn what_a_program_prints_cannot_forge_a_line_of_d5() {
     assert_eq!(run.lines.len(), 1, "{}", run.text());
 }
 
-/// The number of refused cases of the corpus, the number that D3 and D4 print before `refused)` in
-/// their pass lines, added up.
+/// The number of refused cases of the corpus: the number that D3 and D4 print before `refused)` in
+/// their pass lines, added up, and the refused cases of the acknowledgement, which no other launcher
+/// reads. Those are the records of `refused/`, and the records of `changed/` whose expect file does
+/// not say `accepted`.
 fn refused_cases() -> usize {
+    refused_cases_of_d3_and_d4() + refused_cases_of_the_acknowledgement()
+}
+
+fn refused_cases_of_the_acknowledgement() -> usize {
+    let dir = repo().join("examples/exchange-ack");
+    let records = |kind: &str| -> Vec<PathBuf> {
+        fs::read_dir(dir.join(kind))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                let name = path.to_string_lossy();
+                name.ends_with(".json") && !name.ends_with(".expect.json")
+            })
+            .collect()
+    };
+    let refusing_changes = records("changed")
+        .iter()
+        .filter(|path| {
+            let expect = path.with_extension("expect.json");
+            let expect: serde_json::Value = serde_json::from_str(&read(&expect)).unwrap();
+            expect["verdict"] != "accepted"
+        })
+        .count();
+    records("refused").len() + refusing_changes
+}
+
+fn refused_cases_of_d3_and_d4() -> usize {
     let _in_use = checker_in_use();
     let first = Cli::Path(real_cli());
     let lines = [d3::run(&repo(), &first), d4::run(&repo(), &first)]

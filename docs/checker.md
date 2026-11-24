@@ -1,20 +1,20 @@
 # The checker
 
-`aealp-check` reads one record and says whether it carries the items its exchange requires. This document covers the command line, every output form and exit status, how the checker names items, the library behind it, the constraints on values, and what the checker does not check.
+`aealp-check` reads one record and says whether it carries the items its exchange requires. The record is a task, a report or a handoff, or an acknowledgement, which is a record of its own and not part of an exchange. This document covers the command line, every output form and exit status, how the checker names items, the library behind it, the constraints on values, and what the checker does not check.
 
 The record formats are in [README.md](../README.md#the-records). The programs that hold the checker to its examples are in [checks.md](checks.md).
 
 ## Run it
 
 ```
-cargo run -q -p aealp-check -- --exchange a|b|c <file>
+cargo run -q -p aealp-check -- --exchange a|b|c|ack <file>
 ```
 
-Exchange `a` is a task, `b` a report and `c` a handoff. The letter can also be upper case. If you give `--exchange` twice, the last one counts.
+Exchange `a` is a task, `b` a report, `c` a handoff and `ack` an acknowledgement. The value can also be upper case: `A`, `B`, `C` and `ACK`. If you give `--exchange` twice, the last one counts.
 
-The command takes one file. It checks that file against the schema of the exchange. The schemas are `schemas/exchange-a-task.schema.json`, `schemas/exchange-b-report.schema.json` and `schemas/exchange-c-handoff.schema.json`.
+The command takes one file. It checks that file against the schema of the exchange. The schemas are `schemas/exchange-a-task.schema.json`, `schemas/exchange-b-report.schema.json`, `schemas/exchange-c-handoff.schema.json` and `schemas/exchange-ack-acknowledgement.schema.json`.
 
-`--help` and `-h` print `usage: aealp-check --exchange a|b|c <file>` and exit 0.
+`--help` and `-h` print `usage: aealp-check --exchange a|b|c|ack <file>` and exit 0.
 
 ## Output and exit status
 
@@ -59,6 +59,7 @@ The wording of the reason is fixed by `aealp-check`. It has one of these forms:
 | `expected one of <values>` | is not in the closed set of values that a schema lists. The values come in the order of the schema. |
 | `does not match the pattern <pattern>` | is a string that does not match. The pattern is `^\S+$` for an identifier (no whitespace) and `\S` for a text (at least one character that is not whitespace). |
 | `is not a valid <format>` | is a string that is not in the format, such as `date-time`. |
+| `is a value that the schema forbids` | is present where a schema forbids the member, whatever its value. The schema of the acknowledgement forbids `run_id`, `attempt_id`, `output_artifacts` and `completed_at`. |
 
 A wrong value that has no wording of its own gets the text of the schema validator. That text can change with a version of the validator.
 
@@ -70,9 +71,9 @@ A command that cannot make a verdict prints one `error:` line on standard error 
 | --- | --- |
 | A file that cannot be read | `error: cannot read <file>: <reason>` |
 | A file that is not JSON | `error: <file> is not valid JSON: <reason>` |
-| No `--exchange` | `error: --exchange is required. usage: aealp-check --exchange a\|b\|c <file>` |
+| No `--exchange` | `error: --exchange is required. usage: aealp-check --exchange a\|b\|c\|ack <file>` |
 | `--exchange` without a value | `error: --exchange needs a value. usage: ...` |
-| An exchange other than `a`, `b` or `c` | `error: unknown exchange "<value>", use a, b or c` |
+| An exchange other than `a`, `b`, `c` or `ack` | `error: unknown exchange "<value>", use a, b, c or ack` |
 | No file | `error: a file is required. usage: ...` |
 | A second file | `error: one file only. usage: ...` |
 | An option the command does not know | `error: unknown option <option>. usage: ...` |
@@ -87,12 +88,15 @@ A file name or an unknown option that holds a control character, U+2028 or U+202
 - `checks/site-items.json` names the fields that carry an item that aealp.org states. The name is the item's label, for example `A2 task ID`, `A4 delegated scope` or `B7 timestamps`.
 - `checks/chosen-items.json` names the fields that aealp.org does not state. [Where the protocol is silent](../README.md#where-the-protocol-is-silent) says why each exists. An entry has a `required` flag when a schema requires the field. [checks.md](checks.md#the-lists-of-item-names) says what reads the flag.
 
+`checks/site-items.json` holds a list for each of `A`, `B` and `C`, and `checks/chosen-items.json` one for each of `A`, `B`, `C` and `ACK`. The site states no item for the acknowledgement, so `checks/site-items.json` names none for it, and `checks/chosen-items.json` names every field of it.
+
 An exchange names a pointer in one of the two files, never in both. A pointer writes `0` for the index of a list entry.
 
 The first characters of a name tell you where the field belongs:
 
 - A name that begins with the number of a site item names that item: `A4 delegated scope: what the recipient may change`.
 - A name that begins with `C` belongs to this repository's reading of exchange C: `C origin of an inherited requirement` and `C derivation: a handoff is derived or delegated work`.
+- A name that begins with `ACK` belongs to the acknowledgement: `ACK1 record ID` to `ACK6 issued at` name the members that its schema requires, and `ACK protocol version` and `ACK execution: run ID` name fields that carry no number.
 
 A field of a list entry has one name whatever the index of the entry. `/requirements/3/text` is `A6 individually identified requirements: requirement text`. A list entry that is itself wrong, such as a string where an object is due, is `A6 individually identified requirements: one requirement`.
 
@@ -123,6 +127,15 @@ More lines for handoffs:
 - A parent-task reference or a prior-evidence reference that is present and not a string is `invalid`, under the name of that field: `refused: invalid A8 parent-task or prior-evidence references: parent task reference: expected string`.
 - A list of prior-evidence references that is empty is `refused: missing A8 parent-task or prior-evidence references: prior evidence references (empty)`, and an empty entry in it is `refused: missing A8 parent-task or prior-evidence references: one prior evidence reference (empty)`. Both hold when the `lineage` also has a parent-task reference.
 
+### The acknowledgement
+
+An acknowledgement is refused for a member that it lacks as any record is. Two more cases have lines of their own:
+
+- A status that is not `supported`, `unsupported` or `conflicting` is `invalid`, and the statuses of a report are among them: `refused: invalid ACK5 requirement acknowledgements: status: expected one of "supported", "unsupported", "conflicting"`.
+- A member that reports execution is `invalid`, whatever its value, an empty string, an empty list or `null` included: `refused: invalid ACK execution: run ID: is a value that the schema forbids`. The four members are `run_id`, `attempt_id`, `output_artifacts` and `completed_at`, named `ACK execution: run ID`, `ACK execution: attempt ID`, `ACK execution: output artifacts` and `ACK execution: completion time`. A record that carries several has a line for each.
+
+An exchange that has no acknowledgement is checked as it was, and the fields of the schemas of A, B and C do not change.
+
 ## The library
 
 The command is a thin layer over the `aealp_check` library.
@@ -131,13 +144,13 @@ The command is a thin layer over the `aealp_check` library.
 aealp_check::validate(exchange, &serde_json::Value) -> Result<(), Vec<Violation>>
 ```
 
-`exchange` is an `Exchange`: `A`, `B` or `C`. `validate` uses the schemas embedded at build time from `schemas/`.
+`exchange` is an `Exchange`: `A`, `B`, `C` or `Ack`. `Exchange::ALL` lists the four, and `Exchange::letter` gives `A`, `B`, `C` or `ACK`. `validate` uses the schemas embedded at build time from `schemas/`.
 
 | Item | What it is |
 | --- | --- |
 | `Checker::validate` | The same as `validate`, for a compiled checker. |
-| `Checker::from_dir` | Reads the three schemas from a directory and compiles them. |
-| `Checker::from_sources` | Compiles the three schemas from their JSON text, in the order A, B, C. |
+| `Checker::from_dir` | Reads the four schemas from a directory and compiles them. |
+| `Checker::from_sources` | Compiles the four schemas from their JSON text, in the order A, B, C, acknowledgement. |
 | `Checker::embedded` | The checker for the embedded schemas. |
 | `Names::embedded` | The two lists of names, embedded from `checks/` at build time. |
 | `Violation` | One refused item. It holds `pointer` (a JSON pointer, empty for the whole record), `kind`, `message` (the text of the schema validator) and `reason` (the wording of this crate for an `invalid` item, else the `message`). |
@@ -166,7 +179,7 @@ There are two kinds of class:
 
 `$ref` counts as a keyword. So each field that names a definition has a class of its own, such as a field that stops being held to `$defs/identifier` or `$defs/text`.
 
-A class is written `<schema>:<pointer of the keyword in the schema file>`. The schema is `A`, `B` or `C`, as in `A:/$defs/identifier/pattern`. A removed enumeration value is written `<schema>:<pointer> without <value>`. A change to the schema of A also changes the records of C, because C takes A in.
+A class is written `<schema>:<pointer of the keyword in the schema file>`. The schema is `A`, `B`, `C` or `ACK`, as in `A:/$defs/identifier/pattern`. A removed enumeration value is written `<schema>:<pointer> without <value>`. A change to the schema of A also changes the records of C, because C takes A in. The schema of the acknowledgement stands alone.
 
 ### The list of classes
 
@@ -178,7 +191,7 @@ A class is written `<schema>:<pointer of the keyword in the schema file>`. The s
 
 Three classes are pinned by no case: `C:/type`, `C:/properties/requirements/type` and `C:/properties/requirements/items/type`. The schema of A holds the same keyword on the same field, so deleting one of them changes no judgement.
 
-Every class of the schema of B is pinned. It has 52 classes, and 45 of them survive `checks/d2`.
+Every class of the schema of B is pinned. It has 52 classes, and 45 of them survive `checks/d2`. Every class of the schema of the acknowledgement is pinned too. It has 30 classes, and 26 of them survive `checks/d2`. The cases of the acknowledgement that pin them are compared by `checks/d5`.
 
 `cargo test` checks every class against every case. It fails when:
 
@@ -199,7 +212,7 @@ cargo run -q -p aealp-checks --bin pins -- --classes
 
 It prints a line with the current time, then:
 
-1. A summary line, such as `pins: 123 classes, 120 of them pinned by a case and 3 by none; 97 survive D2, and 94 of those are pinned by a case`.
+1. A summary line, such as `pins: 153 classes, 150 of them pinned by a case and 3 by none; 123 survive D2, and 120 of those are pinned by a case`.
 2. With `--classes`, one line for each class.
 3. One line for each case, with the classes that it pins.
 4. One line for each class that no case pins, with its reason from the list.
@@ -229,5 +242,6 @@ The checker reads one record. It does not check or model:
 - **Runtime observations and external issuers.** Section 06 says that where relevant they are identified separately from the agent returning the record. `issuer.relationship` is free text.
 - **Handoff by reference.** Section 04 says a handoff may reuse the records or verifiable references to them. The schema for C takes the Policy Package inline.
 - **Who assigned a status and on what basis, beyond presence.** Section 06 says every status names who assigned it and on what basis. `assigned_by` and `basis` are required. The schemas check that each is there and not blank. They do not check that the party exists or that the basis supports the status.
+- An acknowledgement is not compared with the Policy Package that it answers, and it is not checked for truth. It names requirements by an identifier, and nothing compares the identifiers with the requirements of the task. A status of `supported`, `unsupported` or `conflicting` is not checked against what the agent can do, and nothing compares an acknowledgement with the report that follows it. The schema refuses the members that report execution, and nothing observes whether the agent did the work.
 - **The rules of behaviour in section 07.** These include the handling of unsupported obligations, the provenance of evidence and the separation of decision states. The code checks records and does not observe behaviour.
 - **Whether work stays within what a task permits.** A task states what the recipient may change in `delegated_scope.may_change`, and the checker checks that it says so. Nothing compares the artifacts or the evidence of a report with that statement, and nothing observes how the agent did the work.

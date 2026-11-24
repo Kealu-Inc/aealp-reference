@@ -94,6 +94,26 @@ fn a_list_for_another_exchange_is_not_read() {
 }
 
 #[test]
+fn a_list_may_leave_out_the_acknowledgement_and_no_other_exchange() {
+    let document = r#"{"exchanges": {"A": [{"item": "x", "pointer": "/a"}]}}"#;
+    let names =
+        Names::from_documents("ACK", &[document]).expect("the acknowledgement may be left out");
+    assert_eq!(names.pointers().count(), 0);
+    let problem = Names::from_documents("B", &[document]).expect_err("B may not be left out");
+    assert_eq!(
+        problem.to_string(),
+        "name list 0 has no list for exchange B"
+    );
+    // A list for the acknowledgement that is not a list is still refused.
+    let broken = r#"{"exchanges": {"ACK": {}}}"#;
+    let problem = Names::from_documents("ACK", &[broken]).expect_err("an object is not a list");
+    assert_eq!(
+        problem.to_string(),
+        "name list 0 has no list for exchange ACK"
+    );
+}
+
+#[test]
 fn a_list_that_is_not_usable_is_refused() {
     let broken = [
         (
@@ -129,7 +149,7 @@ fn a_list_that_is_not_usable_is_refused() {
 
 #[test]
 fn the_built_in_lists_load_for_every_exchange() {
-    for exchange in [Exchange::A, Exchange::B, Exchange::C] {
+    for exchange in [Exchange::A, Exchange::B, Exchange::C, Exchange::Ack] {
         let names = Names::load(exchange).expect("the built-in lists are valid");
         assert!(names.pointers().count() > 10, "{exchange:?} has few names");
     }
@@ -189,7 +209,7 @@ fn pointers_of_schema(registry: &Registry, exchange: Exchange) -> BTreeSet<Strin
 #[test]
 fn every_field_that_a_schema_describes_has_a_name() {
     let registry = Registry::compile(&SCHEMA_SOURCES).expect("the built-in schemas compile");
-    for exchange in [Exchange::A, Exchange::B, Exchange::C] {
+    for exchange in [Exchange::A, Exchange::B, Exchange::C, Exchange::Ack] {
         let names = Names::load(exchange).expect("the built-in lists are valid");
         let named: BTreeSet<&String> = names.pointers().collect();
         for pointer in pointers_of_schema(&registry, exchange) {
@@ -204,7 +224,7 @@ fn every_field_that_a_schema_describes_has_a_name() {
 #[test]
 fn every_name_in_a_list_belongs_to_a_field_that_a_schema_describes() {
     let registry = Registry::compile(&SCHEMA_SOURCES).expect("the built-in schemas compile");
-    for exchange in [Exchange::A, Exchange::B, Exchange::C] {
+    for exchange in [Exchange::A, Exchange::B, Exchange::C, Exchange::Ack] {
         let described = pointers_of_schema(&registry, exchange);
         let names = Names::load(exchange).expect("the built-in lists are valid");
         for pointer in names.pointers() {
@@ -218,13 +238,18 @@ fn every_name_in_a_list_belongs_to_a_field_that_a_schema_describes() {
 
 #[test]
 fn the_two_built_in_lists_never_name_one_pointer_twice() {
-    for exchange in [Exchange::A, Exchange::B, Exchange::C] {
+    for exchange in [Exchange::A, Exchange::B, Exchange::C, Exchange::Ack] {
         let mut seen = BTreeSet::new();
         for document in NAME_SOURCES {
             let parsed: Value = serde_json::from_str(document).expect("the list is JSON");
-            let entries = parsed["exchanges"][exchange.letter()]
-                .as_array()
-                .expect("the list has entries");
+            // The list of the site may leave out the acknowledgement, which has no item that the site states.
+            let entries = match parsed["exchanges"].get(exchange.letter()) {
+                Some(list) => list.as_array().expect("the list has entries"),
+                None => {
+                    assert_eq!(exchange, Exchange::Ack, "{exchange:?} has no list");
+                    continue;
+                }
+            };
             for entry in entries {
                 let pointer = entry["pointer"]
                     .as_str()

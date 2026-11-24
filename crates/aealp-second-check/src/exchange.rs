@@ -4,7 +4,7 @@
 //! single source of every rule and every name.
 
 /// The schemas, in the order in which `Exchange::schema_index` counts them.
-pub const SCHEMA_SOURCES: [&str; 3] = [
+pub const SCHEMA_SOURCES: [&str; 4] = [
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../schemas/exchange-a-task.schema.json"
@@ -16,6 +16,10 @@ pub const SCHEMA_SOURCES: [&str; 3] = [
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../schemas/exchange-c-handoff.schema.json"
+    )),
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schemas/exchange-ack-acknowledgement.schema.json"
     )),
 ];
 
@@ -31,11 +35,14 @@ pub const NAME_SOURCES: [&str; 2] = [
     )),
 ];
 
+/// A kind of record that the command line names: one of the three exchanges, or the acknowledgement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exchange {
     A,
     B,
     C,
+    /// The acknowledgement that a receiving agent returns about a Policy Package.
+    Ack,
 }
 
 impl Exchange {
@@ -44,6 +51,7 @@ impl Exchange {
             "a" => Some(Exchange::A),
             "b" => Some(Exchange::B),
             "c" => Some(Exchange::C),
+            "ack" => Some(Exchange::Ack),
             _ => None,
         }
     }
@@ -54,6 +62,7 @@ impl Exchange {
             Exchange::A => "A",
             Exchange::B => "B",
             Exchange::C => "C",
+            Exchange::Ack => "ACK",
         }
     }
 
@@ -63,6 +72,7 @@ impl Exchange {
             Exchange::A => 0,
             Exchange::B => 1,
             Exchange::C => 2,
+            Exchange::Ack => 3,
         }
     }
 }

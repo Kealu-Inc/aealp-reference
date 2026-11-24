@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/issuer/party_id",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "ACK4 issuer: party",
+  "reason": "does not match the pattern ^\\S+$"
+}

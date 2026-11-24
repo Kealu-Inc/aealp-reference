@@ -1,0 +1,33 @@
+{
+  "protocol_version": "0.1",
+  "record_id": "rec-ack-0004",
+  "task_id": "task-0005",
+  "policy_addressed": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "issuer": {
+    "party_id": "agent-writer-1",
+    "relationship": "recipient"
+  },
+  "requirement_acknowledgements": [
+    {
+      "requirement_id": "req-1",
+      "status": "supported",
+      "assigned_by": "agent-writer-1",
+      "basis": "Every merged pull request can be listed and entered once in CHANGELOG.md."
+    },
+    {
+      "requirement_id": "req-2",
+      "status": "unsupported",
+      "assigned_by": "agent-writer-1",
+      "basis": "The agent has no check that compares the entries with the merged pull requests."
+    },
+    {
+      "status": "conflicting",
+      "assigned_by": "agent-writer-1",
+      "basis": "Requirement req-3 asks for a link on each entry, and the policy forbids links to private pull requests."
+    }
+  ],
+  "issued_at": "2026-11-19T12:00:00Z"
+}

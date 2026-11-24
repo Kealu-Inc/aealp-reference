@@ -2,7 +2,7 @@
 //!
 //! The first program is the checker, `aealp-check`. The second is another Rust crate (by default
 //! `crates/aealp-second-check`, binary `aealp-second-check`) with the same command line:
-//! `--exchange a|b|c <file>`, the same printed lines and the same exit codes. D5 makes four readings of the second crate, each yes or no, and then runs both programs on
+//! `--exchange a|b|c|ack <file>`, the same printed lines and the same exit codes. D5 makes four readings of the second crate, each yes or no, and then runs both programs on
 //! the cases of the corpus.
 //!
 //! The readings are static. Each is made on the files of the second crate and says what is in them:
@@ -47,10 +47,12 @@
 //! names, as D3 does for the first) unless `--second-bin` gives it, and the first as D3 does. It
 //! builds nothing when the second crate is not Rust and `--second-bin` is not given. The
 //! cases are those of D3 and D4, read with their measurement ([`crate::d3::measure_exchanges`] and
-//! [`crate::d4::measure_reports`]): tasks and handoffs, and reports. Both programs
-//! are started on each case. The expectation of the case is the oracle, and the first program is
-//! not: a case fails when the second program prints or exits otherwise than the case expects, and
-//! when the two programs do not do the same, and its line says what each printed.
+//! [`crate::d4::measure_reports`]): tasks and handoffs, and reports. They are also the cases of the
+//! acknowledgement, which no other launcher reads ([`crate::d3::measure_acknowledgements`]).
+//! Both programs are started on each case. The expectation of the case is the oracle, and the
+//! first program is not: a case fails when the second program prints or exits otherwise than the
+//! case expects, and when the two programs do not do the same, and its line says what each
+//! printed.
 //!
 //! The program is unmeasured when a program cannot be built or started, when a case, a schema or a
 //! manifest of the repository cannot be read, when a file of the second crate or a file or directory
@@ -74,8 +76,8 @@ pub use crate::corpus::Report;
 use crate::corpus::{rel, Findings};
 pub use crate::d3::Cli;
 use crate::d3::{
-    build_artifact, directories_exist, measure_exchanges, mismatch, observe, resolve_binary, Case,
-    Tally,
+    build_artifact, directories_exist, measure_acknowledgements, measure_exchanges, mismatch,
+    observe, resolve_binary, Case, Tally,
 };
 use crate::d4::{dedupe, measure_reports};
 use crate::{escape_controls, escape_name, show_path};
@@ -219,16 +221,18 @@ pub fn run(root: &Path, options: &Options) -> Report {
     );
     let mut tallies_ac = BTreeMap::new();
     let mut tally_b = Tally::default();
+    let mut tally_ack = Tally::default();
     let mut cases = Vec::new();
     if directories_exist(root, &mut found) {
         measure_exchanges(root, &mut found, &mut tallies_ac, &mut cases);
         measure_reports(root, &mut found, &mut tally_b, &mut cases);
+        measure_acknowledgements(root, &mut found, &mut tally_ack, &mut cases);
     }
     if let Some((first, second)) = &programs {
         compare_programs(first, second, &cases, &mut found);
     }
-    // `examples/` is read once for tasks and handoffs and once for reports, and a failure of the
-    // one is a failure of the other.
+    // `examples/` is read once for tasks and handoffs, once for reports and once for
+    // acknowledgements, and a failure of the one is a failure of the others.
     dedupe(&mut found.failures);
     dedupe(&mut found.unmeasured);
     let mut lines: Vec<String> = found
@@ -247,7 +251,7 @@ pub fn run(root: &Path, options: &Options) -> Report {
     } else if !found.unmeasured.is_empty() {
         2
     } else {
-        lines.push(pass_line(&tallies_ac, &tally_b));
+        lines.push(pass_line(&tallies_ac, &tally_b, &tally_ack));
         0
     };
     let lines = lines.iter().map(|line| escape_controls(line)).collect();
@@ -256,14 +260,19 @@ pub fn run(root: &Path, options: &Options) -> Report {
 
 /// The line of a pass: the cases that were run, counted as D3 and D4 count them, and the four
 /// readings, which are all yes when nothing failed.
-fn pass_line(tallies_ac: &BTreeMap<char, Tally>, tally_b: &Tally) -> String {
+fn pass_line(
+    tallies_ac: &BTreeMap<&'static str, Tally>,
+    tally_b: &Tally,
+    tally_ack: &Tally,
+) -> String {
     let count = |tally: Option<&Tally>| tally.map_or(0, |t| t.accepted + t.refused);
-    let tasks = count(tallies_ac.get(&'A'));
-    let handoffs = count(tallies_ac.get(&'C'));
+    let tasks = count(tallies_ac.get("A"));
+    let handoffs = count(tallies_ac.get("C"));
     let reports = count(Some(tally_b));
+    let acknowledgements = count(Some(tally_ack));
     format!(
-        "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports {reports}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
-        tasks + handoffs + reports
+        "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports {reports}, acknowledgements {acknowledgements}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
+        tasks + handoffs + reports + acknowledgements
     )
 }
 

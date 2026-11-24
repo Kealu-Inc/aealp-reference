@@ -2,11 +2,12 @@
 //! check is one binary under `src/bin/`. The checks D2 to D6 are started by a shell launcher under
 //! `checks/`: [`d2`] runs the validator over the examples, [`d3`] runs its command line over the
 //! cases of exchanges A and C, and [`d4`] does the same for the reports of exchange B. [`d5`] runs
-//! a second program, written apart from the first, over the same cases and compares its verdicts
-//! with the checker's. [`d6`] runs the installer of the skill through `install.sh` under an empty
-//! home, and its binary `d6-install` has no launcher under `checks/`. [`trials`] runs an agent with
-//! the skill and an agent without it on three prompts and checks what they write. The program `d6`
-//! runs the four steps of [`d6`] and then [`trials`], and `checks/d6` starts it. [`pins`] measures
+//! a second program, written apart from the first, over the same cases and over those of the
+//! acknowledgement, and compares its verdicts with the checker's. [`d6`] runs the installer of the
+//! skill through `install.sh` under an empty home, and its binary `d6-install` has no launcher
+//! under `checks/`. [`trials`] runs an agent with the skill and an agent without it on three
+//! prompts and checks what they write. The program `d6` runs the four steps of [`d6`] and then
+//! [`trials`], and `checks/d6` starts it. [`pins`] measures
 //! which value-level constraints of the schemas those cases pin, and the program `pins` prints it.
 //! What D2 to D5 read the cases with (the listing of a directory, the loading of a file, the
 //! findings and the report) is in the private module `corpus`, and `d2::Report`, `d3::Report`,
