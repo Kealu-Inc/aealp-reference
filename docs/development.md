@@ -11,7 +11,7 @@ All code is Rust. `install.sh` and the executables under `checks/` are shell lau
 | Crate | Kind | What it is |
 | --- | --- | --- |
 | `crates/aealp-check` | Library and binary | The checker. |
-| `crates/aealp-second-check` | Binary | A second checker, written apart from the first. It is outside the workspace and has its own `Cargo.lock`. |
+| `crates/aealp-second-check` | Binary | A second checker, independent of the first. It is outside the workspace and has its own `Cargo.lock`. |
 | `crates/aealp-install` | Library and binary | The installer of the skill. |
 | `crates/aealp-checks` | Library and binaries | The code that the checks share, and one binary for each check (`d2`, `d3`, `d4`, `d5`, `d6` and `d6-install`) and for `pins`. |
 
