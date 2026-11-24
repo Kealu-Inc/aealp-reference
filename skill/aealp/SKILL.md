@@ -209,7 +209,7 @@ The schema is `schemas/exchange-c-handoff.schema.json`. The site gives exchange 
 The record of C is the Policy Package of the child task, inline, so every field of exchange A applies. It adds three things to A:
 
 - `derivation` is required and is `derived` or `delegated`.
-- `lineage` is required, with `prior_evidence_refs[]`. `parent_task_ref` is optional.
+- `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` or both.
 - Each entry of `requirements[]` has an `origin`, with `policy_id` and `immutable_ref` required, and `task_id` and `requirement_id` optional. They name the policy the obligation comes from, its version, and the task and requirement that stated it.
 
 The CARRY rule, from section 08 of the site:
@@ -307,7 +307,7 @@ When you hand work on:
 - Copy each parent requirement that applies to the child task into the child's `requirements[]`, and set its `origin` to the policy and version it came from. Set `origin.task_id` and `origin.requirement_id` to the parent task and the requirement there.
 - Keep what each carried requirement says. A mandatory requirement stays mandatory, and its `text`, `scope`, `reference` and `verification` are kept or made stricter. Add requirements of the child's own when the child task needs them.
 - Set `delegated_scope.may_change` to what the child may change, and name nothing that the parent's `may_change` does not name.
-- Set `lineage.parent_task_ref` to the parent task, and `lineage.prior_evidence_refs[]` to the evidence you pass on.
+- Set `lineage.parent_task_ref` to the parent task and `lineage.prior_evidence_refs[]` to the evidence you pass on. The checker needs at least one of the two.
 
 The checker sees one record. It does not compare the child's record with the parent's, so that the child keeps the parent obligations and holds no more authority than the parent is for the agent and its reviewer to establish.
 

@@ -145,16 +145,25 @@ fn the_refusal_lines_that_the_skill_quotes_are_the_lines_that_the_checker_prints
 }
 
 #[test]
-fn a_handoff_whose_lineage_lacks_the_prior_evidence_is_refused_as_the_skill_says() {
-    assert!(skill().contains("`lineage` is required, with `prior_evidence_refs[]`."));
+fn a_handoff_whose_lineage_holds_either_reference_is_accepted_as_the_skill_says() {
+    let text = skill();
+    assert!(text.contains(
+        "`lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` or both."
+    ));
+    for file in [
+        "examples/exchange-c/accepted/handoff-parent-task-only.json",
+        "examples/exchange-c/accepted/handoff-derived.json",
+    ] {
+        assert_eq!(
+            check("c", file),
+            ("accepted\n".to_owned(), Some(0)),
+            "{file}"
+        );
+    }
     assert_eq!(
-        check(
-            "c",
-            "examples/exchange-c/refused/missing-lineage-prior-evidence-refs.json"
-        ),
+        check("c", "examples/exchange-c/refused/empty-lineage.json"),
         (
-            "refused: missing A8 parent-task or prior-evidence references: prior evidence references\n"
-                .to_owned(),
+            "refused: missing A8 parent-task or prior-evidence references\n".to_owned(),
             Some(1)
         )
     );

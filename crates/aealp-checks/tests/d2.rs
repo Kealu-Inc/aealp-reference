@@ -828,80 +828,47 @@ fn a_chosen_item_that_the_schema_stops_requiring_fails_though_its_example_is_del
     );
 }
 
-// The prior evidence of the lineage of a handoff: required in C by this repository's reading, and
-// not required in A.
+// The references of the lineage of a handoff: C takes either one, as A does, so neither is a
+// required item.
 
-const PRIOR_EVIDENCE_EXAMPLE: &str = "missing-lineage-prior-evidence-refs";
-
-/// Takes `required` out of the `lineage` of the schema of C, which is how C requires the prior
-/// evidence.
-fn stop_requiring_prior_evidence(dir: &Path) {
+/// Puts `required` back into the `lineage` of the schema of C, which is how C would require the
+/// prior evidence.
+fn require_prior_evidence(dir: &Path) {
     let path = dir.join("schemas/exchange-c-handoff.schema.json");
     let mut doc = read_json(&path);
     let lineage = doc["properties"]["lineage"].as_object_mut().unwrap();
     assert_eq!(
-        lineage.remove("required"),
-        Some(json!(["prior_evidence_refs"]))
+        lineage.insert("required".to_owned(), json!(["prior_evidence_refs"])),
+        None
     );
     write_json(&path, &doc);
 }
 
 #[test]
-fn the_prior_evidence_of_a_handoff_is_a_required_item_of_c_and_not_of_a() {
+fn neither_reference_of_a_lineage_is_a_required_item_of_a_or_of_c() {
     use aealp_check::Exchange;
     use aealp_checks::required::required_pointers;
     let schemas = repo().join("schemas");
-    let c = required_pointers(&schemas, Exchange::C).unwrap();
-    let a = required_pointers(&schemas, Exchange::A).unwrap();
-    assert!(c.contains("/lineage/prior_evidence_refs"));
-    assert!(!a.contains("/lineage/prior_evidence_refs"));
-    assert!(!c.contains("/lineage/parent_task_ref"));
+    for exchange in [Exchange::A, Exchange::C] {
+        let required = required_pointers(&schemas, exchange).unwrap();
+        assert!(!required.contains("/lineage/prior_evidence_refs"));
+        assert!(!required.contains("/lineage/parent_task_ref"));
+    }
 }
 
 #[test]
-fn the_prior_evidence_of_a_handoff_needs_a_refused_example_in_which_it_is_removed() {
+fn a_schema_of_c_that_requires_the_prior_evidence_again_refuses_the_example_with_the_parent_task_only(
+) {
+    // The example is accepted and the schema now refuses it, and the item has no refused example.
     let dir = scratch();
-    remove_example(dir.path(), "exchange-c", PRIOR_EVIDENCE_EXAMPLE);
+    require_prior_evidence(dir.path());
     let report = run(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));
     assert_eq!(
         report.lines,
         vec![
-            "D2 fails: no refused example for /lineage/prior_evidence_refs in exchange C"
-                .to_owned()
-        ]
-    );
-}
-
-#[test]
-fn a_schema_of_c_that_stops_requiring_the_prior_evidence_fails_for_the_example_that_removes_it() {
-    // The example is accepted, and the chosen list says that C requires the item.
-    let dir = scratch();
-    stop_requiring_prior_evidence(dir.path());
-    let report = run(dir.path());
-    assert_eq!(report.exit_code, 1, "{}", text(&report));
-    assert_eq!(
-        report.lines,
-        vec![
-            format!("D2 fails: refused example examples/exchange-c/refused/{PRIOR_EVIDENCE_EXAMPLE}.json is accepted, but it lacks /lineage/prior_evidence_refs (A8 parent-task or prior-evidence references: prior evidence references)"),
-            "D2 fails: chosen item A8 parent-task or prior-evidence references: prior evidence references (/lineage/prior_evidence_refs) is not required by the exchange C schema".to_owned(),
-        ]
-    );
-}
-
-#[test]
-fn the_prior_evidence_of_a_handoff_may_not_leave_the_schema_with_its_example() {
-    // It is not a site item, and the chosen list requires it in C: the schema stops requiring it
-    // and its example is gone, and D2 fails for the item.
-    let dir = scratch();
-    stop_requiring_prior_evidence(dir.path());
-    remove_example(dir.path(), "exchange-c", PRIOR_EVIDENCE_EXAMPLE);
-    let report = run(dir.path());
-    assert_eq!(report.exit_code, 1, "{}", text(&report));
-    assert_eq!(
-        report.lines,
-        vec![
-            "D2 fails: chosen item A8 parent-task or prior-evidence references: prior evidence references (/lineage/prior_evidence_refs) is not required by the exchange C schema".to_owned()
+            "D2 fails: accepted example examples/exchange-c/accepted/handoff-parent-task-only.json is refused: missing /lineage/prior_evidence_refs".to_owned(),
+            "D2 fails: no refused example for /lineage/prior_evidence_refs in exchange C".to_owned(),
         ]
     );
 }

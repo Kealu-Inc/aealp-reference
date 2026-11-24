@@ -226,10 +226,10 @@ impl Checker {
                 .then_with(|| x.message.cmp(&y.message))
         });
         violations.dedup_by(|later, earlier| later.pointer == earlier.pointer);
-        // An object that is reported missing as a whole is not also reported member by member: a
-        // handoff whose lineage is `{}` is missing its lineage references (the `anyOf` of the
-        // schema of A) and also its prior evidence (the `required` of the schema of C), and the one
-        // line for the lineage says it. A record then has one line for each item that is wrong.
+        // An object that is reported missing as a whole is not also reported member by member: if
+        // a schema required a member of an object beside a group of alternative required members
+        // of it, an empty object would be missing the group and the member, and the one line for
+        // the object says it. A record then has one line for each item that is wrong.
         let missing: BTreeSet<String> = violations
             .iter()
             .filter(|v| v.kind == ViolationKind::Missing)

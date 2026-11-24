@@ -396,7 +396,7 @@ fn cases_are_read_from_the_three_directories_of_each_exchange() {
     assert_eq!(in_dir("a", "accepted"), 3);
     assert_eq!(in_dir("a", "refused"), 46);
     assert_eq!(in_dir("b", "refused"), 39);
-    assert_eq!(in_dir("c", "refused"), 54);
+    assert_eq!(in_dir("c", "refused"), 53);
     // Floors, which the changed cases of A and C may grow past: the files that pin a class are
     // added with the keyword that it is about. The counts of the other directories are exact.
     assert!(in_dir("a", "changed") > 30 && in_dir("c", "changed") > 5);
@@ -430,7 +430,7 @@ fn a_case_is_read_once_from_its_own_directory() {
         .iter()
         .filter(|case| case.dir == Dir::Refused)
         .collect();
-    assert_eq!(refused.len(), 46 + 39 + 54);
+    assert_eq!(refused.len(), 46 + 39 + 53);
     assert!(refused.iter().all(|case| case.expect_pointer.is_some()));
 }
 

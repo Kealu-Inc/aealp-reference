@@ -1,7 +1,7 @@
 {
   "protocol_version": "0.1",
-  "record_id": "rec-c-0001",
-  "task_id": "task-0003",
+  "record_id": "rec-c-0004",
+  "task_id": "task-0007",
   "intended_outcome": "The release 0.4 changelog entry for pull request 42 is corrected.",
   "policy_authority": {
     "party_id": "party-release-owner",

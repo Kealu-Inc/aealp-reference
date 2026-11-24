@@ -73,9 +73,8 @@ const A_REQUIRED: [&str; 26] = [
     "/task_id",
 ];
 
-const C_ADDS: [&str; 5] = [
+const C_ADDS: [&str; 4] = [
     "/derivation",
-    "/lineage/prior_evidence_refs",
     "/requirements/0/origin",
     "/requirements/0/origin/immutable_ref",
     "/requirements/0/origin/policy_id",
@@ -388,11 +387,7 @@ const CHOSEN_A: [(&str, &str); 6] = [
 ];
 
 /// The chosen fields that C requires beside those of A.
-const CHOSEN_C_ADDS: [(&str, &str); 5] = [
-    (
-        "A8 parent-task or prior-evidence references: prior evidence references",
-        "/lineage/prior_evidence_refs",
-    ),
+const CHOSEN_C_ADDS: [(&str, &str); 4] = [
     (
         "C derivation: a handoff is derived or delegated work",
         "/derivation",
@@ -511,7 +506,6 @@ fn the_site_items_do_not_hold_what_this_repository_chose() {
         "/requirements/0/enforcement/control",
         "/expected_evidence/0/description",
         "/derivation",
-        "/lineage/prior_evidence_refs",
         "/requirements/0/origin",
         "/requirements/0/origin/policy_id",
         "/requirements/0/origin/immutable_ref",
