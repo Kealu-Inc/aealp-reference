@@ -111,11 +111,30 @@ const B_REQUIRED: [&str; 28] = [
     "/timestamps/started_at",
 ];
 
+/// The items that the schema of the acknowledgement requires.
+const ACK_REQUIRED: [&str; 14] = [
+    "/issued_at",
+    "/issuer",
+    "/issuer/party_id",
+    "/issuer/relationship",
+    "/policy_addressed",
+    "/policy_addressed/immutable_ref",
+    "/policy_addressed/policy_id",
+    "/record_id",
+    "/requirement_acknowledgements",
+    "/requirement_acknowledgements/0/assigned_by",
+    "/requirement_acknowledgements/0/basis",
+    "/requirement_acknowledgements/0/requirement_id",
+    "/requirement_acknowledgements/0/status",
+    "/task_id",
+];
+
 #[test]
 fn the_required_items_are_derived_from_the_schemas() {
     let a = set(&A_REQUIRED);
     assert_eq!(required_of(Exchange::A), a);
     assert_eq!(required_of(Exchange::B), set(&B_REQUIRED));
+    assert_eq!(required_of(Exchange::Ack), set(&ACK_REQUIRED));
     let mut c = a;
     c.extend(C_ADDS.iter().map(|p| (*p).to_owned()));
     assert_eq!(required_of(Exchange::C), c);
@@ -324,6 +343,8 @@ fn the_site_items_are_the_pinned_lists() {
     assert_eq!(site_pairs(&items, Exchange::A), pinned(&SITE_A));
     assert_eq!(site_pairs(&items, Exchange::B), pinned(&SITE_B));
     assert_eq!(site_pairs(&items, Exchange::C), pinned(&SITE_A));
+    // The site states no item for the acknowledgement, so the list has none.
+    assert_eq!(site_pairs(&items, Exchange::Ack), Vec::new());
 }
 
 #[test]
@@ -337,6 +358,7 @@ fn the_site_items_are_items_that_the_schemas_require() {
             c.extend(C_ADDS.iter().map(|p| (*p).to_owned()));
             c
         }),
+        (Exchange::Ack, set(&ACK_REQUIRED)),
     ] {
         let site = site_pointers(&items, exchange);
         let outside: Vec<_> = site.difference(&required).collect();
@@ -421,6 +443,46 @@ const CHOSEN_B: [(&str, &str); 5] = [
     ),
 ];
 
+/// The chosen fields that the schema of the acknowledgement requires, which are all the items that
+/// it requires: the site states no item for it. ACK1 to ACK6 number its members.
+const CHOSEN_ACK: [(&str, &str); 14] = [
+    ("ACK1 record ID", "/record_id"),
+    ("ACK2 task ID", "/task_id"),
+    ("ACK3 policy version addressed", "/policy_addressed"),
+    (
+        "ACK3 policy version addressed: policy ID",
+        "/policy_addressed/policy_id",
+    ),
+    (
+        "ACK3 policy version addressed: immutable version reference or digest",
+        "/policy_addressed/immutable_ref",
+    ),
+    ("ACK4 issuer", "/issuer"),
+    ("ACK4 issuer: party", "/issuer/party_id"),
+    ("ACK4 issuer relationship", "/issuer/relationship"),
+    (
+        "ACK5 requirement acknowledgements",
+        "/requirement_acknowledgements",
+    ),
+    (
+        "ACK5 requirement acknowledgements: requirement ID",
+        "/requirement_acknowledgements/0/requirement_id",
+    ),
+    (
+        "ACK5 requirement acknowledgements: status",
+        "/requirement_acknowledgements/0/status",
+    ),
+    (
+        "ACK5 requirement acknowledgements: assigned by",
+        "/requirement_acknowledgements/0/assigned_by",
+    ),
+    (
+        "ACK5 requirement acknowledgements: basis",
+        "/requirement_acknowledgements/0/basis",
+    ),
+    ("ACK6 issued at", "/issued_at"),
+];
+
 /// The label and the pointer of each chosen field of one exchange that the list marks as required,
 /// in the order of the file.
 fn chosen_pairs(items: &chosen::ChosenItems, exchange: Exchange) -> Vec<(String, String)> {
@@ -444,6 +506,7 @@ fn the_chosen_items_that_are_required_are_the_pinned_lists() {
         chosen_pairs(&items, Exchange::C),
         pinned(&[CHOSEN_A.as_slice(), CHOSEN_C_ADDS.as_slice()].concat())
     );
+    assert_eq!(chosen_pairs(&items, Exchange::Ack), pinned(&CHOSEN_ACK));
 }
 
 /// The pointers of the chosen fields of one exchange that the list marks as required.
@@ -472,13 +535,13 @@ fn the_site_items_and_the_chosen_items_that_are_required_are_every_required_item
 #[test]
 fn the_site_items_hold_every_numbered_item_of_the_site() {
     let items = site_items();
-    for (letter, count) in [('A', 8), ('B', 9), ('C', 8)] {
+    for (letter, count) in [("A", 8), ("B", 9), ("C", 8)] {
         // C reuses the Policy Package, so its items are numbered as the items of A.
-        let prefix = if letter == 'C' { 'A' } else { letter };
+        let prefix = if letter == "C" { "A" } else { letter };
         for number in 1..=count {
             let label = format!("{prefix}{number} ");
             assert!(
-                items[&letter]
+                items[letter]
                     .iter()
                     .any(|item| item.item.starts_with(&label)),
                 "exchange {letter} has no site item {label}"
@@ -490,7 +553,104 @@ fn the_site_items_hold_every_numbered_item_of_the_site() {
 #[test]
 fn the_site_items_of_c_are_those_of_the_policy_package() {
     let items = site_items();
-    assert_eq!(items[&'C'], items[&'A']);
+    assert_eq!(items["C"], items["A"]);
+}
+
+#[test]
+fn the_acknowledgement_has_no_item_that_the_site_states_and_numbers_its_own_members() {
+    // The site states no numbered item for the acknowledgement, so `checks/site-items.json` names
+    // none. The list of chosen fields numbers the members that the schema requires, ACK1 to ACK6,
+    // and each number is on a member of the pinned list.
+    assert!(site_items().get("ACK").is_none_or(Vec::is_empty));
+    for number in 1..=6 {
+        let label = format!("ACK{number} ");
+        assert!(
+            CHOSEN_ACK.iter().any(|(item, _)| item.starts_with(&label)),
+            "no chosen field of the acknowledgement is {label}"
+        );
+    }
+    // Nothing else of the acknowledgement is numbered: the other fields carry the word, and no number.
+    let chosen = read_json(&repo().join("checks/chosen-items.json"));
+    for entry in chosen["exchanges"]["ACK"].as_array().unwrap() {
+        let item = entry["item"].as_str().unwrap();
+        let rest = item.strip_prefix("ACK").unwrap();
+        let numbered = rest.starts_with(|c: char| c.is_ascii_digit());
+        let digit = rest.chars().next().and_then(|c| c.to_digit(10));
+        assert!(
+            !numbered || digit.is_some_and(|n| (1..=6).contains(&n)),
+            "{item}"
+        );
+    }
+}
+
+#[test]
+fn the_schema_of_the_acknowledgement_takes_three_statuses_and_defines_no_member_of_execution() {
+    let schema = read_json(&repo().join("schemas").join(Exchange::Ack.schema_file()));
+    assert_eq!(
+        schema["$id"],
+        "urn:aealp-reference:schema:exchange-ack-acknowledgement"
+    );
+    let entry = &schema["properties"]["requirement_acknowledgements"];
+    assert_eq!(entry["type"], "array");
+    assert_eq!(entry["minItems"], 1);
+    assert_eq!(
+        entry["items"]["required"],
+        json!(["requirement_id", "status", "assigned_by", "basis"])
+    );
+    // The three statuses, and none of those of a report.
+    assert_eq!(
+        entry["items"]["properties"]["status"]["enum"],
+        json!(["supported", "unsupported", "conflicting"])
+    );
+    // The four members that report execution are no member of the record: none is required, none
+    // has a type or a reference of its own, and each is refused with whatever value it has.
+    let required = schema["required"].as_array().unwrap();
+    for member in ["run_id", "attempt_id", "output_artifacts", "completed_at"] {
+        assert!(!required.contains(&json!(member)), "{member}");
+        assert_eq!(schema["properties"][member]["not"], json!({}), "{member}");
+        let keywords: BTreeSet<&str> = schema["properties"][member]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keywords, BTreeSet::from(["description", "not"]), "{member}");
+    }
+    for keyword in ["if", "then", "else", "anyOf", "oneOf", "allOf", "not"] {
+        assert!(schema.get(keyword).is_none(), "{keyword}");
+    }
+}
+
+#[test]
+fn the_accepted_acknowledgements_hold_each_status_and_one_holds_all_three() {
+    let dir = repo()
+        .join("examples")
+        .join(Exchange::Ack.example_dir())
+        .join("accepted");
+    let mut each: Vec<BTreeSet<String>> = Vec::new();
+    for entry in fs::read_dir(&dir).unwrap() {
+        let record = read_json(&entry.unwrap().path());
+        each.push(
+            record["requirement_acknowledgements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["status"].as_str().unwrap().to_owned())
+                .collect(),
+        );
+    }
+    for status in ["supported", "unsupported", "conflicting"] {
+        assert!(
+            each.iter().any(|held| held.contains(status)),
+            "no accepted acknowledgement holds {status}"
+        );
+        assert!(
+            each.iter()
+                .any(|held| held.len() == 1 && held.contains(status)),
+            "no accepted acknowledgement holds {status} alone"
+        );
+    }
+    assert!(each.iter().any(|held| held.len() == 3));
 }
 
 #[test]

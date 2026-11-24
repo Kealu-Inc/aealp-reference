@@ -1,5 +1,5 @@
 {
-  "note": "The fields of the schemas that the site does not state, each with the name that the validator prints for it (the section \"Where the protocol is silent\" of the README says why each exists), and the entries of the lists that the site items hold. A field that the site states is in site-items.json and is not listed here. The validator embeds this file and site-items.json at build time: a pointer is in one of them, and writes 0 for the index of a list entry. A field that a schema requires carries \"required\": true. The check D2 fails when the schema of an exchange does not require a field that carries the flag. The validator and the second program read the item and the pointer of each entry and ignore the flag.",
+  "note": "The fields of the schemas that the site does not state, each with the name that the validator prints for it (the section \"Where the protocol is silent\" of the README says why each exists), and the entries of the lists that the site items hold. A field that the site states is in site-items.json and is not listed here. The validator embeds this file and site-items.json at build time: a pointer is in one of them, and writes 0 for the index of a list entry. A field that a schema requires carries \"required\": true. The check D2 fails when the schema of an exchange does not require a field that carries the flag. The key ACK holds the fields of the acknowledgement, which the site does not state at all: every field of it is listed here, and ACK1 to ACK6 number the members that its schema requires. The validator and the second program read the item and the pointer of each entry and ignore the flag.",
   "exchanges": {
     "A": [
       {"item": "A4 delegated scope: description", "pointer": "/delegated_scope/description"},
@@ -60,6 +60,28 @@
       {"item": "C origin of an inherited requirement: immutable version reference or digest", "pointer": "/requirements/0/origin/immutable_ref", "required": true},
       {"item": "C origin of an inherited requirement: task", "pointer": "/requirements/0/origin/task_id"},
       {"item": "C origin of an inherited requirement: requirement", "pointer": "/requirements/0/origin/requirement_id"}
+    ],
+    "ACK": [
+      {"item": "ACK protocol version", "pointer": "/protocol_version"},
+      {"item": "ACK1 record ID", "pointer": "/record_id", "required": true},
+      {"item": "ACK2 task ID", "pointer": "/task_id", "required": true},
+      {"item": "ACK3 policy version addressed", "pointer": "/policy_addressed", "required": true},
+      {"item": "ACK3 policy version addressed: policy ID", "pointer": "/policy_addressed/policy_id", "required": true},
+      {"item": "ACK3 policy version addressed: immutable version reference or digest", "pointer": "/policy_addressed/immutable_ref", "required": true},
+      {"item": "ACK4 issuer", "pointer": "/issuer", "required": true},
+      {"item": "ACK4 issuer: party", "pointer": "/issuer/party_id", "required": true},
+      {"item": "ACK4 issuer relationship", "pointer": "/issuer/relationship", "required": true},
+      {"item": "ACK5 requirement acknowledgements", "pointer": "/requirement_acknowledgements", "required": true},
+      {"item": "ACK5 requirement acknowledgements: one acknowledgement", "pointer": "/requirement_acknowledgements/0"},
+      {"item": "ACK5 requirement acknowledgements: requirement ID", "pointer": "/requirement_acknowledgements/0/requirement_id", "required": true},
+      {"item": "ACK5 requirement acknowledgements: status", "pointer": "/requirement_acknowledgements/0/status", "required": true},
+      {"item": "ACK5 requirement acknowledgements: assigned by", "pointer": "/requirement_acknowledgements/0/assigned_by", "required": true},
+      {"item": "ACK5 requirement acknowledgements: basis", "pointer": "/requirement_acknowledgements/0/basis", "required": true},
+      {"item": "ACK6 issued at", "pointer": "/issued_at", "required": true},
+      {"item": "ACK execution: run ID", "pointer": "/run_id"},
+      {"item": "ACK execution: attempt ID", "pointer": "/attempt_id"},
+      {"item": "ACK execution: output artifacts", "pointer": "/output_artifacts"},
+      {"item": "ACK execution: completion time", "pointer": "/completed_at"}
     ]
   }
 }

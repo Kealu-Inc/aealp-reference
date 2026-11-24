@@ -1,0 +1,22 @@
+{
+  "protocol_version": "0.2",
+  "record_id": "rec-ack-0002",
+  "task_id": "task-0002",
+  "policy_addressed": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "issuer": {
+    "party_id": "agent-checker-1",
+    "relationship": "recipient"
+  },
+  "requirement_acknowledgements": [
+    {
+      "requirement_id": "req-1",
+      "status": "unsupported",
+      "assigned_by": "agent-checker-1",
+      "basis": "The agent cannot read the unmerged branches that the requirement refers to."
+    }
+  ],
+  "issued_at": "2026-11-19T09:45:00Z"
+}

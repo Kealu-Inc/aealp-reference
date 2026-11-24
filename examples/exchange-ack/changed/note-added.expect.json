@@ -1,0 +1,6 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/note",
+  "change": "added",
+  "verdict": "accepted"
+}

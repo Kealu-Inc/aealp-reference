@@ -1,5 +1,5 @@
 //! The command line of `aealp-check`: what it prints on each stream and the exit code, for a task
-//! (exchange A), a handoff (exchange C) and a report (exchange B).
+//! (exchange A), a handoff (exchange C), a report (exchange B) and an acknowledgement.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -62,6 +62,10 @@ fn an_accepted_record_prints_accepted_and_exits_0() {
         ("b", "report-detailed.json"),
         ("c", "handoff-delegated.json"),
         ("c", "handoff-derived.json"),
+        ("ack", "acknowledgement-supported.json"),
+        ("ack", "acknowledgement-unsupported.json"),
+        ("ack", "acknowledgement-conflicting.json"),
+        ("ack", "acknowledgement-all-statuses.json"),
     ] {
         let output = check(exchange, &example(exchange, "accepted", name));
         assert_eq!(stdout(&output), "accepted\n", "{name}");
@@ -510,7 +514,7 @@ fn an_argument_that_is_not_utf_8_exits_2_with_error_and_no_panic() {
     }
 }
 
-const USAGE: &str = "usage: aealp-check --exchange a|b|c <file>";
+const USAGE: &str = "usage: aealp-check --exchange a|b|c|ack <file>";
 
 #[test]
 fn help_prints_the_usage_and_exits_0() {
@@ -560,7 +564,7 @@ fn a_usage_error_is_one_line_that_says_what_is_wrong() {
     );
     assert_eq!(
         error_of(&[exchange, std::ffi::OsStr::new("d"), file]),
-        "error: unknown exchange \"d\", use a, b or c"
+        "error: unknown exchange \"d\", use a, b, c or ack"
     );
     assert_eq!(
         error_of(&[exchange, a]),
@@ -692,6 +696,179 @@ fn statuses_without_an_assigner_or_a_basis_are_refused_for_each_entry_and_field(
     let output = check("b", &example("b", "accepted", "report-minimal.json"));
     assert_eq!(stdout(&output), "accepted\n");
     assert_eq!(code(&output), 0);
+}
+
+// An acknowledgement.
+
+#[test]
+fn the_acknowledgement_is_named_by_ack_in_either_case() {
+    let file = example("ack", "accepted", "acknowledgement-supported.json");
+    for exchange in ["ack", "ACK"] {
+        let output = check(exchange, &file);
+        assert_eq!(stdout(&output), "accepted\n", "{exchange}");
+        assert_eq!(stderr(&output), "", "{exchange}");
+        assert_eq!(code(&output), 0, "{exchange}");
+    }
+    // The other spellings are not an exchange.
+    for exchange in ["Ack", "acknowledgement", "ack "] {
+        let output = check(exchange, &file);
+        assert_eq!(code(&output), 2, "{exchange}");
+        assert_eq!(stdout(&output), "", "{exchange}");
+        assert_eq!(
+            stderr(&output),
+            format!("error: unknown exchange {exchange:?}, use a, b, c or ack\n")
+        );
+    }
+}
+
+#[test]
+fn an_acknowledgement_is_named_by_ack_and_the_number_of_its_item() {
+    let missing = |name: &str| {
+        refusal(&check(
+            "ack",
+            &example("ack", "refused", &format!("missing-{name}.json")),
+        ))
+    };
+    assert_eq!(missing("record-id"), ["refused: missing ACK1 record ID"]);
+    assert_eq!(missing("task-id"), ["refused: missing ACK2 task ID"]);
+    assert_eq!(
+        missing("policy-addressed"),
+        ["refused: missing ACK3 policy version addressed"]
+    );
+    assert_eq!(
+        missing("issuer-relationship"),
+        ["refused: missing ACK4 issuer relationship"]
+    );
+    assert_eq!(
+        missing("requirement-acknowledgements"),
+        ["refused: missing ACK5 requirement acknowledgements"]
+    );
+    // A list entry is named by the item of its list, whatever its index.
+    for entry in 0..3 {
+        assert_eq!(
+            missing(&format!(
+                "requirement-acknowledgements-{entry}-requirement-id"
+            )),
+            ["refused: missing ACK5 requirement acknowledgements: requirement ID"],
+            "{entry}"
+        );
+    }
+    assert_eq!(missing("issued-at"), ["refused: missing ACK6 issued at"]);
+    let output = check(
+        "ack",
+        &example("ack", "refused", "empty-requirement-acknowledgements.json"),
+    );
+    assert_eq!(
+        refusal(&output),
+        ["refused: missing ACK5 requirement acknowledgements (empty)"]
+    );
+}
+
+#[test]
+fn a_status_of_a_report_is_refused_in_an_acknowledgement() {
+    // An acknowledgement does not say whether work was done, so the statuses of a report are not
+    // its statuses. The line holds the three that it takes, in the order of the schema.
+    for status in ["met", "not_met", "not_evaluated", "done", ""] {
+        let mut record = read_json(&example(
+            "ack",
+            "accepted",
+            "acknowledgement-supported.json",
+        ));
+        record["requirement_acknowledgements"][0]["status"] = json!(status);
+        assert_eq!(
+            refusal(&check_record("ack", &record)),
+            ["refused: invalid ACK5 requirement acknowledgements: status: expected one of \"supported\", \"unsupported\", \"conflicting\""],
+            "{status:?}"
+        );
+    }
+    for status in ["supported", "unsupported", "conflicting"] {
+        let mut record = read_json(&example(
+            "ack",
+            "accepted",
+            "acknowledgement-supported.json",
+        ));
+        record["requirement_acknowledgements"][0]["status"] = json!(status);
+        let output = check_record("ack", &record);
+        assert_eq!(stdout(&output), "accepted\n", "{status}");
+        assert_eq!(code(&output), 0, "{status}");
+    }
+}
+
+#[test]
+fn a_member_that_reports_execution_is_refused_in_an_acknowledgement_whatever_its_value() {
+    for (member, name) in [
+        ("run_id", "ACK execution: run ID"),
+        ("attempt_id", "ACK execution: attempt ID"),
+        ("output_artifacts", "ACK execution: output artifacts"),
+        ("completed_at", "ACK execution: completion time"),
+    ] {
+        for value in [
+            json!("x"),
+            json!(""),
+            json!(null),
+            json!(1),
+            json!([]),
+            json!({}),
+            json!([{"artifact_id": "a"}]),
+        ] {
+            let mut record = read_json(&example(
+                "ack",
+                "accepted",
+                "acknowledgement-supported.json",
+            ));
+            record[member] = value.clone();
+            assert_eq!(
+                refusal(&check_record("ack", &record)),
+                [format!(
+                    "refused: invalid {name}: is a value that the schema forbids"
+                )],
+                "{member} {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_acknowledgement_that_carries_several_members_of_execution_has_a_line_for_each() {
+    let mut record = read_json(&example(
+        "ack",
+        "accepted",
+        "acknowledgement-supported.json",
+    ));
+    record["run_id"] = json!("run-1");
+    record["output_artifacts"] = json!([]);
+    record["completed_at"] = json!("2026-11-20T10:00:00Z");
+    record.as_object_mut().unwrap().remove("record_id");
+    assert_eq!(
+        refusal(&check_record("ack", &record)),
+        [
+            "refused: invalid ACK execution: completion time: is a value that the schema forbids",
+            "refused: invalid ACK execution: output artifacts: is a value that the schema forbids",
+            "refused: missing ACK1 record ID",
+            "refused: invalid ACK execution: run ID: is a value that the schema forbids",
+        ]
+    );
+}
+
+#[test]
+fn an_acknowledgement_is_judged_by_its_own_schema_and_the_exchanges_by_theirs() {
+    // The members of an acknowledgement are not those of a report, a task or a handoff, and the
+    // other way round.
+    let acknowledgement = example("ack", "accepted", "acknowledgement-supported.json");
+    for exchange in ["a", "b", "c"] {
+        let output = check(exchange, &acknowledgement);
+        assert_eq!(code(&output), 1, "{exchange}");
+        assert_ne!(stdout(&output), "accepted\n", "{exchange}");
+    }
+    for (exchange, name) in [
+        ("a", "task-original.json"),
+        ("b", "report-detailed.json"),
+        ("c", "handoff-derived.json"),
+    ] {
+        let output = check("ack", &example(exchange, "accepted", name));
+        assert_eq!(code(&output), 1, "{name}");
+        assert_ne!(stdout(&output), "accepted\n", "{name}");
+    }
 }
 
 // The command line has one option beside the exchange and the file.

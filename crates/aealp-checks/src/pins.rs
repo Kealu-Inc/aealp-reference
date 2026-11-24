@@ -18,13 +18,14 @@
 //! - the removal of one value from an `enum` that has more than one, written
 //!   `<schema>:<pointer of the enum> without <value>`.
 //!
-//! `<schema>` is `A`, `B` or `C`, the schema file that is changed ([`Schema`]). A mutant of A
-//! changes the records of C too, as the schema of C takes in the schema of A.
+//! `<schema>` is `A`, `B`, `C` or `ACK`, the schema file that is changed ([`Schema`]). A mutant of A
+//! changes the records of C too, as the schema of C takes in the schema of A. The schema of the
+//! acknowledgement stands alone.
 //!
 //! The cases are `examples/<exchange>/accepted/*.json`, `refused/*.json` and `changed/*.json`. The
 //! list that the tests read, `checks/constraint-pins.json`, names for each class cases that pin it,
-//! or says that no case does and why. D3 reads the cases of exchanges A and C, and D4 those of
-//! exchange B.
+//! or says that no case does and why. D3 reads the cases of exchanges A and C, D4 those of
+//! exchange B, and D5 those of the acknowledgement as well as all the others.
 //!
 //! A class survives D2 when D2 would not fail with the mutant in place: every accepted example is
 //! still accepted, and every refused example is still refused, for the item that its expect file
@@ -76,24 +77,26 @@ impl Dir {
     }
 }
 
-/// A schema file that a class changes: one for each exchange.
+/// A schema file that a class changes: one for each exchange, and one for the acknowledgement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Schema {
     A,
     B,
     C,
+    Ack,
 }
 
 impl Schema {
     /// The schemas in the order of their classes.
-    const ALL: [Schema; 3] = [Schema::A, Schema::B, Schema::C];
+    const ALL: [Schema; 4] = [Schema::A, Schema::B, Schema::C, Schema::Ack];
 
-    /// What a class id begins with: `A`, `B` or `C`.
+    /// What a class id begins with: `A`, `B`, `C` or `ACK`.
     pub fn letter(self) -> &'static str {
         match self {
             Schema::A => "A",
             Schema::B => "B",
             Schema::C => "C",
+            Schema::Ack => "ACK",
         }
     }
 
@@ -103,6 +106,7 @@ impl Schema {
             Schema::A => Exchange::A,
             Schema::B => Exchange::B,
             Schema::C => Exchange::C,
+            Schema::Ack => Exchange::Ack,
         }
     }
 
@@ -177,7 +181,8 @@ impl Row {
             .collect()
     }
 
-    /// The cases that pin the class and that a check compares: those of D3 and those of D4.
+    /// The cases that pin the class and that a check compares: those of D3, those of D4 and those
+    /// of the acknowledgement, which D5 compares.
     fn pinned_by_cases(&self) -> Vec<&str> {
         self.pinned_by.iter().map(String::as_str).collect()
     }
@@ -228,7 +233,7 @@ fn keyword_sites(node: &Value, pointer: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Every class of the three schemas, in the order of the schemas, and in each schema in the order
+/// Every class of the four schemas, in the order of the schemas, and in each schema in the order
 /// of the keys of each object.
 fn classes(docs: &[(Schema, Value)]) -> Vec<Class> {
     let mut out = Vec::new();
@@ -402,7 +407,12 @@ pub fn sweep(root: &Path) -> Result<Vec<Row>, String> {
                 .map(|(_, doc)| doc.to_string())
                 .ok_or_else(|| format!("the schema {} is not read", schema.letter()))
         };
-        Checker::from_sources(&text(Schema::A)?, &text(Schema::B)?, &text(Schema::C)?)
+        Checker::from_sources(
+            &text(Schema::A)?,
+            &text(Schema::B)?,
+            &text(Schema::C)?,
+            &text(Schema::Ack)?,
+        )
     };
     let baseline = compile(&texts)?;
     let before: Vec<Vec<String>> = cases

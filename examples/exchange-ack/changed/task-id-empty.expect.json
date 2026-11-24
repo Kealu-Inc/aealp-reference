@@ -1,0 +1,7 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/task_id",
+  "change": "replaced",
+  "verdict": "empty",
+  "item": "ACK2 task ID"
+}

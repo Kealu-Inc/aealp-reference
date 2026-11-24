@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "(record)",
+  "reason": "expected object"
+}

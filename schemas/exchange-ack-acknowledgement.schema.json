@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:aealp-reference:schema:exchange-ack-acknowledgement",
+  "title": "Acknowledgement: the answer of a receiving agent about a Policy Package",
+  "description": "This repository's reading of the minimal acknowledgement of AEALP 0.1 (https://aealp.org/specification, section 04): an acknowledgement can report supported, unsupported or conflicting requirements without asserting that execution has succeeded. It is not a statement of conformance to AEALP. The site gives no fields and states no numbered item for it; the field names are this repository's, and ACK1 to ACK6 number the members that the schema requires. The agent that receives a Policy Package returns the acknowledgement before it does the work. Each entry of requirement_acknowledgements says whether the agent supports one requirement of the Policy Package, does not support it, or finds it in conflict. An acknowledgement is a record of its own, and an exchange does not need one. It reports no execution: the schema lists run_id, attempt_id, output_artifacts and completed_at only to refuse a record that carries one of them, whatever its value.",
+  "type": "object",
+  "required": [
+    "record_id",
+    "task_id",
+    "policy_addressed",
+    "issuer",
+    "requirement_acknowledgements",
+    "issued_at"
+  ],
+  "properties": {
+    "protocol_version": {
+      "description": "Optional. This schema reads version 0.1.",
+      "const": "0.1"
+    },
+    "record_id": {
+      "description": "Item ACK1, record ID.",
+      "$ref": "#/$defs/identifier"
+    },
+    "task_id": {
+      "description": "Item ACK2, the ID of the task whose Policy Package the acknowledgement answers.",
+      "$ref": "#/$defs/identifier"
+    },
+    "policy_addressed": {
+      "description": "Item ACK3, the policy version that the acknowledgement is about.",
+      "type": "object",
+      "required": ["policy_id", "immutable_ref"],
+      "properties": {
+        "policy_id": { "$ref": "#/$defs/identifier" },
+        "immutable_ref": {
+          "description": "An immutable version reference or a digest of the policy.",
+          "$ref": "#/$defs/identifier"
+        }
+      }
+    },
+    "issuer": {
+      "description": "Item ACK4, the receiving agent that returns the acknowledgement, and its relationship.",
+      "type": "object",
+      "required": ["party_id", "relationship"],
+      "properties": {
+        "party_id": { "$ref": "#/$defs/identifier" },
+        "relationship": {
+          "description": "The issuer's relationship to the task and to the sender of the Policy Package, for example recipient. The site names no vocabulary.",
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "requirement_acknowledgements": {
+      "description": "Item ACK5, the acknowledgement of each requirement that the agent answers, each with who assigned the status and on what basis.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["requirement_id", "status", "assigned_by", "basis"],
+        "properties": {
+          "requirement_id": {
+            "description": "The requirement of the Policy Package that the entry answers.",
+            "$ref": "#/$defs/identifier"
+          },
+          "status": {
+            "description": "The site names three kinds of acknowledged requirement and gives no values (section 04). This repository takes supported, unsupported and conflicting as the closed set. The statuses of a report (met, not_met and not_evaluated) say what was done, and an acknowledgement does not say that, so they are refused.",
+            "enum": ["supported", "unsupported", "conflicting"]
+          },
+          "assigned_by": {
+            "description": "The party that assigned the status.",
+            "$ref": "#/$defs/identifier"
+          },
+          "basis": {
+            "description": "The basis on which the status was assigned.",
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    },
+    "issued_at": {
+      "description": "Item ACK6, the time at which the acknowledgement was issued.",
+      "$ref": "#/$defs/timestamp"
+    },
+    "run_id": {
+      "description": "An acknowledgement carries no run ID: it does not report that execution took place.",
+      "not": {}
+    },
+    "attempt_id": {
+      "description": "An acknowledgement carries no attempt ID: it does not report that execution took place.",
+      "not": {}
+    },
+    "output_artifacts": {
+      "description": "An acknowledgement carries no output artifacts: it does not report that execution produced anything.",
+      "not": {}
+    },
+    "completed_at": {
+      "description": "An acknowledgement carries no completion time: it does not report that execution has finished.",
+      "not": {}
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "description": "A non-empty string without whitespace.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^\\S+$"
+    },
+    "text": {
+      "description": "A string with at least one non-whitespace character.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "timestamp": {
+      "description": "An RFC 3339 date-time.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?([Zz]|[+-]\\d{2}:\\d{2})$"
+    }
+  }
+}

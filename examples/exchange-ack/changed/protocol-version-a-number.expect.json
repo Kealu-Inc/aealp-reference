@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-unsupported.json",
+  "pointer": "/protocol_version",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "ACK protocol version",
+  "reason": "expected the value \"0.1\""
+}

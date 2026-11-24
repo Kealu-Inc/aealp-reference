@@ -61,12 +61,14 @@ pub fn write_json(path: &Path, value: &Value) {
 }
 
 /// The directories that hold directories of allowed names and nothing else: `examples/` and the
-/// directory of each exchange.
-pub const STRAY_PLACES: [&str; 4] = [
+/// directory of each exchange, the directory of the acknowledgement last. D3 reads the places of A
+/// and C, D4 that of B, and D2 and D5 read all of them.
+pub const STRAY_PLACES: [&str; 5] = [
     "examples",
     "examples/exchange-a",
     "examples/exchange-b",
     "examples/exchange-c",
+    "examples/exchange-ack",
 ];
 
 /// Puts one entry of each kind that no check allows into `place` below `root`: a file, a

@@ -1,0 +1,6 @@
+{
+  "base": "acknowledgement-supported.json",
+  "item": "ACK3 policy version addressed: policy ID",
+  "pointer": "/policy_addressed/policy_id",
+  "change": "removed"
+}

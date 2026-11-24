@@ -1,0 +1,14 @@
+{
+  "record_id": "rec-ack-0001",
+  "task_id": "task-0001",
+  "policy_addressed": {
+    "policy_id": "policy-release-notes",
+    "immutable_ref": "sha256:9f0e7b0b8d84ee57693611f7b058a324fca0456ad2aa94da2a0c1a838efbc24a"
+  },
+  "issuer": {
+    "party_id": "agent-writer-1",
+    "relationship": "recipient"
+  },
+  "requirement_acknowledgements": [],
+  "issued_at": "2026-11-19T08:30:00Z"
+}

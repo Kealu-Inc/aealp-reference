@@ -7,14 +7,15 @@ use std::path::PathBuf;
 use crate::exchange::Exchange;
 
 pub const USAGE: &str = "\
-Usage: aealp-second-check --exchange a|b|c <file>
+Usage: aealp-second-check --exchange a|b|c|ack <file>
 
 Checks one JSON record against the rules of an AEALP exchange, version 0.1.
 
 Options:
-  --exchange a|b|c  The exchange whose rules apply: a for a task with its Policy Package,
-                    b for a report with its Evidence Record, c for a handoff.
-  --help            Print this usage and exit.
+  --exchange a|b|c|ack  The exchange whose rules apply: a for a task with its Policy Package,
+                        b for a report with its Evidence Record, c for a handoff, ack for the
+                        acknowledgement of a Policy Package.
+  --help                Print this usage and exit.
 
 When the record is accepted, the program prints accepted and exits 0. When it is refused, the program
 prints one line for each refused item and exits 1. When the command line is wrong, or the file cannot be
@@ -85,10 +86,13 @@ struct Draft {
 impl Draft {
     /// An exchange that is given twice is refused, because two exchanges cannot both be the one to check against.
     fn take_exchange(&mut self, value: Option<String>) -> Result<(), UsageError> {
-        let value = value
-            .ok_or_else(|| UsageError::new("The option --exchange needs a value: a, b or c."))?;
+        let value = value.ok_or_else(|| {
+            UsageError::new("The option --exchange needs a value: a, b, c or ack.")
+        })?;
         let exchange = Exchange::from_flag(&value).ok_or_else(|| {
-            UsageError(format!("The exchange {value} is not known: use a, b or c."))
+            UsageError(format!(
+                "The exchange {value} is not known: use a, b, c or ack."
+            ))
         })?;
         match self.exchange.replace(exchange) {
             Some(_) => Err(UsageError::new("The option --exchange is given twice.")),

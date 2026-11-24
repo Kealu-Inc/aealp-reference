@@ -6,10 +6,10 @@ The programs are in the crate `crates/aealp-checks`. Each check has a shell laun
 
 | Run | What it checks |
 | --- | --- |
-| `checks/d2` | The checker library, over the accepted and refused examples of all three exchanges. |
+| `checks/d2` | The checker library, over the accepted and refused examples of the three exchanges and of the acknowledgement. |
 | `checks/d3` | The command line of the checker, over the cases of exchanges A and C. |
 | `checks/d4` | The command line of the checker, over the cases of exchange B. |
-| `checks/d5` | A second program, over every case. |
+| `checks/d5` | A second program, over every case, those of the acknowledgement included. |
 | `checks/d6` | The four installer steps, and then the trials. [trials.md](trials.md) describes it. |
 | `cargo run -q -p aealp-checks --bin d6-install` | `install.sh`, in four steps. |
 
@@ -18,13 +18,13 @@ The value constraints are checked by another program, `pins`. [checker.md](check
 On the repository as it stands, the launchers of D2 to D5 print these pass lines:
 
 ```
-D2 passes: A 3 accepted 46 refused, B 3 accepted 39 refused, C 4 accepted 53 refused; control 138 of 138 accepted with the item restored
+D2 passes: A 3 accepted 46 refused, B 3 accepted 39 refused, C 4 accepted 53 refused, ACK 4 accepted 20 refused; control 158 of 158 accepted with the item restored
 D3 passes: tasks 88 cases (4 accepted, 84 refused), handoffs 67 cases (4 accepted, 63 refused), every required item of A and C has a refusal case, 0 mismatches
 D4 passes: reports 84 cases (6 accepted, 78 refused), every required item of B has a refusal case, bare followed refused, 0 mismatches
-D5 passes: 239 cases (tasks 88, handoffs 67, reports 84), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes
+D5 passes: 298 cases (tasks 88, handoffs 67, reports 84, acknowledgements 59), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes
 ```
 
-The numbers change when the corpus changes. The corpus is 239 cases: 88 tasks, 67 handoffs and 84 reports.
+The numbers change when the corpus changes. The corpus is 298 cases: 88 tasks, 67 handoffs, 84 reports and 59 acknowledgements.
 
 ## Running the checks
 
@@ -102,13 +102,13 @@ A control character in any other text of a line, such as the label of an expect 
 
 ## The examples
 
-`examples/` holds one directory for each exchange: `exchange-a`, `exchange-b` and `exchange-c`. Each holds three directories:
+`examples/` holds one directory for each exchange: `exchange-a`, `exchange-b` and `exchange-c`. It holds a fourth, `exchange-ack`, for the acknowledgement, which is a record of its own and not an exchange. Each holds three directories:
 
 - `accepted/`: records the checker accepts.
 - `refused/`: records the checker refuses, each with an expect file.
 - `changed/`: accepted records with one item replaced or added, each with an expect file.
 
-`checks/d2` reads `accepted/` and `refused/`. It does not read `changed/`. `checks/d3` reads all three for exchanges A and C, and `checks/d4` reads all three for exchange B.
+`checks/d2` reads `accepted/` and `refused/`. It does not read `changed/`. `checks/d3` reads all three for exchanges A and C, and `checks/d4` reads all three for exchange B. `checks/d5` reads all three for every exchange directory, the acknowledgement included. No other check reads the changed cases of the acknowledgement.
 
 ### Refused examples
 
@@ -154,7 +154,7 @@ Every item that a schema requires, at any depth, has a refused example in which 
 
 The same rules apply to `changed/`, for `checks/d3` and `checks/d4`: a file is `<name>.json` or `<name>.expect.json`.
 
-The rules also cover the directories that hold them. `examples/` holds the directory of each exchange and nothing else. An exchange directory holds `accepted/`, `refused/` and `changed/` and nothing else. Every other entry is an unexpected entry: a file, a directory of another name, and a symbolic link, whether it points to a directory or to nothing and whatever its name is. `checks/d2` makes this check for `examples/` and the three exchange directories. `checks/d3` makes it for `examples/` and the directories of A and C. `checks/d4` makes it for `examples/` and the directory of B. `checks/d5` reads the corpus as `checks/d3` and `checks/d4` do, and prints each such entry once.
+The rules also cover the directories that hold them. `examples/` holds the directory of each exchange and nothing else. An exchange directory holds `accepted/`, `refused/` and `changed/` and nothing else. Every other entry is an unexpected entry: a file, a directory of another name, and a symbolic link, whether it points to a directory or to nothing and whatever its name is. `checks/d2` makes this check for `examples/` and the four exchange directories. `checks/d3` makes it for `examples/` and the directories of A and C. `checks/d4` makes it for `examples/` and the directory of B. `checks/d5` reads the corpus as `checks/d3` and `checks/d4` do, the directory of the acknowledgement included, and prints each such entry once.
 
 ### The accepted examples
 
@@ -181,24 +181,32 @@ Exchange C:
 
 Each accepted example of A and C names, in `expected_evidence[].requirement_ids`, only requirement IDs of its own record.
 
+The acknowledgement:
+
+- `acknowledgement-supported.json` answers one requirement with the status `supported`, and has no optional field.
+- `acknowledgement-unsupported.json` answers one requirement with the status `unsupported`, and has the optional `protocol_version`.
+- `acknowledgement-conflicting.json` answers one requirement with the status `conflicting`.
+- `acknowledgement-all-statuses.json` answers three requirements, one with each status. It is the base of the refused examples at the second and third entry.
+- Every entry names who assigned its status and the basis of it. None of the four has a member that reports execution.
+
 ### Entries past the first
 
 The pointers that `checks/d2`, `checks/d3` and `checks/d4` derive from a schema write `0` for the index of a list entry. So `/requirements/0/text` stands for the text of every requirement, and a case that removes the text of the first requirement is the case for it. `checks/d3` and `checks/d4` ask for the later entries of a list as well:
 
 - Each required item that stands inside a list entry has a refused example at the second entry, with `1` in its pointer: `/requirements/1/text`, `/requirements/1/enforcement/control` and `/requirement_statuses/1/basis`. For C that includes `/requirements/1/origin` and the two items of an origin.
-- Each list that holds a required item has one refused example at the third entry, with `2` in its pointer. The corpus has `/requirements/2/requirement_id` and `/expected_evidence/2/description` for A and C. It has `/input_artifacts/2/artifact_id`, `/output_artifacts/2/artifact_id` and `/requirement_statuses/2/requirement_id` for B.
+- Each list that holds a required item has one refused example at the third entry, with `2` in its pointer. The corpus has `/requirements/2/requirement_id` and `/expected_evidence/2/description` for A and C. It has `/input_artifacts/2/artifact_id`, `/output_artifacts/2/artifact_id` and `/requirement_statuses/2/requirement_id` for B, and `/requirement_acknowledgements/2/requirement_id` for the acknowledgement.
 
-These cases are made from an accepted example with three entries: `task-three-entries.json`, `handoff-three-entries.json` and `report-three-entries.json`. Each case is its base with one item removed, and has an expect file like the cases of the first entry. `checks/d3` and `checks/d4` hold it to its base as they hold those.
+These cases are made from an accepted example with three entries: `task-three-entries.json`, `handoff-three-entries.json`, `report-three-entries.json` and, for the acknowledgement, `acknowledgement-all-statuses.json`. Each case is its base with one item removed, and has an expect file like the cases of the first entry. `checks/d3` and `checks/d4` hold it to its base as they hold those.
 
 One case at a second entry is not made from a base of three entries: `missing-requirement-statuses-1-assigned-by.json`, made from `report-minimal.json`.
 
-`checks/d2` reads the cases of `refused/` of each exchange, those at a later entry included. It does not ask for them.
+`checks/d2` reads the cases of `refused/` of each exchange, those at a later entry included. It does not ask for them. `checks/d5` asks for them for the acknowledgement as `checks/d3` and `checks/d4` ask for those of their exchanges.
 
 The changed cases hold one case past the first entry, `examples/exchange-c/changed/origin-not-an-object.json`, at `/requirements/1/origin`. A constraint on a value that is present, such as a blank text, is tried at the first entry of a list and not at a later one.
 
 ### The changed cases
 
-`examples/exchange-a/changed/`, `examples/exchange-b/changed/` and `examples/exchange-c/changed/` hold records that `checks/d2` does not read. So its counts and its rules are those of the refused and accepted examples. `checks/d3` reads the changed cases of A and C, and `checks/d4` those of B.
+`examples/exchange-a/changed/`, `examples/exchange-b/changed/`, `examples/exchange-c/changed/` and `examples/exchange-ack/changed/` hold records that `checks/d2` does not read. So its counts and its rules are those of the refused and accepted examples. `checks/d3` reads the changed cases of A and C, `checks/d4` those of B, and `checks/d5` those of the acknowledgement as well as all the others.
 
 Each changed case is an accepted example with one item replaced or added, and has an expect file of its own:
 
@@ -238,7 +246,10 @@ The changed cases hold the values that the schemas constrain and the refused exa
 - a wrong protocol version;
 - a value that is not in an enumeration;
 - a timestamp that is not an RFC 3339 date-time;
-- a field that is made present with an allowed value that no accepted example holds.
+- a field that is made present with an allowed value that no accepted example holds;
+- for the acknowledgement, a member that its schema forbids, added to an accepted example.
+
+The changed cases of the acknowledgement include one for each way in which it is refused for saying that work was done. `requirement-acknowledgements-status-met.json`, `requirement-acknowledgements-status-not-met.json` and `requirement-acknowledgements-status-not-evaluated.json` give a requirement a status of a report. `run-id-present.json`, `attempt-id-present.json`, `output-artifacts-present.json` and `completed-at-present.json` add a member that reports execution, and `run-id-empty.json` and `output-artifacts-empty-list.json` add one with an empty value. Each expects the line `refused: invalid <item>: <reason>`. `note-added.json` adds a member that the schema does not list, and expects `accepted`.
 
 `checks/d3` and `checks/d4` fail for a changed case that is not its base with the one item changed, for a base that is not an accepted example, and for an expect file that is not valid.
 
@@ -264,7 +275,7 @@ The whole record is replaced, so the pointer is empty. `checks/d4` also checks t
 
 ### What passes
 
-The pass line has this form, with `...` standing for the same counts for B and C:
+The pass line has this form, with `...` standing for the same counts for B, C and ACK:
 
 ```
 D2 passes: A <n> accepted <m> refused, B ..., C ...; control <k> of <k> accepted with the item restored
@@ -349,9 +360,9 @@ The pointer in these lines is that of the schema that `checks/d2` is walking whe
 
 ### The lists of item names
 
-`checks/site-items.json` holds the items that the site states. For each exchange it has a label and the JSON pointer of the field that carries each item. The pointers are taken from the rows of [the tables in the README](../README.md#the-records) that the site states: items 1 to 8 for A and items 1 to 9 for B. The site gives exchange C no list, and a handoff reuses the Policy Package, so the list of C is that of A. The fields that this repository chose are not in this file.
+`checks/site-items.json` holds the items that the site states. For each exchange it has a label and the JSON pointer of the field that carries each item. The pointers are taken from the rows of [the tables in the README](../README.md#the-records) that the site states: items 1 to 8 for A and items 1 to 9 for B. The site gives exchange C no list, and a handoff reuses the Policy Package, so the list of C is that of A. The site states no item for the acknowledgement, so its list, under the key `ACK`, is empty. The fields that this repository chose are not in this file.
 
-`checks/chosen-items.json` holds the fields that the site does not state, each with its name. The entry of a field that a schema requires carries `"required": true`.
+`checks/chosen-items.json` holds the fields that the site does not state, each with its name. The entry of a field that a schema requires carries `"required": true`. Its list for the acknowledgement names every field of it: the six members that its schema requires, numbered ACK1 to ACK6, the optional `protocol_version` and the four members that its schema forbids.
 
 `checks/d2` reads both files at run time:
 
@@ -364,8 +375,8 @@ The pointer in these lines is that of the schema that `checks/d2` is walking whe
 
 `checks/d2` cannot check its own input. If you take a pointer out of one of the files, `checks/d2` stops demanding that item and still passes. `cargo test` holds the files in place:
 
-- `crates/aealp-checks/tests/corpus.rs` holds the label and the pointer of each item of A and B as constants, in the order of the file. It fails when the pairs of the file for A or B differ from them, or when those for C differ from those for A.
-- `the_chosen_items_that_are_required_are_the_pinned_lists`, in the same file, holds the label, the pointer and the flag of each field that `checks/chosen-items.json` marks as required. A flag taken off an entry stops the demand for that field, and this test catches it.
+- `crates/aealp-checks/tests/corpus.rs` holds the label and the pointer of each item of A and B as constants, in the order of the file. It fails when the pairs of the file for A or B differ from them, when those for C differ from those for A, or when the list for ACK is not empty.
+- `the_chosen_items_that_are_required_are_the_pinned_lists`, in the same file, holds the label, the pointer and the flag of each field that `checks/chosen-items.json` marks as required, those of ACK included. A flag taken off an entry stops the demand for that field, and this test catches it.
 - A field that a schema requires and `checks/chosen-items.json` does not flag is not demanded either. `the_site_items_and_the_chosen_items_that_are_required_are_every_required_item` fails for it. It holds the site items and the flagged fields to the required items of each schema. `the_required_items_are_derived_from_the_schemas` holds the required items of each exchange as constants.
 - `every_status_of_a_report_names_who_assigned_it_and_on_what_basis_in_a_refused_example` holds the two fields of a status.
 
@@ -436,7 +447,7 @@ Every name and text that a line holds is escaped as [Escaped text](#escaped-text
 - **How the agent did the work.** A record is the only input, and nothing observes behaviour.
 - **A report against the limits statement of its task.** `checks/d3` checks that a task states what the recipient may change, as the item `A4 delegated scope: what the recipient may change`. Nothing compares a report with that statement.
 - **Handoff by reference.** The schema of C takes the Policy Package inline, and `checks/d3` reads records of that schema.
-- **Exchange B.** `checks/d3` reads no case of it. `checks/d4` reads the reports.
+- **Exchange B and the acknowledgement.** `checks/d3` reads no case of either. `checks/d4` reads the reports, `checks/d2` reads the accepted and refused examples of the acknowledgement, and `checks/d5` reads all its cases.
 - **The schemas of A and C against the lists in `checks/`.** `checks/d2` makes that check. `checks/d3` derives what is required from the schemas that it reads.
 - **That the command was built from the schemas that it reads.** Without `--bin`, the program builds the command from the `Cargo.toml` of the current directory, and the launcher starts it in the repository root. So the schemas, the cases and the command are those of one clone. With a `--root` that names another corpus, with or without `--bin`, they are not, and `checks/d3` does not tell. Without `--bin` it checks the other corpus with the command of the clone that holds the current directory.
 - **Cases that the corpus does not hold.** `checks/d3` compares the cases of the corpus. A command that prints the right line for each of them and a wrong line for another record is not found.
@@ -511,7 +522,7 @@ Every name and text that a line holds is escaped as `checks/d3` escapes it.
 
 - **How the agent did the work.** A report is the only input, and nothing observes behaviour.
 - **A report against the requirements of its task.** `requirement_statuses` names requirements by an identifier, and nothing compares the identifiers with the task.
-- **Tasks and handoffs.** `checks/d3` reads those.
+- **Tasks, handoffs and acknowledgements.** `checks/d3` reads the tasks and the handoffs, and `checks/d5` reads the acknowledgements.
 - **The schema of B against the lists in `checks/`.** `checks/d2` makes that check. `checks/d4` does not read the lists.
 - **That the command was built from the schemas that it reads.** Without `--bin`, the program builds the command from the `Cargo.toml` of the current directory, so the schemas, the cases and the command are those of one clone. With a `--root` that names another corpus, with or without `--bin`, they are not, and `checks/d4` does not tell.
 - **Cases that the corpus does not hold.** `checks/d4` compares the cases of the corpus. A command that prints the right line for each of them and a wrong one for another report is not found. It does not fix the number of cases either: a deleted case of `changed/` leaves `checks/d4` passing with a lower count. `pins` and `cargo test` fail when a class loses the case that pins it.
@@ -527,9 +538,9 @@ Every name and text that a line holds is escaped as `checks/d3` escapes it.
 ./checks/d5
 ```
 
-`checks/d5` runs a second program on every case of the corpus and compares its verdicts with the checker's. The crate of the second program is `crates/aealp-second-check` by default. Its binary `aealp-second-check` has the command line of the first, `--exchange a|b|c <file>`, and prints the same lines and exits with the same statuses.
+`checks/d5` runs a second program on every case of the corpus and compares its verdicts with the checker's. The crate of the second program is `crates/aealp-second-check` by default. Its binary `aealp-second-check` has the command line of the first, `--exchange a|b|c|ack <file>`, and prints the same lines and exits with the same statuses.
 
-`checks/d5` builds both programs and starts both on each case that `checks/d3` and `checks/d4` read. It compares what each prints and its exit status with what the case expects and with what the other did. It also reads the files of the second crate, and the manifest and files of the first crate toward it, to find out whether the two crates stand apart.
+`checks/d5` builds both programs and starts both on each case that `checks/d3` and `checks/d4` read, and on each case of the acknowledgement. It compares what each prints and its exit status with what the case expects and with what the other did. It also reads the files of the second crate, and the manifest and files of the first crate toward it, to find out whether the two crates stand apart.
 
 The second program writes its `error:` message on one line. Each control character of the message, and U+2028 and U+2029, is written out as [Escaped text](#escaped-text) says (`\n`, `\r`, `\xNN`, `\u{2028}`), with a backslash left as it is. So an option, an exchange or a file name from the command line cannot start a line of its own.
 
@@ -660,9 +671,9 @@ A file that cannot be read is unmeasured (`cannot read <file>: <error>`). So is 
 
 ### The cases
 
-The cases are those of `checks/d3` and `checks/d4`, read with the same code: tasks and handoffs (exchanges A and C), and reports (exchange B). The expectation of a case, that is the exit status and the lines that the expect file and the directory of the case say, is the oracle. The first program is not. `checks/d5` compares the second program with the expectation, and the two programs with each other.
+The cases are those of `checks/d3` and `checks/d4`, read with the same code: tasks and handoffs (exchanges A and C), and reports (exchange B). They are also the cases of the acknowledgement, which `examples/exchange-ack/` holds and which no other launcher starts the command line on. They are read with the same code as the others: the accepted examples, the refused examples with their expect files and the changed cases. The expectation of a case, that is the exit status and the lines that the expect file and the directory of the case say, is the oracle. The first program is not. `checks/d5` compares the second program with the expectation, and the two programs with each other.
 
-Each program is started as `--exchange a|b|c <file>` on each case. A case fails when:
+Each program is started as `--exchange a|b|c|ack <file>` on each case. A case fails when:
 
 - the second program does not print the lines of the expectation, in full, and exit with the expected status and write nothing to standard error; or
 - what the two programs did differs in the exit status, the standard output or the standard error.
@@ -678,10 +689,10 @@ D5 fails: case <file>: expected exit <n> and output "<text>", the first program 
 ### What passes
 
 ```
-D5 passes: <n> cases (tasks <t>, handoffs <h>, reports <r>), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes
+D5 passes: <n> cases (tasks <t>, handoffs <h>, reports <r>, acknowledgements <k>), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes
 ```
 
-The counts are those of `checks/d3` (tasks, handoffs) and `checks/d4` (reports), and `<n>` is their sum. The program prints the line only when no failure was observed and nothing was unmeasured.
+The counts are those of `checks/d3` (tasks, handoffs) and `checks/d4` (reports), and the cases of the acknowledgement counted in the same way. `<n>` is their sum. The program prints the line only when no failure was observed and nothing was unmeasured.
 
 ### Failures
 
@@ -689,7 +700,7 @@ Each failure is one line `D5 fails: <reason>`. They are:
 
 - the lines of the static checks;
 - the lines of the cases above;
-- the failures of `checks/d3` and `checks/d4` about the corpus itself: `no refusal case for <pointer> (<item>) in exchange <X>`, the two lines for the later entries of a list, `unexpected entry <path>` and the rest.
+- the failures of `checks/d3` and `checks/d4` about the corpus itself: `no refusal case for <pointer> (<item>) in exchange <X>`, the two lines for the later entries of a list, `unexpected entry <path>` and the rest. They are printed for the acknowledgement as well, with `ACK` for `<X>`.
 
 `checks/d5` does not print the failures of the bare-followed pair, because it does not run the pair.
 
@@ -733,7 +744,7 @@ Every name and text that a line holds is escaped as `checks/d3` escapes it.
 - **Where the two programs differ outside the corpus.** The second program follows the schemas that it embeds: a changed `pattern`, `minLength`, `enum`, `required` entry or `format` changes its verdicts as it changes the first's. The differences that are known:
   - The second compiles a `pattern` with the Rust `regex` crate, whose `\s`, `\S` and `\d` are Unicode classes. The first follows ECMA 262. So U+0085 and U+FEFF count as whitespace in one and not in the other, and a timestamp with digits outside 0 to 9 is refused by both with different words.
   - The `error:` lines and the `--help` text differ.
-  - `--exchange` given twice, an upper-case exchange letter and `-h` are usage errors of the second program (exit 2). The first program uses the last exchange, accepts the upper-case letter and prints its usage.
+  - `--exchange` given twice, an upper-case exchange letter and `-h` are usage errors of the second program (exit 2). The first program uses the last exchange, accepts the upper-case letter, which for the acknowledgement is `ACK`, and prints its usage.
 - **The error branches of either program.** `checks/d5` runs each case with `--exchange` and a file, and reads the verdict.
 - **That the constraint list is true.** The program `pins` and `cargo test` check it.
 

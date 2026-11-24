@@ -13,6 +13,20 @@ use serde_json::Value;
 mod common;
 use common::{read_json, repo};
 
+/// The entries of `exchange` in a list file. The site list may leave out the acknowledgement, which
+/// has no item that the site states; any other missing list is a fault.
+fn entries_of(doc: &Value, file: &str, exchange: Exchange) -> Vec<Value> {
+    let letter = exchange.letter().to_string();
+    match doc["exchanges"].get(&letter) {
+        Some(list) => list
+            .as_array()
+            .unwrap_or_else(|| panic!("{file} has no list for {letter}"))
+            .clone(),
+        None if exchange == Exchange::Ack && file == "site-items.json" => Vec::new(),
+        None => panic!("{file} has no list for {letter}"),
+    }
+}
+
 fn schemas() -> BTreeMap<String, Value> {
     Exchange::ALL
         .iter()
@@ -87,7 +101,10 @@ fn names() -> &'static Names {
 fn every_field_of_every_schema_has_a_name() {
     for exchange in Exchange::ALL {
         let all = fields(exchange);
-        assert!(all.len() > 30, "{}: {}", exchange.letter(), all.len());
+        // A floor and not a count: a walk that stopped reading the schema gives a number far below
+        // it. The schema of the acknowledgement has 20 fields, fewer than the three exchanges.
+        let floor = if exchange == Exchange::Ack { 15 } else { 30 };
+        assert!(all.len() > floor, "{}: {}", exchange.letter(), all.len());
         let unnamed: Vec<_> = all
             .iter()
             .filter(|pointer| names().lookup(exchange, pointer).is_none())
@@ -124,10 +141,8 @@ fn every_required_item_has_a_name_and_no_name_is_for_a_field_that_does_not_exist
         // Both lists, read again: no pointer in them names a field that is not in the schema.
         for file in ["site-items.json", "chosen-items.json"] {
             let doc = read_json(&repo().join("checks").join(file));
-            let list = doc["exchanges"][exchange.letter().to_string()]
-                .as_array()
-                .unwrap_or_else(|| panic!("{file} has no list for {}", exchange.letter()));
-            for entry in list {
+            let list = entries_of(&doc, file, exchange);
+            for entry in &list {
                 let pointer = entry["pointer"].as_str().unwrap();
                 assert!(
                     all.contains(pointer),
@@ -144,10 +159,7 @@ fn the_items_that_the_site_states_are_named_by_their_labels_in_the_site_list() {
     let doc = read_json(&repo().join("checks/site-items.json"));
     let mut seen = 0;
     for exchange in Exchange::ALL {
-        for entry in doc["exchanges"][exchange.letter().to_string()]
-            .as_array()
-            .unwrap()
-        {
+        for entry in &entries_of(&doc, "site-items.json", exchange) {
             let (item, pointer) = (
                 entry["item"].as_str().unwrap(),
                 entry["pointer"].as_str().unwrap(),
@@ -187,9 +199,8 @@ fn a_field_that_the_site_does_not_state_has_a_name_of_the_chosen_list() {
     let chosen = read_json(&repo().join("checks/chosen-items.json"));
     for exchange in Exchange::ALL {
         let letter = exchange.letter().to_string();
-        let site_here: BTreeSet<&str> = site["exchanges"][&letter]
-            .as_array()
-            .unwrap()
+        let site_entries = entries_of(&site, "site-items.json", exchange);
+        let site_here: BTreeSet<&str> = site_entries
             .iter()
             .map(|entry| entry["pointer"].as_str().unwrap())
             .collect();
@@ -251,9 +262,7 @@ fn labels(exchange: Exchange) -> BTreeSet<String> {
         .iter()
         .flat_map(|file| {
             let doc = read_json(&repo().join("checks").join(file));
-            doc["exchanges"][exchange.letter().to_string()]
-                .as_array()
-                .unwrap()
+            entries_of(&doc, file, exchange)
                 .iter()
                 .map(|entry| entry["item"].as_str().unwrap().to_owned())
                 .collect::<Vec<_>>()

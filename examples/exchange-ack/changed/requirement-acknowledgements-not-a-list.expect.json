@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/requirement_acknowledgements",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "ACK5 requirement acknowledgements",
+  "reason": "expected array"
+}

@@ -1,4 +1,4 @@
-//! `aealp-check --exchange a|b|c <file>`
+//! `aealp-check --exchange a|b|c|ack <file>`
 //!
 //! Prints `accepted` and exits 0, or prints one line per refused item and exits 1. The line is
 //! `refused: missing <item>`, `refused: missing <item> (empty)` or `refused: invalid <item>:
@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use aealp_check::{validate, Exchange, Names};
 
-const USAGE: &str = "usage: aealp-check --exchange a|b|c <file>";
+const USAGE: &str = "usage: aealp-check --exchange a|b|c|ack <file>";
 
 fn main() -> ExitCode {
     let args: Result<Vec<String>, String> = std::env::args_os()
@@ -58,7 +58,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
                     .ok_or(format!("--exchange needs a value. {USAGE}"))?;
                 exchange = Some(
                     Exchange::parse(&value)
-                        .ok_or(format!("unknown exchange {value:?}, use a, b or c"))?,
+                        .ok_or(format!("unknown exchange {value:?}, use a, b, c or ack"))?,
                 );
             }
             other if other.starts_with('-') => {

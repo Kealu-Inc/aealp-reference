@@ -31,6 +31,27 @@ fn a_refused_example_is_refused_with_the_lines_of_its_items() {
 }
 
 #[test]
+fn an_acknowledgement_is_judged_by_its_own_schema() {
+    let record = example("exchange-ack/accepted/acknowledgement-all-statuses.json");
+    assert_eq!(
+        judge(&record, Exchange::Ack).expect("the judgement is made"),
+        Verdict::Accepted
+    );
+    assert!(matches!(
+        judge(&record, Exchange::B).expect("the judgement is made"),
+        Verdict::Refused(_)
+    ));
+    let record = example("exchange-ack/changed/run-id-present.json");
+    assert_eq!(
+        judge(&record, Exchange::Ack).expect("the judgement is made"),
+        Verdict::Refused(vec![
+            "refused: invalid ACK execution: run ID: is a value that the schema forbids"
+                .to_string()
+        ])
+    );
+}
+
+#[test]
 fn a_report_with_a_bare_followed_and_no_statuses_is_refused_for_the_statuses() {
     let record = example("exchange-b/changed/followed-instead-of-statuses.json");
     assert_eq!(

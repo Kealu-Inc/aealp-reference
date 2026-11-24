@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/record_id",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "ACK1 record ID",
+  "reason": "does not match the pattern ^\\S+$"
+}

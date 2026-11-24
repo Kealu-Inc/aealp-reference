@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/policy_addressed/immutable_ref",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "ACK3 policy version addressed: immutable version reference or digest",
+  "reason": "does not match the pattern ^\\S+$"
+}

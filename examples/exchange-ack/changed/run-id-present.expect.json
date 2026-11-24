@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/run_id",
+  "change": "added",
+  "verdict": "invalid",
+  "item": "ACK execution: run ID",
+  "reason": "is a value that the schema forbids"
+}

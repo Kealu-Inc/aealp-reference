@@ -10,9 +10,9 @@ The checker looks at what a record says. It takes no position on how the work wa
 
 ## What is in the repository
 
-- **Record formats.** One JSON Schema for each of the three exchanges (A, a task; B, a report; C, a handoff), in `schemas/`.
+- **Record formats.** One JSON Schema for each of the three exchanges (A, a task; B, a report; C, a handoff), and one for the acknowledgement that a receiving agent can return about a Policy Package, in `schemas/`.
 - **A checker.** `aealp-check` reads one record. It prints `accepted`, or one line for each item the protocol requires that the record leaves out.
-- **A second checker.** It shares no code with the first and reads the same schemas, has its own `Cargo.lock`, and gives the same verdict as the first on all 239 records in `examples/`.
+- **A second checker.** It shares no code with the first and reads the same schemas, has its own `Cargo.lock`, and gives the same verdict as the first on all 298 records in `examples/`.
 - **A skill for agents** such as Claude Code and Cursor, with an installer. It names the fields of each record and the command that checks one.
 - **Examples.** Records that are accepted, records that are refused, and, for each item the protocol requires, a record that lacks exactly that item.
 
@@ -48,6 +48,8 @@ AEALP describes three exchanges. The reference checks one record of each. The se
 - **B, the work product with its Evidence Record** (section 06). The Evidence Record is what the report says: what was done against each requirement, who assigned each status and on what basis, how the work was performed, and which exceptions and limitations apply. aealp.org says the executing agent "records limitations, failed checks and unsupported requirements rather than reducing the result to a generic success message".
 - **C, a handoff** (sections 04 and 08). When work moves to another agent, the relevant policy and evidence travel with it. The task that passes work on is the parent task, and the task it creates for the next agent is the child task. Each requirement that the child inherits from the parent carries its origin: the policy it comes from and the version of that policy.
 
+Section 04 also describes a minimal acknowledgement. The reference checks it as a fourth kind of record, apart from the three exchanges: [The acknowledgement](#the-acknowledgement) describes it. An exchange does not need one.
+
 ## What the checker refuses
 
 The checker refuses a record that leaves out an item the protocol requires, and it names the missing item. It does not ask how the agent did the work.
@@ -55,6 +57,7 @@ The checker refuses a record that leaves out an item the protocol requires, and 
 - A task names its policy with a version reference, states each requirement on its own, says what the recipient may change and says what evidence it expects.
 - A report lists its statuses, each `met`, `not_met`, `not_evaluated` or `unsupported`, with who assigned it and on what basis. It names the artifacts it read and wrote, the method, the timestamps and the exceptions and limitations. "Followed" alone is refused.
 - A handoff carries the policy of the child task, a reference to the parent task or to prior evidence, and the origin of each requirement it passes on.
+- An acknowledgement lists, for each requirement that the receiving agent answers, a status that is `supported`, `unsupported` or `conflicting`, with who assigned it and on what basis. It carries no member that reports execution.
 
 ## The records
 
@@ -123,13 +126,43 @@ This repository's reading:
 | Item 8 of the Policy Package applies to every handoff | `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` (at least one entry) or both, as in A. The site's item 8 reads "parent-task or prior-evidence references". |
 | Each obligation has its origin, and the origin is the policy it comes from and the version of that policy | `requirements[].origin` is required on every requirement, and `requirements[].origin.policy_id` and `requirements[].origin.immutable_ref` are required in it. The written text says "each with its origin" and no more. The site's diagram writes "origin: POLICY-01 v1", and the site labels its diagrams illustrative. `origin.task_id` and `origin.requirement_id` are optional: the task that stated the requirement and its ID there. |
 
+### The acknowledgement
+
+Schema: `schemas/exchange-ack-acknowledgement.schema.json`. Site: section 04.
+
+Section 04 says: "A minimal acknowledgement can report supported, unsupported or conflicting requirements without asserting that execution has succeeded." The site gives no fields. This repository reads the sentence as a record of its own, which a receiving agent returns about a Policy Package before it does the work. For each requirement of the Policy Package that it answers, the agent says whether it supports the requirement, does not support it, or finds it in conflict. The record is optional. A task, a report and a handoff are checked as they are with or without an acknowledgement, and none of their fields changes.
+
+An acknowledgement says nothing about whether work was done. The statuses of a report (`met`, `not_met` and `not_evaluated`) are refused in it, and so is a record that carries a `run_id`, an `attempt_id`, `output_artifacts` or a `completed_at`, because each of them says that execution took place.
+
+The site states no numbered item for it. ACK1 to ACK6 number the members that this repository requires.
+
+| Item | Field |
+| --- | --- |
+| ACK1 Record ID | `record_id` |
+| ACK2 Task ID | `task_id`, the task whose Policy Package the record answers |
+| ACK3 The policy version addressed | `policy_addressed.policy_id`, `policy_addressed.immutable_ref` |
+| ACK4 Issuer and issuer relationship | `issuer.party_id`, `issuer.relationship` (text; the issuer is the receiving agent) |
+| ACK5 Acknowledgement of each requirement | `requirement_acknowledgements[]` (at least one), each with `requirement_id`, `status` (`supported`, `unsupported` or `conflicting`), `assigned_by` (an identifier) and `basis` (text) |
+| ACK6 Time of issue | `issued_at`, an RFC 3339 date-time |
+
+Optional field: `protocol_version` (the string `0.1`). Fields that the table does not list are accepted and not checked, except the four that report execution.
+
+You check one with `--exchange ack`. This record gives a requirement the status `met`, which is the status of a report:
+
+```
+$ cargo run -q -p aealp-check -- --exchange ack examples/exchange-ack/changed/requirement-acknowledgements-status-met.json
+refused: invalid ACK5 requirement acknowledgements: status: expected one of "supported", "unsupported", "conflicting"
+```
+
+An acknowledgement that the checker accepts prints `accepted`, as the other records do. The checker does not compare it with the Policy Package that it answers: [What the checker does not do](#what-the-checker-does-not-do) says what that leaves open.
+
 ## Check a record
 
 ```
-cargo run -q -p aealp-check -- --exchange a|b|c <file>
+cargo run -q -p aealp-check -- --exchange a|b|c|ack <file>
 ```
 
-Exchange `a` is a task, `b` a report and `c` a handoff. For an accepted record the command prints `accepted` and exits 0. For a refused record it prints one line for each refused item and exits 1:
+Exchange `a` is a task, `b` a report, `c` a handoff and `ack` an acknowledgement. For an accepted record the command prints `accepted` and exits 0. For a refused record it prints one line for each refused item and exits 1:
 
 - `refused: missing <item>`: the item is absent.
 - `refused: missing <item> (empty)`: the item is present and empty.
@@ -157,11 +190,12 @@ It does not check:
 - that requirement IDs are unique, that every requirement of a task has a status in its report, that a reference can be resolved, that timestamps are in order, or that a child task keeps the obligations and authority of its parent;
 - that an immutable reference is immutable: a label such as `latest` is accepted;
 - that a derived task says it is derived: a task that omits `derivation` is read as original work;
-- that the party named as having assigned a status exists, or that the stated basis supports the status;
+- that the party named as having assigned a status exists, or that the stated basis supports the status, in a report and in an acknowledgement;
+- that an acknowledgement matches the Policy Package that it answers: its `requirement_id` values are not compared with the requirements of the task, and its statuses are not compared with the report that follows;
 - the rules of behaviour in section 07 of aealp.org, such as the handling of unsupported obligations and the provenance of evidence;
 - whether work stays within what a task permits: the task says what the recipient may change, and nothing compares a report with that statement;
 - handoff by reference, which section 04 allows: the schema for C takes the Policy Package inline;
-- the minimal acknowledgement of section 04, which "can report supported, unsupported or conflicting requirements without asserting that execution has succeeded".
+- whether an acknowledgement is true: a status of `supported` is not checked against what the agent can do.
 
 ## Where the protocol is silent
 
@@ -177,7 +211,7 @@ aealp.org lists the minimum information of each exchange and gives no schema. Wh
 | All three timestamps `started_at`, `completed_at` and `issued_at` required | Item 7 reads "Timestamps" and does not say which. A record that omits one leaves out when the work began, when it ended or when the record was issued. |
 | `requirement_statuses[].assigned_by` and `requirement_statuses[].basis` required | The site says in one sentence, "Every status names who assigned it and on what basis.", under the heading "Illustrative statuses" and after its list of minimum information. That list has nine entries and names neither field, so this table lists the two fields as choices of the reference. |
 | The status values `met`, `not_met`, `not_evaluated` and `unsupported` as the closed set | The site lists them under "Illustrative statuses" and labels them illustrative. A status needs a fixed set to be checked. |
-| `protocol_version` fixed to the string `0.1` in A | The schemas read version 0.1. A record of another version is refused. In B the field is optional. |
+| `protocol_version` fixed to the string `0.1` in A | The schemas read version 0.1. A record of another version is refused. In B and in the acknowledgement the field is optional. |
 | The field names of the requirement attributes: `text`, `scope`, `mandatory`, `reference`, `verification` | The site names the attributes in a sentence and no fields. |
 | `requirements[].text` and `requirements[].reference` both required | The site's "instruction or policy reference" is one item. This repository splits it into `text`, the instruction, and `reference`, the reference, and requires both. |
 | `expected_evidence[].description` required | Item 7 reads "Expected evidence". An entry that describes nothing says nothing, so each entry has a `description`. |
@@ -185,13 +219,19 @@ aealp.org lists the minimum information of each exchange and gives no schema. Wh
 | The names that the checker prints for the fields that the site does not state, such as `A4 delegated scope: what the recipient may change` | The site names its items and no fields. A refusal says which item is missing or wrong, and a field that the site does not state has to be named in the same way. |
 | `requirements[].origin` required on every requirement in C | The site says each obligation has its origin (section 08). It does not say that a requirement carries an `origin` object. A record of C has one on every requirement, so that a comparison with the parent can read it. |
 | `origin.policy_id` and `origin.immutable_ref` required in C | The site says each obligation has its origin and does not say what an origin consists of. The diagram writes a policy and a version. |
-| Lengths and formats: identifiers without whitespace, texts that are not blank, RFC 3339 timestamps, at least one entry in `requirements`, `expected_evidence`, `requirement_statuses`, `delegated_scope.may_change` and `lineage.prior_evidence_refs` | A field that is present says something. |
+| Lengths and formats: identifiers without whitespace, texts that are not blank, RFC 3339 timestamps, at least one entry in `requirements`, `expected_evidence`, `requirement_statuses`, `requirement_acknowledgements`, `delegated_scope.may_change` and `lineage.prior_evidence_refs` | A field that is present says something. |
 | The lists of exchange B that may be empty | An empty list states that there are none, which a missing list does not. `cargo test` holds each of the six lists to it (`an_empty_list_states_that_there_are_none_and_an_absent_list_is_missing` in `crates/aealp-check/tests/validate.rs`). |
+| The acknowledgement as a record of its own, with a schema, an example directory and the `--exchange` value `ack` | Section 04 says what a minimal acknowledgement can report and gives no fields. A record of its own leaves the records of A, B and C as they are, and an exchange without an acknowledgement is accepted as before. |
+| The members of the acknowledgement: `record_id`, `task_id`, `policy_addressed`, `issuer`, `requirement_acknowledgements[]` and `issued_at` required, and `protocol_version` optional | The site gives no fields for it. The members are those that it shares with a report: who issued it, which policy version and which task it is about, a status for each requirement and when it was issued. |
+| The status values `supported`, `unsupported` and `conflicting` as the closed set of an acknowledgement | Section 04 names these three kinds of requirement and gives no values. A status needs a fixed set to be checked. |
+| `requirement_acknowledgements[].assigned_by` and `requirement_acknowledgements[].basis` required | A status of an acknowledgement is held to the rule that section 06 states for a status of a report: it names who assigned it and on what basis. |
+| `run_id`, `attempt_id`, `output_artifacts` and `completed_at` refused in an acknowledgement, and the statuses `met`, `not_met` and `not_evaluated` refused | Section 04 says that an acknowledgement reports "without asserting that execution has succeeded". A record that names a run, an attempt, outputs or a completion time asserts that execution took place, and a status of a report says what was done. |
+| The names ACK1 to ACK6 | The site states no numbered item for the acknowledgement. A refusal says which member is missing, and a member that the site does not state has to be named. |
 
 ## Repository layout
 
 ```
-schemas/                      JSON Schema 2020-12, one file per exchange
+schemas/                      JSON Schema 2020-12, one file per exchange and one for the acknowledgement
 examples/<exchange>/accepted/ records the checker accepts
 examples/<exchange>/refused/  records the checker refuses, one for each required item
 examples/<exchange>/changed/  accepted records with one item replaced or added
@@ -206,9 +246,9 @@ install.sh                    the launcher of the installer
 docs/                         reference documentation
 ```
 
-`<exchange>` is `exchange-a`, `exchange-b` or `exchange-c`. All code is Rust. `install.sh` and the executables under `checks/` are shell launchers that start Rust programs.
+`<exchange>` is `exchange-a`, `exchange-b`, `exchange-c` or `exchange-ack`, the last for the acknowledgement. All code is Rust. `install.sh` and the executables under `checks/` are shell launchers that start Rust programs.
 
-The repository holds itself to its examples with five checks. Each has a launcher under `checks/`, named `d2` to `d6` after the number that opens its pass line, as in `D2 passes: ...`. The numbers are names, and there is no `d1`. `d2` runs the checker library over the accepted and refused examples of all three exchanges. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker.
+The repository holds itself to its examples with five checks. Each has a launcher under `checks/`, named `d2` to `d6` after the number that opens its pass line, as in `D2 passes: ...`. The numbers are names, and there is no `d1`. `d2` runs the checker library over the accepted and refused examples of the three exchanges and the acknowledgement. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case, the cases of the acknowledgement included, and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker.
 
 ## Build and test
 

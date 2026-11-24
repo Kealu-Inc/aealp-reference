@@ -115,6 +115,7 @@ fn a_type_that_is_a_list_of_names_is_told_as_the_names_joined_by_or() {
         &a.to_string(),
         &read_text(Exchange::B.schema_file()),
         &read_text(Exchange::C.schema_file()),
+        &read_text(Exchange::Ack.schema_file()),
     )
     .unwrap();
     let mut record = read_json(&repo().join("examples/exchange-a/accepted/task-original.json"));

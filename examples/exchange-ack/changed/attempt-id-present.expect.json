@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/attempt_id",
+  "change": "added",
+  "verdict": "invalid",
+  "item": "ACK execution: attempt ID",
+  "reason": "is a value that the schema forbids"
+}

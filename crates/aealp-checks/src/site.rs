@@ -12,13 +12,16 @@
 //!   "exchanges": {
 //!     "A": [{"item": "A2 task ID", "pointer": "/task_id"}],
 //!     "B": [{"item": "B6 method", "pointer": "/method"}],
-//!     "C": [{"item": "A2 task ID", "pointer": "/task_id"}]
+//!     "C": [{"item": "A2 task ID", "pointer": "/task_id"}],
+//!     "ACK": []
 //!   }
 //! }
 //! ```
 //!
-//! The file must name each of the exchanges A, B and C with at least one item, and no other
-//! exchange. A pointer starts with `/` and writes `0` for the index of a list entry, as in
+//! The file must name each of the exchanges A, B and C with at least one item. It may name the
+//! acknowledgement as ACK, which the site states no item for, so its list is empty; the items
+//! that [`read`] returns hold an empty list for ACK whether the file names it or not. It names no
+//! other exchange. A pointer starts with `/` and writes `0` for the index of a list entry, as in
 //! [`crate::required`].
 
 use std::collections::BTreeMap;
@@ -39,8 +42,12 @@ pub struct SiteItem {
     pub pointer: String,
 }
 
-/// The site items of each exchange, by the letter of the exchange.
-pub type SiteItems = BTreeMap<char, Vec<SiteItem>>;
+/// The site items of each exchange, by the letter of the exchange (`A`, `B`, `C` or `ACK`).
+pub type SiteItems = BTreeMap<&'static str, Vec<SiteItem>>;
+
+/// The entries of each exchange, by the letter of the exchange: the item and the pointer, and what
+/// [`parse_lists`] read of the entry beside them.
+pub(crate) type Lists<T> = BTreeMap<&'static str, Vec<(SiteItem, T)>>;
 
 /// Reads the list from `root`. An error is the reason, ready for an `unmeasured:` line.
 pub fn read(root: &Path) -> Result<SiteItems, String> {
@@ -54,10 +61,13 @@ pub fn read(root: &Path) -> Result<SiteItems, String> {
 /// Checks the shape of a parsed list and returns its items.
 pub fn parse(doc: &Value) -> Result<SiteItems, String> {
     let lists = parse_lists(doc, |_| Ok(()))?;
-    Ok(lists
+    let mut items: SiteItems = lists
         .into_iter()
         .map(|(letter, list)| (letter, list.into_iter().map(|(item, ())| item).collect()))
-        .collect())
+        .collect();
+    // The site states no item for the acknowledgement, so the file need not name it.
+    items.entry("ACK").or_default();
+    Ok(items)
 }
 
 /// Checks the shape that `checks/site-items.json` and `checks/chosen-items.json` share, and
@@ -66,7 +76,7 @@ pub fn parse(doc: &Value) -> Result<SiteItems, String> {
 pub(crate) fn parse_lists<T>(
     doc: &Value,
     extra: impl Fn(&Value) -> Result<T, String>,
-) -> Result<BTreeMap<char, Vec<(SiteItem, T)>>, String> {
+) -> Result<Lists<T>, String> {
     let exchanges = doc
         .get("exchanges")
         .and_then(Value::as_object)
@@ -74,10 +84,11 @@ pub(crate) fn parse_lists<T>(
     let mut out = BTreeMap::new();
     for (letter, list) in exchanges {
         let letter = match letter.as_str() {
-            "A" => 'A',
-            "B" => 'B',
-            "C" => 'C',
-            other => return Err(format!("exchanges names {other:?}, not A, B or C")),
+            "A" => "A",
+            "B" => "B",
+            "C" => "C",
+            "ACK" => "ACK",
+            other => return Err(format!("exchanges names {other:?}, not A, B, C or ACK")),
         };
         let list = list
             .as_array()
@@ -109,8 +120,8 @@ pub(crate) fn parse_lists<T>(
         }
         out.insert(letter, items);
     }
-    for letter in ['A', 'B', 'C'] {
-        if out.get(&letter).is_none_or(Vec::is_empty) {
+    for letter in ["A", "B", "C"] {
+        if out.get(letter).is_none_or(Vec::is_empty) {
             return Err(format!("exchange {letter} has no items"));
         }
     }
@@ -136,9 +147,27 @@ mod tests {
     #[test]
     fn a_list_with_every_exchange_is_read() {
         let items = parse(&valid()).unwrap();
-        assert_eq!(items[&'A'][0].item, "A2 task ID");
-        assert_eq!(items[&'B'][0].pointer, "/method");
-        assert_eq!(items.len(), 3);
+        assert_eq!(items["A"][0].item, "A2 task ID");
+        assert_eq!(items["B"][0].pointer, "/method");
+        // The file names no acknowledgement, and the list of it is empty.
+        assert_eq!(items.len(), 4);
+        assert!(items["ACK"].is_empty());
+    }
+
+    #[test]
+    fn the_acknowledgement_may_be_named_and_has_no_item_that_the_site_states() {
+        let mut with_ack = valid();
+        with_ack["exchanges"]["ACK"] = json!([]);
+        let items = parse(&with_ack).unwrap();
+        assert_eq!(items.len(), 4);
+        assert!(items["ACK"].is_empty());
+        // It is not required, and it is the only name beside A, B and C.
+        let mut other = valid();
+        other["exchanges"]["ACKS"] = json!([]);
+        assert_eq!(
+            parse(&other).unwrap_err(),
+            "exchanges names \"ACKS\", not A, B, C or ACK"
+        );
     }
 
     #[test]

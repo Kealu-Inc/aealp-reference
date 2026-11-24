@@ -1,0 +1,6 @@
+{
+  "base": "acknowledgement-all-statuses.json",
+  "item": "ACK5 requirement acknowledgements: basis",
+  "pointer": "/requirement_acknowledgements/1/basis",
+  "change": "removed"
+}

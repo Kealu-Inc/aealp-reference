@@ -1,0 +1,7 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/issuer/relationship",
+  "change": "replaced",
+  "verdict": "empty",
+  "item": "ACK4 issuer relationship"
+}

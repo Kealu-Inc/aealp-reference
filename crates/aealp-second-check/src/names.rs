@@ -15,6 +15,9 @@ use crate::violation::Path;
 /// The name that stands for the record as a whole.
 const RECORD_NAME: &str = "(record)";
 
+/// The letter of the acknowledgement, the one exchange for which a list may leave out its entry.
+const ACKNOWLEDGEMENT: &str = "ACK";
+
 #[derive(Debug)]
 pub struct NamesError(String);
 
@@ -43,15 +46,18 @@ impl Names {
             let parsed: Value = serde_json::from_str(document).map_err(|problem| {
                 NamesError(format!("name list {index} is not JSON: {problem}"))
             })?;
-            let entries = parsed
+            let list = parsed
                 .get("exchanges")
-                .and_then(|exchanges| exchanges.get(letter))
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
+                .and_then(|exchanges| exchanges.get(letter));
+            // The site states no item for the acknowledgement, so a list that has none for it is read as empty.
+            let entries: &[Value] = match list {
+                None if letter == ACKNOWLEDGEMENT => &[],
+                other => other.and_then(Value::as_array).ok_or_else(|| {
                     NamesError(format!(
                         "name list {index} has no list for exchange {letter}"
                     ))
-                })?;
+                })?,
+            };
             for entry in entries {
                 let (item, pointer) = read_entry(entry).ok_or_else(|| {
                     NamesError(format!(

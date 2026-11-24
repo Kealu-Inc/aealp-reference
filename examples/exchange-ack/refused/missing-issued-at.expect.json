@@ -1,0 +1,6 @@
+{
+  "base": "acknowledgement-supported.json",
+  "item": "ACK6 issued at",
+  "pointer": "/issued_at",
+  "change": "removed"
+}

@@ -367,6 +367,28 @@ fn not_refuses_a_value_that_the_inner_schema_accepts() {
 }
 
 #[test]
+fn not_of_the_empty_schema_forbids_a_member_whatever_its_value_and_is_silent_when_it_is_absent() {
+    // How the schema of the acknowledgement refuses the members that report execution: the member
+    // is listed with a schema that no value satisfies, so the record is refused where it carries one.
+    let schema = json!({"properties": {"run_id": {"not": {}}}});
+    for value in [
+        json!("x"),
+        json!(""),
+        json!(null),
+        json!(0),
+        json!([]),
+        json!({}),
+    ] {
+        assert_eq!(
+            judge(schema.clone(), json!({"run_id": value})),
+            vec![invalid("/run_id", Reason::ForbiddenValue)]
+        );
+    }
+    assert!(judge(schema.clone(), json!({})).is_empty());
+    assert!(judge(schema, json!({"other": 1})).is_empty());
+}
+
+#[test]
 fn if_applies_then_when_the_condition_holds() {
     let schema = json!({
         "if": {"required": ["kind"], "properties": {"kind": {"const": "deterministic"}}},

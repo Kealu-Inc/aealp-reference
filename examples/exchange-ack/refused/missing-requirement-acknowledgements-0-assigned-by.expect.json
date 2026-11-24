@@ -1,0 +1,6 @@
+{
+  "base": "acknowledgement-supported.json",
+  "item": "ACK5 requirement acknowledgements: assigned by",
+  "pointer": "/requirement_acknowledgements/0/assigned_by",
+  "change": "removed"
+}

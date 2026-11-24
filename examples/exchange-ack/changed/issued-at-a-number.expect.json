@@ -1,0 +1,8 @@
+{
+  "base": "acknowledgement-supported.json",
+  "pointer": "/issued_at",
+  "change": "replaced",
+  "verdict": "invalid",
+  "item": "ACK6 issued at",
+  "reason": "expected string"
+}

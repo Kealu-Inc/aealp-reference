@@ -1,0 +1,6 @@
+{
+  "base": "acknowledgement-supported.json",
+  "item": "ACK1 record ID",
+  "pointer": "/record_id",
+  "change": "removed"
+}

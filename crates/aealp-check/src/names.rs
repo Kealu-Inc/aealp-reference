@@ -6,7 +6,7 @@
 //! Both have the shape
 //!
 //! ```json
-//! {"exchanges": {"A": [{"item": "A2 task ID", "pointer": "/task_id"}], "B": [], "C": []}}
+//! {"exchanges": {"A": [{"item": "A2 task ID", "pointer": "/task_id"}], "B": [], "C": [], "ACK": []}}
 //! ```
 //!
 //! A pointer writes `0` for the index of a list entry. A pointer that an exchange names in both
@@ -28,14 +28,19 @@ const RECORD: &str = "(record)";
 /// The name of each item, by exchange and pointer.
 #[derive(Debug)]
 pub struct Names {
-    by_exchange: [BTreeMap<String, String>; 3],
+    by_exchange: [BTreeMap<String, String>; 4],
 }
 
 impl Names {
     /// Reads the two lists from their JSON text. The error is the reason, ready for `error:`.
     pub fn from_sources(site: &str, chosen: &str) -> Result<Names, String> {
         let mut names = Names {
-            by_exchange: [BTreeMap::new(), BTreeMap::new(), BTreeMap::new()],
+            by_exchange: [
+                BTreeMap::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+                BTreeMap::new(),
+            ],
         };
         for (file, text) in [
             ("checks/site-items.json", site),
@@ -63,9 +68,10 @@ impl Names {
             .and_then(Value::as_object)
             .ok_or("exchanges must be an object")?;
         for (letter, list) in exchanges {
-            let exchange = Exchange::parse(letter)
-                .filter(|_| matches!(letter.as_str(), "A" | "B" | "C"))
-                .ok_or_else(|| format!("exchanges names {letter:?}, not A, B or C"))?;
+            let exchange = Exchange::ALL
+                .into_iter()
+                .find(|exchange| exchange.letter() == letter)
+                .ok_or_else(|| format!("exchanges names {letter:?}, not A, B, C or ACK"))?;
             let list = list
                 .as_array()
                 .ok_or_else(|| format!("exchange {letter} must be a list"))?;
@@ -191,11 +197,11 @@ mod tests {
             ("{}", "exchanges must be an object"),
             (
                 r#"{"exchanges": {"D": []}}"#,
-                r#"exchanges names "D", not A, B or C"#,
+                r#"exchanges names "D", not A, B, C or ACK"#,
             ),
             (
                 r#"{"exchanges": {"a": []}}"#,
-                r#"exchanges names "a", not A, B or C"#,
+                r#"exchanges names "a", not A, B, C or ACK"#,
             ),
             (r#"{"exchanges": {"A": {}}}"#, "exchange A must be a list"),
             (
@@ -234,6 +240,28 @@ mod tests {
             Names::from_sources("{}", CHOSEN).unwrap_err(),
             "checks/site-items.json: exchanges must be an object"
         );
+    }
+
+    #[test]
+    fn the_acknowledgement_has_a_list_of_its_own() {
+        let chosen =
+            r#"{"exchanges": {"ACK": [{"item": "ACK1 record ID", "pointer": "/record_id"}]}}"#;
+        let names = Names::from_sources(SITE, chosen).unwrap();
+        assert_eq!(names.item(Exchange::Ack, "/record_id"), "ACK1 record ID");
+        // The lists of the exchanges A, B and C do not name the pointers of the acknowledgement,
+        // and the acknowledgement has none of theirs.
+        assert_eq!(names.item(Exchange::A, "/record_id"), "/record_id");
+        assert_eq!(names.item(Exchange::Ack, "/task_id"), "/task_id");
+        // Only the letters ACK name it: not a lower-case spelling, and not a longer one.
+        for letter in ["ack", "ACKS", "Ack"] {
+            let chosen = format!(r#"{{"exchanges": {{"{letter}": []}}}}"#);
+            assert_eq!(
+                Names::from_sources(SITE, &chosen).unwrap_err(),
+                format!(
+                    "checks/chosen-items.json: exchanges names \"{letter}\", not A, B, C or ACK"
+                )
+            );
+        }
     }
 
     #[test]

@@ -82,11 +82,33 @@ fn an_exchange_without_its_value_is_a_usage_error() {
 }
 
 #[test]
-fn an_exchange_that_is_not_a_b_or_c_is_a_usage_error() {
-    for value in ["d", "A", "ab", "", "exchange-a"] {
+fn an_exchange_that_is_not_a_b_c_or_ack_is_a_usage_error() {
+    for value in [
+        "d",
+        "A",
+        "ab",
+        "",
+        "exchange-a",
+        "Ack",
+        "ACK",
+        "acknowledgement",
+        "ack ",
+    ] {
         let message = message_of(&["--exchange", value, "task.json"]);
         assert!(message.contains("is not known"), "{value}: {message}");
+        assert!(
+            message.contains("use a, b, c or ack."),
+            "{value}: {message}"
+        );
     }
+}
+
+#[test]
+fn an_acknowledgement_is_named_ack_in_lower_case() {
+    assert_eq!(
+        parse_words(&["--exchange", "ack", "acknowledgement.json"]),
+        Ok(request(Exchange::Ack, "acknowledgement.json"))
+    );
 }
 
 #[test]
@@ -97,7 +119,7 @@ fn an_exchange_that_is_given_twice_is_a_usage_error() {
 
 #[test]
 fn an_option_of_the_removed_kind_is_not_known_with_any_exchange_and_in_any_place() {
-    for exchange in ["a", "b", "c"] {
+    for exchange in ["a", "b", "c", "ack"] {
         for value in ["detailed", "x", ""] {
             let words = ["--exchange", exchange, REMOVED_OPTION, value, "f.json"];
             let message = message_of(&words);

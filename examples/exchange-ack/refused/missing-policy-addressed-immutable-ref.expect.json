@@ -1,0 +1,6 @@
+{
+  "base": "acknowledgement-supported.json",
+  "item": "ACK3 policy version addressed: immutable version reference or digest",
+  "pointer": "/policy_addressed/immutable_ref",
+  "change": "removed"
+}
