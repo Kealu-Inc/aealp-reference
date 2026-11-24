@@ -130,7 +130,7 @@ The schema is `schemas/exchange-b-report.schema.json`. The report is returned wi
 
 `status` is one of `met`, `not_met`, `not_evaluated` and `unsupported`. Each entry of `requirement_statuses[]` carries `assigned_by` and `basis`. The site says every status names who assigned it and on what basis. `protocol_version` is optional in B.
 
-This report is one that the checker accepts. The checker judges a report at the detailed level, and the template meets it: each status has `assigned_by` and `basis`. Start from it and replace each value with the value of your report.
+This report is one that the checker accepts. The checker refuses a status that lacks `assigned_by` or `basis`, and each status of the template has both. Start from it and replace each value with the value of your report.
 
 ```json
 {
