@@ -44,6 +44,7 @@ fn accepted_examples_are_accepted() {
         (Exchange::B, "report-detailed.json"),
         (Exchange::C, "handoff-delegated.json"),
         (Exchange::C, "handoff-derived.json"),
+        (Exchange::C, "handoff-parent-task-only.json"),
     ] {
         let record = example(exchange, "accepted", name);
         assert_eq!(validate(exchange, &record), Ok(()), "{name}");
@@ -412,14 +413,17 @@ fn a_handoff_is_derived_or_delegated_and_names_a_parent_task_or_prior_evidence()
     let handoff = example(Exchange::C, "accepted", "handoff-delegated.json");
     assert_eq!(validate(Exchange::C, &handoff), Ok(()));
 
-    // Either reference alone is enough in A. In C the prior evidence is required and the parent
-    // task is optional.
+    // Either reference alone is enough, in A and in C.
     for item in ["/lineage/parent_task_ref", "/lineage/prior_evidence_refs"] {
         let record = without(handoff.clone(), item);
-        assert_eq!(validate(Exchange::A, &record), Ok(()), "A, without {item}");
+        for exchange in [Exchange::A, Exchange::C] {
+            assert_eq!(
+                validate(exchange, &record),
+                Ok(()),
+                "{exchange:?}, without {item}"
+            );
+        }
     }
-    let without_parent = without(handoff.clone(), "/lineage/parent_task_ref");
-    assert_eq!(validate(Exchange::C, &without_parent), Ok(()));
     let derived = example(Exchange::C, "accepted", "handoff-derived.json");
     assert_eq!(
         derived["lineage"],
@@ -427,28 +431,13 @@ fn a_handoff_is_derived_or_delegated_and_names_a_parent_task_or_prior_evidence()
     );
     assert_eq!(validate(Exchange::C, &derived), Ok(()));
 
-    // A lineage with the parent task only is refused in C, for the prior evidence, and is the
-    // refused example of that item.
-    let parent_only = without(handoff.clone(), "/lineage/prior_evidence_refs");
+    // A lineage with the parent task only is accepted in C, and is the accepted example of it.
+    let parent_only = example(Exchange::C, "accepted", "handoff-parent-task-only.json");
     assert_eq!(
         parent_only["lineage"],
         json!({"parent_task_ref": "task-0001"})
     );
-    assert_eq!(
-        pointers(Exchange::C, &parent_only),
-        vec![(
-            "/lineage/prior_evidence_refs".to_owned(),
-            ViolationKind::Missing
-        )]
-    );
-    assert_eq!(
-        example(
-            Exchange::C,
-            "refused",
-            "missing-lineage-prior-evidence-refs.json"
-        ),
-        parent_only
-    );
+    assert_eq!(validate(Exchange::C, &parent_only), Ok(()));
     // The prior evidence that is there is held to the rules of A: at least one entry, and
     // identifiers without whitespace.
     let mut no_entries = handoff.clone();
@@ -470,8 +459,7 @@ fn a_handoff_is_derived_or_delegated_and_names_a_parent_task_or_prior_evidence()
         )]
     );
 
-    // Neither is refused: the lineage is removed, or empty. An empty lineage lacks the prior
-    // evidence too, and is one violation, for the lineage.
+    // Neither is refused: the lineage is removed, or empty. Each is one violation, for the lineage.
     let removed = without(handoff.clone(), "/lineage");
     assert_eq!(
         pointers(Exchange::C, &removed),
@@ -642,6 +630,26 @@ fn a_wrong_protocol_version_is_refused() {
 
 #[test]
 fn a_member_of_an_object_that_is_missing_as_a_whole_is_not_a_line_of_its_own() {
+    // No schema of this repository has a required member inside an object that can be missing as a
+    // whole, so the rule is measured with a schema of C that requires the prior evidence in the
+    // lineage, as an earlier schema of C did.
+    let schemas = repo().join("schemas");
+    let read = |exchange: Exchange| {
+        std::fs::read_to_string(schemas.join(exchange.schema_file())).expect("schema")
+    };
+    let mut c: Value = serde_json::from_str(&read(Exchange::C)).expect("schema of C");
+    c["properties"]["lineage"]["required"] = json!(["prior_evidence_refs"]);
+    let checker = Checker::from_sources(&read(Exchange::A), &read(Exchange::B), &c.to_string())
+        .expect("schemas compile");
+    let pointers = |record: &Value| -> Vec<(String, ViolationKind)> {
+        checker
+            .validate(Exchange::C, record)
+            .expect_err("refused")
+            .into_iter()
+            .map(|v| (v.pointer, v.kind))
+            .collect()
+    };
+
     let handoff = example(Exchange::C, "accepted", "handoff-delegated.json");
     // An empty lineage lacks both references and the prior evidence: one line, for the lineage.
     // What else is wrong with the record is still reported.
@@ -649,7 +657,7 @@ fn a_member_of_an_object_that_is_missing_as_a_whole_is_not_a_line_of_its_own() {
     record["lineage"] = json!({});
     record["task_id"] = json!("task 3");
     assert_eq!(
-        pointers(Exchange::C, &record),
+        pointers(&record),
         vec![
             ("/lineage".to_owned(), ViolationKind::Missing),
             ("/task_id".to_owned(), ViolationKind::Invalid),
@@ -660,7 +668,7 @@ fn a_member_of_an_object_that_is_missing_as_a_whole_is_not_a_line_of_its_own() {
     let mut record = handoff;
     record["lineage"] = json!({"parent_task_ref": "task 1"});
     assert_eq!(
-        pointers(Exchange::C, &record),
+        pointers(&record),
         vec![
             (
                 "/lineage/parent_task_ref".to_owned(),

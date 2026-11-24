@@ -52,7 +52,7 @@
       {"item": "A7 expected evidence: requirement IDs", "pointer": "/expected_evidence/0/requirement_ids"},
       {"item": "A7 expected evidence: one requirement ID", "pointer": "/expected_evidence/0/requirement_ids/0"},
       {"item": "A8 parent-task or prior-evidence references: parent task reference", "pointer": "/lineage/parent_task_ref"},
-      {"item": "A8 parent-task or prior-evidence references: prior evidence references", "pointer": "/lineage/prior_evidence_refs", "required": true},
+      {"item": "A8 parent-task or prior-evidence references: prior evidence references", "pointer": "/lineage/prior_evidence_refs"},
       {"item": "A8 parent-task or prior-evidence references: one prior evidence reference", "pointer": "/lineage/prior_evidence_refs/0"},
       {"item": "C derivation: a handoff is derived or delegated work", "pointer": "/derivation", "required": true},
       {"item": "C origin of an inherited requirement", "pointer": "/requirements/0/origin", "required": true},

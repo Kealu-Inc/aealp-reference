@@ -165,9 +165,8 @@ fn a_handoff_without_references_to_its_parent_or_without_an_origin_is_refused() 
         refusal(&output),
         ["refused: missing C derivation: a handoff is derived or delegated work"]
     );
-    // The prior evidence is required and the parent task is not: a lineage that holds the prior
-    // evidence only is accepted, and one that holds the parent task only is refused for the prior
-    // evidence.
+    // Either reference alone is enough: a lineage that holds the prior evidence only is accepted,
+    // and so is one that holds the parent task only.
     let mut record = read_json(&example("c", "accepted", "handoff-delegated.json"));
     let mut evidence_only = record.clone();
     evidence_only["lineage"]
@@ -182,15 +181,15 @@ fn a_handoff_without_references_to_its_parent_or_without_an_origin_is_refused() 
         .as_object_mut()
         .unwrap()
         .remove("prior_evidence_refs");
-    let missing_evidence = [
-        "refused: missing A8 parent-task or prior-evidence references: prior evidence references",
-    ];
-    assert_eq!(refusal(&check_record("c", &parent_only)), missing_evidence);
+    let output = check_record("c", &parent_only);
+    assert_eq!(stdout(&output), "accepted\n");
+    assert_eq!(code(&output), 0);
     let output = check(
         "c",
-        &example("c", "refused", "missing-lineage-prior-evidence-refs.json"),
+        &example("c", "accepted", "handoff-parent-task-only.json"),
     );
-    assert_eq!(refusal(&output), missing_evidence);
+    assert_eq!(stdout(&output), "accepted\n");
+    assert_eq!(code(&output), 0);
     // A task of exchange A takes the parent task alone.
     assert_eq!(stdout(&check_record("a", &parent_only)), "accepted\n");
     // Neither reference is one line, for the lineage as a whole.

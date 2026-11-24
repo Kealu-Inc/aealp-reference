@@ -353,23 +353,23 @@ fn a_copy_of_another_refusal_case_with_an_expect_file_that_claims_another_item_f
 
 #[test]
 fn the_forged_fixture_fails_for_a_handoff_too() {
-    // The case that removes the whole lineage stands in for the one that removes its prior
-    // evidence. The case has no /lineage, so the prior evidence cannot be put back into it.
+    // The case that removes the whole origin of a requirement stands in for the one that removes
+    // its policy. The case has no origin, so the policy cannot be put back into it.
     let dir = scratch();
     forge_case(
         dir.path(),
         "exchange-c",
-        "missing-lineage-prior-evidence-refs",
-        "missing-lineage",
-        json!({"item": "A8 parent-task or prior-evidence references"}),
+        "missing-requirements-0-origin-policy-id",
+        "missing-requirements-0-origin",
+        json!({"item": "C origin of an inherited requirement"}),
     );
     let report = run_real(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));
     assert_eq!(
         failures(&report),
         [
-            "D3 fails: refused case examples/exchange-c/refused/missing-lineage-prior-evidence-refs.json does not hold with examples/exchange-c/refused/missing-lineage-prior-evidence-refs.expect.json: cannot restore /lineage/prior_evidence_refs from the base: the refused example has no /lineage",
-            "D3 fails: no refusal case for /lineage/prior_evidence_refs (A8 parent-task or prior-evidence references: prior evidence references) in exchange C",
+            "D3 fails: refused case examples/exchange-c/refused/missing-requirements-0-origin-policy-id.json does not hold with examples/exchange-c/refused/missing-requirements-0-origin-policy-id.expect.json: cannot restore /requirements/0/origin/policy_id from the base: the refused example has no /requirements/0/origin",
+            "D3 fails: no refusal case for /requirements/0/origin/policy_id (C origin of an inherited requirement: policy) in exchange C",
         ],
         "{}",
         text(&report)
