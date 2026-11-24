@@ -2,7 +2,7 @@
 
 This document covers how to build and test the workspace, which Rust version it needs and what the tests do.
 
-For what the programs under `checks/` do, see [checks.md](checks.md). For the checker, see [checker.md](checker.md). For the installer, see [installer.md](installer.md). The overview is in [README.md](../README.md).
+For what the programs under `checks/` do, see [checks.md](checks.md), and for D6 see [trials.md](trials.md). For the checker, see [checker.md](checker.md). For the installer, see [installer.md](installer.md). The overview is in [README.md](../README.md).
 
 ## The workspace
 
@@ -13,7 +13,7 @@ All code is Rust. `install.sh` and the executables under `checks/` are shell lau
 | `crates/aealp-check` | Library and binary | The checker. |
 | `crates/aealp-second-check` | Binary | A second checker, written apart from the first. It is outside the workspace and has its own `Cargo.lock`. |
 | `crates/aealp-install` | Library and binary | The installer of the skill. |
-| `crates/aealp-checks` | Library and binaries | The code that the checks share, and one binary for each check (`d2`, `d3`, `d4`, `d5` and `d6-install`) and for `pins`. |
+| `crates/aealp-checks` | Library and binaries | The code that the checks share, and one binary for each check (`d2`, `d3`, `d4`, `d5`, `d6` and `d6-install`) and for `pins`. |
 
 The root manifest lists `crates/aealp-check`, `crates/aealp-checks` and `crates/aealp-install` as the members of the workspace, and excludes `crates/aealp-second-check`. The manifest of the second crate holds an empty `[workspace]` table of its own, and gives the package fields that the other crates take from the workspace (`version`, `edition`, `rust-version`, `license` and `publish`) as values. [checks.md](checks.md#the-second-program-over-every-case) says what `checks/d5` does when the directory of the second crate is gone or broken.
 
@@ -90,13 +90,14 @@ The test that stops a run with a directory that the user cannot write is `the_li
 - The tests of `d3` and `d4` use stand-ins for the command line that print what a broken checker would.
 - The tests of `d5` use scratch copies that hold a stand-in for the second program. The stand-in is a small Rust package of its own. It starts the checker and passes the output through. Each test changes the stand-in or its files in one way. All tests of `d5` and of its launcher share one stand-in: `crates/aealp-checks/tests/second_stand_in/mod.rs`.
 - `d2_cli.rs` runs the program `d2` with each form of its arguments. `arguments.rs` checks that each program that takes arguments prints `unmeasured:` and exits 2 for an argument that is not valid UTF-8, and does not panic.
+- `d6_trials.rs` runs the program `d6` with a stand-in for `claude`, a shell script that answers `auth status` and writes a task or none, so the tests of D6 never start `claude`. `d6_prompts.rs` checks that no prompt in `trials/prompts/` holds the name of a field or an item of the records.
 - `d6_install.rs` runs the installer check on this repository, through the real `install.sh`, with a `HOME` that must be as it was afterwards. It also runs it on scratch repositories whose `install.sh` is a stand-in that carries one fault each.
 
-**Launchers.** `launcher.rs` tests `checks/d2`, `launcher_d3.rs` tests `checks/d3`, `launcher_d4.rs` tests `checks/d4`, `launcher_d5.rs` tests `checks/d5`, and `install_launcher.rs` tests `install.sh`.
+**Launchers.** `launcher.rs` tests `checks/d2`, `launcher_d3.rs` tests `checks/d3`, `launcher_d4.rs` tests `checks/d4`, `launcher_d5.rs` tests `checks/d5`, `launcher_d6.rs` tests `checks/d6`, and `install_launcher.rs` tests `install.sh`.
 
 - They start `cargo` in scratch copies of the workspace.
 - For the cases that need no build, they run the launcher with a `cargo` of their own first in the `PATH`.
-- The tests of the four check launchers run them under `sh`, `dash`, `bash` and `zsh`, with `-e` set and without, where the system has the shell, and with a `PATH` that holds no `dirname`. A shell that is missing is skipped, and the test prints that it was. A test fails when `sh` did not run.
+- The tests of the five check launchers, `checks/d2` to `checks/d6`, run them under `sh`, `dash`, `bash` and `zsh`, with `-e` set and without, where the system has the shell, and with a `PATH` that holds no `dirname`. A shell that is missing is skipped, and the test prints that it was. A test fails when `sh` did not run.
 - `crates/aealp-checks/tests/launcher_support/mod.rs` holds a lock. `cargo build` replaces the file of a program under `target/` each time it runs, so a launcher that starts a program while another launcher builds it can print `cannot run the checker`. The launcher tests of `checks/d3`, `checks/d4` and `checks/d5` hold the lock while a launcher runs with the real `cargo`. The tests of the programs `d3`, `d4` and `d5` hold a lock for the same reason. So no test starts a program while another builds it.
 - A test that reads a launcher and not the build gives it a copy of the checker that no build replaces.
 - The tests of `install.sh` run it one at a time. Two runs at once can end each other, because `cargo run` links its binary again at the start of a run.
