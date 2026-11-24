@@ -177,7 +177,7 @@ fn the_item_tables_and_the_limits_are_kept() {
     for row in [
         "| 2 Task ID and intended outcome | `task_id`, `intended_outcome` |",
         "| 4 Recipient and delegated scope | `recipient.party_id`, `delegated_scope.may_change`, optional `delegated_scope.description` |",
-        "| 5 Status for each requirement | `requirement_statuses[]`, each with `requirement_id` and `status` |",
+        "| 5 Status for each requirement | `requirement_statuses[]`, each with `requirement_id`, `status`, `assigned_by` and `basis` |",
     ] {
         assert!(text.contains(row), "{row}");
     }
