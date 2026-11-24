@@ -147,9 +147,14 @@ fn the_refusal_lines_that_the_skill_quotes_are_the_lines_that_the_checker_prints
 #[test]
 fn a_handoff_whose_lineage_holds_either_reference_is_accepted_as_the_skill_says() {
     let text = skill();
-    assert!(text.contains(
-        "`lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` or both."
-    ));
+    // The sentence also stands in the section on exchange A, so the bullet is read in the section
+    // on exchange C: deleting it there, or writing the old rule there, fails this test.
+    assert!(
+        section(&text, "## Exchange C: a handoff").contains(
+            "\n- `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` or both.\n"
+        ),
+        "the bullet of exchange C does not say that the lineage takes either reference or both"
+    );
     for file in [
         "examples/exchange-c/accepted/handoff-parent-task-only.json",
         "examples/exchange-c/accepted/handoff-derived.json",
