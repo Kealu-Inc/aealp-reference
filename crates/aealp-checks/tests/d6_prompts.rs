@@ -191,15 +191,15 @@ fn a_prompt_does_not_mention_the_checker() {
 fn the_lists_of_names_are_read_and_are_not_empty() {
     let fields = field_names();
     let items = item_names();
-    // 54 property names of the schemas, and the tokens of the pointers add none that is new.
-    assert!(fields.len() >= 54, "{} field names", fields.len());
+    // 53 property names of the schemas, and the tokens of the pointers add none that is new.
+    assert!(fields.len() >= 53, "{} field names", fields.len());
     for name in [
         "task_id",
         "may_change",
         "policy",
         "requirements",
         "party_id",
-        "followed",
+        "assigned_by",
     ] {
         assert!(fields.iter().any(|f| f == name), "no field {name}");
     }
