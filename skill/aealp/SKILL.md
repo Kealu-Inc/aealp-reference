@@ -309,7 +309,7 @@ When you hand work on:
 - Set `delegated_scope.may_change` to what the child may change, and name nothing that the parent's `may_change` does not name.
 - Set `lineage.parent_task_ref` to the parent task and `lineage.prior_evidence_refs[]` to the evidence you pass on. The checker needs at least one of the two.
 
-The checker sees one record. It does not compare the child's record with the parent's. The agent and its reviewer have to establish that the child keeps the parent obligations and holds no more authority than the parent.
+The checker sees one record. It does not compare the child's record with the parent's. The agent and whoever checks the work have to establish that the child keeps the parent obligations and holds no more authority than the parent.
 
 ## Write and check a record
 

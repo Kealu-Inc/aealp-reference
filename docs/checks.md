@@ -1,8 +1,8 @@
 # The checks
 
-This repository holds itself to its examples with five programs. This document says what each one passes on, what it prints, what its exit statuses mean and what it does not check. It also describes the examples the programs read.
+This repository holds itself to its examples with five checks, D2 to D6. This document says what D2 to D5 and the installer steps of D6 pass on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
 
-The programs are in the crate `crates/aealp-checks`. Four of them have a shell launcher under `checks/`. The fifth, the installer check, has none.
+The programs are in the crate `crates/aealp-checks`. Each check has a shell launcher under `checks/`, from `d2` to `d6`. The installer steps of D6 also run alone, as the program `d6-install`, which has no launcher.
 
 | Run | What it checks |
 | --- | --- |
@@ -10,15 +10,16 @@ The programs are in the crate `crates/aealp-checks`. Four of them have a shell l
 | `checks/d3` | The command line of the checker, over the cases of exchanges A and C. |
 | `checks/d4` | The command line of the checker, over the cases of exchange B. |
 | `checks/d5` | A second program, over every case. |
+| `checks/d6` | The four installer steps, and then the trials. [trials.md](trials.md) describes it. |
 | `cargo run -q -p aealp-checks --bin d6-install` | `install.sh`, in four steps. |
 
-The value constraints are checked by a sixth program, `pins`. [checker.md](checker.md#value-constraints) describes it.
+The value constraints are checked by another program, `pins`. [checker.md](checker.md#value-constraints) describes it.
 
-On the repository as it stands, the four launchers print these pass lines:
+On the repository as it stands, the launchers of D2 to D5 print these pass lines:
 
 ```
-D2 passes: A 3 accepted 46 refused, B 3 accepted 39 refused, C 3 accepted 54 refused; control 139 of 139 accepted with the item restored
-D3 passes: tasks 88 cases (4 accepted, 84 refused), handoffs 67 cases (3 accepted, 64 refused), every required item of A and C has a refusal case, 0 mismatches
+D2 passes: A 3 accepted 46 refused, B 3 accepted 39 refused, C 4 accepted 53 refused; control 138 of 138 accepted with the item restored
+D3 passes: tasks 88 cases (4 accepted, 84 refused), handoffs 67 cases (4 accepted, 63 refused), every required item of A and C has a refusal case, 0 mismatches
 D4 passes: reports 84 cases (6 accepted, 78 refused), every required item of B has a refusal case, bare followed refused, 0 mismatches
 D5 passes: 239 cases (tasks 88, handoffs 67, reports 84), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes
 ```
@@ -59,7 +60,7 @@ The launcher of `checks/d2` maps cargo's exit status like this:
 | 0 or 1 | No verdict line, as when cargo fails before the program runs (a toolchain that is not installed) or does nothing | Prints `unmeasured: cargo exited <n> without a D2 verdict line`. Exit 2. |
 | Any other | Anything | Prints `unmeasured: cargo exited <n>`. Exit 2. |
 
-The launchers of `checks/d3`, `checks/d4` and `checks/d5` apply the same rules to the lines that begin `D3 passes:`, `D4 passes:` and `D5 passes:` and to the matching `fails:` lines.
+The launchers of `checks/d3`, `checks/d4`, `checks/d5` and `checks/d6` apply the same rules to the lines that begin `D3 passes:`, `D4 passes:`, `D5 passes:` and `D6 passes:` and to the matching `fails:` lines.
 
 A launcher also does these things:
 
@@ -174,9 +175,9 @@ Exchange C:
 
 - `handoff-delegated.json` is delegated. Its `lineage` holds both references, and every `origin` is complete.
 - `handoff-derived.json` is derived. Its `lineage` holds prior evidence only, and one `origin` names the policy and its version and nothing else.
+- `handoff-parent-task-only.json` is delegated. Its `lineage` holds the parent task only.
 - `handoff-three-entries.json` is delegated, with three requirements and three entries of expected evidence. Each requirement has a complete `origin` and a deterministic `enforcement` with its control.
-- All three carry prior evidence, which C requires, and the checker accepts a handoff whose `lineage` holds prior evidence only.
-- The refused example `missing-lineage-prior-evidence-refs.json` is `handoff-delegated.json` with `lineage.prior_evidence_refs` removed. Its `lineage` holds the parent task only. It is refused for the item `A8 parent-task or prior-evidence references: prior evidence references`.
+- The checker accepts all four, because the `lineage` of a handoff needs a parent-task reference, at least one prior-evidence reference, or both. The refused examples `missing-lineage.json` and `empty-lineage.json` have a `lineage` that holds neither. Each is refused for the item `A8 parent-task or prior-evidence references`.
 
 Each accepted example of A and C names, in `expected_evidence[].requirement_ids`, only requirement IDs of its own record.
 

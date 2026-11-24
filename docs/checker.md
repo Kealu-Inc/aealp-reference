@@ -113,18 +113,15 @@ These lines check that the task states what the recipient may change. They do no
 
 ### Lineage of a handoff
 
-A handoff that holds neither a parent-task reference nor prior-evidence references is `refused: missing A8 parent-task or prior-evidence references`. Its `lineage` is absent, or it is an object that holds neither reference. The `lineage` then also lacks the prior evidence, and that is not a second line: the one line is for the lineage. It names the site's item, and the site's item does not say which of the two references is required.
+The `lineage` of a handoff carries a parent-task reference, at least one prior-evidence reference, or both, as the `lineage` of a task does. A handoff whose `lineage` holds one of the two is accepted.
 
-The schema of C requires the prior evidence. So a handoff that holds only a parent-task reference is refused for the prior evidence:
-
-```
-refused: missing A8 parent-task or prior-evidence references: prior evidence references
-```
+A handoff that holds neither is `refused: missing A8 parent-task or prior-evidence references`. Its `lineage` is absent, or it is an object that holds neither reference. The one line is for the lineage. It names the site's item, and the site's item does not say which of the two references is required.
 
 Two more lines for handoffs:
 
 - A requirement without an origin is `refused: missing C origin of an inherited requirement`.
-- A parent-task reference or a list of prior-evidence references that is present and wrong is `invalid`, under the name of that field.
+- A parent-task reference or a prior-evidence reference that is present and not a string is `invalid`, under the name of that field: `refused: invalid A8 parent-task or prior-evidence references: parent task reference: expected string`.
+- A list of prior-evidence references that is empty is `refused: missing A8 parent-task or prior-evidence references: prior evidence references (empty)`, and a blank entry in it is `refused: missing A8 parent-task or prior-evidence references: one prior evidence reference (empty)`. Both hold when the `lineage` also has a parent-task reference.
 
 ## The library
 
@@ -153,8 +150,8 @@ How the list of violations is built:
 
 - Violations come in the order of their pointers.
 - Where two violations of one item rank alike, the one that is kept is the first by reason and then by message. The result does not depend on the order in which the schema validator finds them.
-- A member that is missing from an object that is itself reported missing is not returned and is not printed on a line of its own. A handoff whose `lineage` is `{}` lacks both references and the prior evidence, and its one line is for the lineage.
-- The rule compares pointers and does not read the schema. With the present schemas it removes only `/lineage/prior_evidence_refs` of a handoff whose `lineage` is `{}`. A schema that put a group of alternative required members beside an independent required member of the same object would lose the line of that member too.
+- A member that is missing from an object that is itself reported missing is not returned and is not printed on a line of its own.
+- The rule compares pointers and does not read the schema. No record under `examples/` meets it with the schemas of this repository. `a_member_of_an_object_that_is_missing_as_a_whole_is_not_a_line_of_its_own` in `crates/aealp-check/tests/validate.rs` measures it with a schema of C that requires the prior evidence in the lineage. A schema that put a group of alternative required members beside an independent required member of the same object would lose the line of that member too.
 
 ## Value constraints
 

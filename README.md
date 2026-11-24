@@ -52,7 +52,7 @@ The checker refuses a record that leaves out an item the protocol requires, and 
 
 - A task names its policy with a version reference, states each requirement on its own, says what the recipient may change and says what evidence it expects.
 - A report lists its statuses, each `met`, `not_met`, `not_evaluated` or `unsupported`, with who assigned it and on what basis. It names the artifacts it read and wrote, the method, the timestamps and the exceptions and limitations. "Followed" alone is refused.
-- A handoff carries the policy of the child task, the prior evidence and the origin of each obligation it passes on.
+- A handoff carries the policy of the child task, a reference to the parent task or to prior evidence, and the origin of each obligation it passes on.
 
 ## The records
 
@@ -118,8 +118,7 @@ This repository's reading:
 | Reading | Field |
 | --- | --- |
 | A handoff passes work on, so it is derived or delegated work | `derivation` is required and is `derived` or `delegated`. |
-| Item 8 of the Policy Package applies to every handoff | `lineage` is required. |
-| A handoff carries prior evidence. The site describes a handoff as passing the applicable policy, prior evidence and a bounded task, so a record of C without prior evidence is not a handoff in this repository's reading, and a parent-task reference does not stand in for it | `lineage.prior_evidence_refs[]` is required, with at least one entry. `lineage.parent_task_ref` is optional, as in A. The site's item 8 reads "parent-task or prior-evidence references", and A takes either. |
+| Item 8 of the Policy Package applies to every handoff | `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` (at least one entry) or both, as in A. The site's item 8 reads "parent-task or prior-evidence references". |
 | Each obligation has its origin, and the origin is the policy it comes from and the version of that policy | `requirements[].origin` is required on every requirement, and `requirements[].origin.policy_id` and `requirements[].origin.immutable_ref` are required in it. The written text says "each with its origin" and no more. The site's diagram writes "origin: POLICY-01 v1", and the site labels its diagrams illustrative. `origin.task_id` and `origin.requirement_id` are optional: the task that stated the requirement and its ID there. |
 
 ## Check a record
@@ -170,7 +169,6 @@ aealp.org lists the minimum information of each exchange and gives no schema. Wh
 | --- | --- |
 | Every field name | The site gives no schema. |
 | `derivation` (optional in A; required in C, as `derived` or `delegated`) | The site states item 8 as conditional on the work being derived or delegated. A record needs a way to say which it is. In A it may be left out, so that an original task needs nothing beside the minimum information. |
-| `lineage.prior_evidence_refs` required in C (A takes either reference) | The site's item 8 reads "parent-task or prior-evidence references". The site describes a handoff as passing the applicable policy, prior evidence and a bounded task, so a record of C without prior evidence is not a handoff in this repository's reading. `lineage.parent_task_ref` stays optional in C, as in A. |
 | `delegated_scope.may_change` | A task says what the agent may change, so that the recipient has a limit to stay within. The site's item 4 says "delegated scope" and no more. |
 | `policy_authority.capacity` as `owner` or `authorized_delegator` | Item 3 reads "Policy owner or authorized delegator". A record says which of the two the party is. |
 | The names `started_at`, `completed_at` and `issued_at` | Item 7 reads "Timestamps" and names none. These say when the work began and ended and when the record was issued. |
@@ -199,7 +197,8 @@ crates/aealp-check/           the checker: a library and a command
 crates/aealp-second-check/    the second checker, written apart from the first; outside the workspace, with its own Cargo.lock
 crates/aealp-install/         the installer of the skill
 crates/aealp-checks/          the programs that check this repository against its examples
-checks/                       launchers for those programs, and their data files
+checks/                       launchers for the checks D2 to D6, and their data files
+trials/prompts/               the three prompts that D6 gives an agent
 skill/aealp/                  the agent skill
 install.sh                    the launcher of the installer
 docs/                         reference documentation
@@ -214,7 +213,7 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-[docs/checks.md](docs/checks.md) describes the programs that hold the repository to its examples, and [docs/development.md](docs/development.md) describes the build and the tests.
+[docs/checks.md](docs/checks.md) describes the programs that hold the repository to its examples, [docs/trials.md](docs/trials.md) describes D6, the check that starts agent sessions, and [docs/development.md](docs/development.md) describes the build and the tests.
 
 ## Licence
 
