@@ -394,6 +394,7 @@ fn cases_are_read_from_the_three_directories_of_each_exchange() {
             .count()
     };
     assert_eq!(in_dir("a", "accepted"), 3);
+    assert_eq!(in_dir("c", "accepted"), 4);
     assert_eq!(in_dir("a", "refused"), 46);
     assert_eq!(in_dir("b", "refused"), 39);
     assert_eq!(in_dir("c", "refused"), 53);
