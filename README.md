@@ -8,9 +8,9 @@ The checker looks at what a record says. It takes no position on how the work wa
 
 ## What is in the repository
 
-- **Record formats.** One JSON Schema for each of the three exchanges, in `schemas/`.
+- **Record formats.** One JSON Schema for each of the three exchanges (A, a task; B, a report; C, a handoff), in `schemas/`.
 - **A checker.** `aealp-check` reads one record. It prints `accepted`, or one line for each item the protocol requires that the record leaves out.
-- **A second checker, written apart from the first.** It gives the same verdict as the first on all 239 examples.
+- **An independent second checker.** It has its own code and its own `Cargo.lock`, and it gives the same verdict as the first on all 239 examples.
 - **A skill for agents** such as Claude Code and Cursor, with an installer. It names the fields of each record and the command that checks one.
 - **Examples.** Records that are accepted, records that are refused, and, for each item the protocol requires, a record that lacks exactly that item.
 
@@ -40,11 +40,11 @@ The names in the refusals come from aealp.org. `A2` is item 2 of exchange A, the
 
 ## The three exchanges
 
-AEALP describes three exchanges. The reference checks one record of each.
+AEALP describes three exchanges. The reference checks one record of each. The section numbers below are those of aealp.org.
 
 - **A, a task with its Policy Package** (section 05 of aealp.org). The task says which policy applies and in which version, which requirements are individually identified, what the recipient may change and what evidence is expected back.
 - **B, the work product with its Evidence Record** (section 06). The report says what was done against each requirement, who assigned each status and on what basis, how the work was performed, and which exceptions and limitations apply. aealp.org says the executing agent "records limitations, failed checks and unsupported requirements rather than reducing the result to a generic success message".
-- **C, a handoff** (sections 04 and 08). When work moves to another agent, the relevant policy and evidence travel with it, and each inherited obligation carries its origin.
+- **C, a handoff** (sections 04 and 08). When work moves to another agent, the relevant policy and evidence travel with it. The task that passes work on is the parent task, and the task it creates for the next agent is the child task. Each requirement that the child inherits from the parent carries its origin: the policy it comes from and the version of that policy.
 
 ## What the checker refuses
 
@@ -52,7 +52,7 @@ The checker refuses a record that leaves out an item the protocol requires, and 
 
 - A task names its policy with a version reference, states each requirement on its own, says what the recipient may change and says what evidence it expects.
 - A report lists its statuses, each `met`, `not_met`, `not_evaluated` or `unsupported`, with who assigned it and on what basis. It names the artifacts it read and wrote, the method, the timestamps and the exceptions and limitations. "Followed" alone is refused.
-- A handoff carries the policy of the child task, a reference to the parent task or to prior evidence, and the origin of each obligation it passes on.
+- A handoff carries the policy of the child task, a reference to the parent task or to prior evidence, and the origin of each requirement it passes on.
 
 ## The records
 
@@ -75,7 +75,7 @@ Schema: `schemas/exchange-a-task.schema.json`. Site: section 05.
 
 Section 05 says each requirement identifies its task or artifact scope, whether it is mandatory, the instruction or policy reference, and the expected verification or evidence. The schema carries each as a field and checks that it is present and, for a text, not blank.
 
-`enforcement` is optional on a requirement: `{"kind": "narrative" | "deterministic", "control": text}`. When `kind` is `deterministic`, `control` is required. Section 05 says an obligation that needs deterministic enforcement must identify the implementing control, or be escalated as unsupported. The schema models the first half: it checks that a control is named, not that it exists. "Escalated as unsupported" is carried by the status `unsupported` in exchange B and is not checked across records.
+`enforcement` is optional on a requirement: `{"kind": "narrative" | "deterministic", "control": text}`. A `narrative` enforcement says in words how the requirement is met. A `deterministic` one says that a control enforces it, and `control` is required and names that control. Section 05 says an obligation that needs deterministic enforcement must identify the implementing control, or be escalated as unsupported. The schema models the first half: it checks that a control is named, not that it exists. "Escalated as unsupported" is carried by the status `unsupported` in exchange B and is not checked across records.
 
 The schemas check that an immutable reference is present and non-blank. They do not check that it is immutable: a label such as `latest` is accepted. This holds for `policy.immutable_ref` in A, `policy_addressed.immutable_ref` in B and `requirements[].origin.immutable_ref` in C.
 
@@ -194,7 +194,7 @@ examples/<exchange>/accepted/ records the checker accepts
 examples/<exchange>/refused/  records the checker refuses, one for each required item
 examples/<exchange>/changed/  accepted records with one item replaced or added
 crates/aealp-check/           the checker: a library and a command
-crates/aealp-second-check/    the second checker, written apart from the first; outside the workspace, with its own Cargo.lock
+crates/aealp-second-check/    the second checker, independent of the first; outside the workspace, with its own Cargo.lock
 crates/aealp-install/         the installer of the skill
 crates/aealp-checks/          the programs that check this repository against its examples
 checks/                       launchers for the checks D2 to D6, and their data files
@@ -205,6 +205,8 @@ docs/                         reference documentation
 ```
 
 `<exchange>` is `exchange-a`, `exchange-b` or `exchange-c`. All code is Rust. `install.sh` and the executables under `checks/` are shell launchers that start Rust programs.
+
+The repository holds itself to its examples with five checks, D2 to D6, each started by a launcher under `checks/`. D2 runs the checker library over the accepted and refused examples of all three exchanges. D3 and D4 run the command of the checker over the cases of exchanges A and C, and of exchange B. D5 runs the second checker over every case and compares the verdicts. D6 installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker.
 
 ## Build and test
 
