@@ -189,33 +189,40 @@ fn a_check_that_a_signal_ends_is_unmeasured() {
     write_check(
         dir.path(),
         "d5",
-        "#!/bin/sh\necho d5 >> ran.log\nkill -KILL $$\n",
+        "#!/bin/sh\necho d5 >> ran.log\necho first line of d5\nkill -KILL $$\n",
     );
     let report = run(dir.path());
     assert_eq!(report.exit_code, 2, "{:?}", report.lines);
     assert_eq!(
-        report.lines[report.lines.len() - 2..],
-        ["d6 not run", "unmeasured: checks/d5 was ended by a signal"]
+        report.lines[report.lines.len() - 4..],
+        [
+            "d5 | first line of d5",
+            "d5 no status",
+            "d6 not run",
+            "unmeasured: checks/d5 was ended by a signal"
+        ]
     );
     assert_eq!(ran(dir.path()), ["d3", "d4", "d5"]);
 }
 
 #[test]
 fn a_launcher_that_is_missing_or_cannot_be_started_is_unmeasured_before_any_check_runs() {
-    let dir = scratch();
-    fs::remove_file(dir.path().join("checks/d5")).unwrap();
-    let report = run(dir.path());
-    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
-    assert_eq!(
-        report.lines[..4],
-        ["d3 not run", "d4 not run", "d5 not run", "d6 not run"]
-    );
-    assert!(
-        report.lines[4].starts_with("unmeasured: cannot read checks/d5: "),
-        "{:?}",
-        report.lines
-    );
-    assert_eq!(ran(dir.path()), Vec::<String>::new());
+    for name in CHECKS {
+        let dir = scratch();
+        fs::remove_file(dir.path().join("checks").join(name)).unwrap();
+        let report = run(dir.path());
+        assert_eq!(report.exit_code, 2, "{name}: {:?}", report.lines);
+        assert_eq!(
+            report.lines[..4],
+            ["d3 not run", "d4 not run", "d5 not run", "d6 not run"]
+        );
+        assert!(
+            report.lines[4].starts_with(&format!("unmeasured: cannot read checks/{name}: ")),
+            "{name}: {:?}",
+            report.lines
+        );
+        assert_eq!(ran(dir.path()), Vec::<String>::new(), "{name}");
+    }
 
     let dir = scratch();
     fs::set_permissions(
@@ -260,8 +267,8 @@ fn a_launcher_that_the_system_cannot_start_is_unmeasured_and_names_the_check() {
         report.lines
     );
     assert_eq!(
-        report.lines[report.lines.len() - 3..][..2],
-        ["d5 not run", "d6 not run"]
+        report.lines[report.lines.len() - 4..][..3],
+        ["d4 no status", "d5 not run", "d6 not run"]
     );
     assert_eq!(ran(dir.path()), ["d3"]);
 }
@@ -344,11 +351,13 @@ fn a_check_runs_in_the_root_with_its_standard_input_closed() {
         "d4",
         "#!/bin/sh\npwd -P > cwd.txt\ncat\necho \"D4 passes: x\"\n",
     );
-    let started = Instant::now();
-    let report = run(dir.path());
+    // With the input open, `cat` would wait for the limit and the check would be unmeasured, which
+    // is exit 2, so the limit is ten seconds and not the hour of the default. The test does not
+    // bound the time of the whole run: after each check the program reads the pipes for the grace
+    // of 2 seconds when a process that another test started holds them, and four checks then take
+    // more than ten seconds.
+    let report = d7::run(dir.path(), &limit(10));
     assert_eq!(report.exit_code, 0, "{:?}", report.lines);
-    // With the input open, `cat` would wait for the time limit of an hour.
-    assert!(started.elapsed() < Duration::from_secs(300));
     let cwd = fs::read_to_string(dir.path().join("cwd.txt")).unwrap();
     assert_eq!(
         Path::new(cwd.trim_end()),
@@ -372,20 +381,44 @@ fn the_output_of_a_check_is_read_while_it_runs() {
         report.lines.last().unwrap(),
         "D7 passes: d3 0, d4 0, d5 0, d6 0"
     );
+    // 100000 lines of `x`, an empty line and the line of the pass on standard output, 100000
+    // lines of `y` on standard error, `d3 0`, six lines for d4 to d6 and the last line.
+    assert_eq!(report.lines.len(), 100_002 + 100_000 + 1 + 6 + 1);
+}
+
+/// Whether the process with this number is running. A process that is ended and not yet collected
+/// by its parent counts as running, so a few tries are made.
+fn ended_within(seconds: u64, pid: &str) -> bool {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let running = Command::new("sh")
+            .args(["-c", r#"kill -0 "$1" 2>/dev/null"#, "sh", pid])
+            .status()
+            .unwrap()
+            .success();
+        if !running {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
-fn a_check_that_does_not_end_within_the_limit_is_unmeasured() {
+fn a_check_that_does_not_end_within_the_limit_is_ended_with_what_it_started_and_is_unmeasured() {
     // The first check is the one that does not end, so that no stand-in has to start within the
-    // limit when the machine is busy.
+    // limit when the machine is busy. The stand-in starts a process of its own and writes its
+    // number first, so that a number that is there is the one of a process that was started.
     let dir = scratch();
     write_check(
         dir.path(),
         "d3",
-        "#!/bin/sh\necho d3 >> ran.log\nsleep 120\necho \"D3 passes: x\"\n",
+        "#!/bin/sh\necho d3 >> ran.log\nsleep 4321 &\necho $! > sleep.pid\necho first line of d3\necho second line of d3\nwait\n",
     );
     let started = Instant::now();
-    let report = d7::run(dir.path(), &limit(1));
+    let report = d7::run(dir.path(), &limit(3));
     assert!(
         started.elapsed() < Duration::from_secs(100),
         "{:?}",
@@ -393,23 +426,84 @@ fn a_check_that_does_not_end_within_the_limit_is_unmeasured() {
     );
     assert_eq!(report.exit_code, 2, "{:?}", report.lines);
     assert_eq!(
-        report.lines[report.lines.len() - 3..],
+        report.lines[report.lines.len() - 5..],
         [
+            "d3 no status",
+            "d4 not run",
             "d5 not run",
             "d6 not run",
-            "unmeasured: checks/d3 did not end within 1 seconds"
+            "unmeasured: checks/d3 did not end within 3 seconds"
         ]
     );
-    assert_eq!(report.lines[0], "d4 not run");
+    // What the check printed before it was ended is printed, in order and with its name.
+    let printed: Vec<&str> = report.lines[..report.lines.len() - 5]
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert!(
+        ["d3 | first line of d3", "d3 | second line of d3"].starts_with(&printed),
+        "{printed:?}"
+    );
     // The stand-in is a new file, and on a busy machine its first start can take more than the
-    // limit, so that D7 ends it before its shell has written its line. The line that says that d3
-    // did not end within the limit is what shows that it was started. What this reads is that no
-    // check after it ran.
+    // limit. What this reads is that no check after it ran.
     assert!(
         ran(dir.path()).iter().all(|name| name == "d3"),
         "{:?}",
         ran(dir.path())
     );
+    // The process that the stand-in started is gone when D7 returns.
+    if let Ok(pid) = fs::read_to_string(dir.path().join("sleep.pid")) {
+        assert!(
+            ended_within(5, pid.trim()),
+            "the process {} that the check started is still running",
+            pid.trim()
+        );
+    } else {
+        assert!(printed.is_empty(), "{printed:?}");
+    }
+}
+
+#[test]
+fn a_check_that_is_ended_at_the_limit_runs_the_trap_that_removes_its_temporary_file() {
+    // Shaped as the launchers are: a temporary file, a trap that removes it, and a program that
+    // the shell waits for. A shell that is killed runs no trap, so the file is left unless the
+    // shell is asked to end first.
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\nf=\"$PWD/leftover.tmp\"\n: > \"$f\"\ntrap 'rm -f \"$f\"' EXIT\ntrap 'exit 2' HUP INT TERM\necho d3 >> ran.log\nsh -c 'echo $$ > sleep.pid; exec sleep 4321'\n",
+    );
+    let report = d7::run(dir.path(), &limit(3));
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "unmeasured: checks/d3 did not end within 3 seconds"
+    );
+    if ran(dir.path()) == ["d3"] {
+        // The shell started, so its temporary file was made, and it is removed.
+        assert!(!dir.path().join("leftover.tmp").exists());
+        if let Ok(pid) = fs::read_to_string(dir.path().join("sleep.pid")) {
+            assert!(ended_within(5, pid.trim()), "the process {pid} is running");
+        }
+    }
+}
+
+#[test]
+fn a_check_that_prints_its_line_of_a_pass_on_standard_error_alone_is_unmeasured() {
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho d3 >> ran.log\necho \"D3 passes: x\" >&2\n",
+    );
+    let report = run(dir.path());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "unmeasured: checks/d3 exited 0 without a line that starts D3 passes:"
+    );
+    assert_eq!(ran(dir.path()), ["d3"]);
 }
 
 #[test]
@@ -418,11 +512,15 @@ fn a_process_that_a_check_leaves_holding_its_pipes_is_read_for_the_grace_and_no_
     write_check(
         dir.path(),
         "d3",
-        "#!/bin/sh\nsleep 120 &\necho \"D3 passes: x\"\n",
+        "#!/bin/sh\nsleep 120 &\necho $! > sleep.pid\necho \"D3 passes: x\"\n",
     );
     let started = Instant::now();
     let report = run(dir.path());
     let took = started.elapsed();
+    // The process that the check left is not D7's to end, and the test ends it.
+    if let Ok(pid) = fs::read_to_string(dir.path().join("sleep.pid")) {
+        let _ = Command::new("kill").arg(pid.trim()).status();
+    }
     assert_eq!(report.exit_code, 0, "{:?}", report.lines);
     // Without the grace the run would wait for the 120 seconds of the process that was left. The
     // bound is far above the grace, because a busy machine can stop a test for tens of seconds.
@@ -502,6 +600,27 @@ fn the_program_reads_the_root_of_the_option_and_not_the_current_directory() {
     assert_eq!(output.status.code(), Some(0), "{:?}", lines(&output));
     assert_eq!(ran(dir.path()), ["d3", "d4", "d5", "d6"]);
     assert_eq!(ran(elsewhere.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_relative_root_is_read_from_the_current_directory() {
+    let parent = tempfile::tempdir().unwrap();
+    let repository = parent.path().join("repository");
+    fs::create_dir_all(repository.join("checks")).unwrap();
+    for name in CHECKS {
+        write_check(&repository, name, &passing(name));
+    }
+    for root in ["repository", "./repository", "repository/../repository"] {
+        let _ = fs::remove_file(repository.join("ran.log"));
+        let output = start(parent.path(), &["--root", root]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{root}: {:?}",
+            lines(&output)
+        );
+        assert_eq!(ran(&repository), ["d3", "d4", "d5", "d6"], "{root}");
+    }
 }
 
 #[test]

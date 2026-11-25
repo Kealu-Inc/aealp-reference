@@ -19,13 +19,23 @@
 //! - Exit 1 fails when the output holds a line that starts `D<n> fails:`.
 //! - Every other result is unmeasured: exit 2, an exit code that is not 0, 1 or 2, an end by a
 //!   signal, a check that does not end within the time limit, a launcher that cannot be started,
-//!   exit 0 without its line or with a line of a failure, and exit 1 without its line.
+//!   a pipe of its output that cannot be read, exit 0 without its line or with a line of a
+//!   failure, and exit 1 without its line.
 //!
 //! Every line that a check printed is printed again with the name of the check in front of it
-//! (`d3 | ` for its standard output, `d3 stderr | ` for its standard error) and with its control
-//! characters escaped, so that nothing a check prints can start a line of its own, and none can
-//! be read as the verdict of D7. After the lines of a check comes `d<n> <code>`, its exit code,
-//! and a check that D7 did not reach is `d<n> not run`.
+//! (`d3 | ` for its standard output, `d3 stderr | ` for its standard error, the lines of the
+//! first stream before those of the second) and with its control characters escaped, so that
+//! nothing a check prints can start a line of its own, and none can be read as the verdict of D7.
+//! After the lines of a check comes `d<n> <code>`, its exit code, or `d<n> no status` when the
+//! check ended without an exit code that D7 could read (it did not end within the time limit, a
+//! signal ended it, it could not be started, or its output could not be read); the lines that it
+//! printed before are printed as well. A check that D7 did not reach is `d<n> not run`.
+//!
+//! A check that has not ended within the time limit is ended with everything that it started:
+//! D7 lists the processes below it with `ps`, sends the signal TERM to them, and sends KILL to
+//! those that are still there after the grace. A launcher then removes its temporary files, as it
+//! does when a person ends it. A process that a check leaves behind after it has ended on its own
+//! is not ended; its output is read for the grace and no longer.
 //!
 //! The last line is `D7 passes: d3 0, d4 0, d5 0, d6 0` with exit 0, `D7 fails: checks/d<n>
 //! exited 1` with exit 1, or `unmeasured: <reason>` with exit 2. D7 fixes no date: the program that
@@ -33,10 +43,10 @@
 //! the output carries.
 
 use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -61,7 +71,8 @@ const POLL: Duration = Duration::from_millis(20);
 
 /// What D7 reads besides the repository root.
 pub struct Options {
-    /// The time that one check may take. A check that has not ended by then is ended by D7.
+    /// The time that one check may take. A check that has not ended by then is ended by D7, with
+    /// the processes that it started.
     pub time_limit: Duration,
 }
 
@@ -80,6 +91,14 @@ struct Ran {
     stderr: String,
 }
 
+/// A check that ended without an exit code that D7 can read: why it cannot be measured and what it
+/// printed until then.
+struct Unended {
+    reason: String,
+    stdout: String,
+    stderr: String,
+}
+
 /// What D7 makes of the exit code and the output of one check.
 enum Verdict {
     Passes,
@@ -89,6 +108,16 @@ enum Verdict {
 
 /// Runs `checks/d3` to `checks/d6` of the repository `root` and reports what each did.
 pub fn run(root: &Path, options: &Options) -> Report {
+    let root = match std::path::absolute(root) {
+        Ok(root) => root,
+        Err(e) => {
+            return unmeasured(
+                lines_with_rest(Vec::new(), 0),
+                format!("cannot make the repository root absolute: {e}"),
+            )
+        }
+    };
+    let root = root.as_path();
     for name in CHECKS {
         if let Err(reason) = executable(root, name) {
             return unmeasured(lines_with_rest(Vec::new(), 0), reason);
@@ -99,14 +128,13 @@ pub fn run(root: &Path, options: &Options) -> Report {
     for (index, name) in CHECKS.into_iter().enumerate() {
         let ran = match start(root, name, options) {
             Ok(ran) => ran,
-            Err(reason) => return unmeasured(lines_with_rest(lines, index + 1), reason),
+            Err(unended) => {
+                push_output(&mut lines, name, &unended.stdout, &unended.stderr);
+                lines.push(format!("{name} no status"));
+                return unmeasured(lines_with_rest(lines, index + 1), unended.reason);
+            }
         };
-        for line in ran.stdout.lines() {
-            lines.push(format!("{name} | {}", escape_controls(line)));
-        }
-        for line in ran.stderr.lines() {
-            lines.push(format!("{name} stderr | {}", escape_controls(line)));
-        }
+        push_output(&mut lines, name, &ran.stdout, &ran.stderr);
         lines.push(format!("{name} {}", ran.code));
         match judge(name, &ran) {
             Verdict::Passes => codes.push(format!("{name} {}", ran.code)),
@@ -127,6 +155,17 @@ pub fn run(root: &Path, options: &Options) -> Report {
     Report {
         lines,
         exit_code: 0,
+    }
+}
+
+/// Adds the lines of a check, each with the name of the check in front of it and its control
+/// characters escaped: the lines of standard output first, then those of standard error.
+fn push_output(lines: &mut Vec<String>, name: &str, stdout: &str, stderr: &str) {
+    for line in stdout.lines() {
+        lines.push(format!("{name} | {}", escape_controls(line)));
+    }
+    for line in stderr.lines() {
+        lines.push(format!("{name} stderr | {}", escape_controls(line)));
     }
 }
 
@@ -161,33 +200,47 @@ fn executable(root: &Path, name: &str) -> Result<(), String> {
     }
 }
 
-/// The bytes that a thread has read from a pipe so far, and whether it has reached the end.
+/// The bytes that a thread has read from a pipe so far, and the error that stopped it, if one did.
 struct Reader {
     bytes: Arc<Mutex<Vec<u8>>>,
+    failure: Arc<Mutex<Option<String>>>,
     thread: thread::JoinHandle<()>,
 }
 
 impl Reader {
     fn new(mut pipe: impl Read + Send + 'static) -> Reader {
         let bytes = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&bytes);
+        let failure = Arc::new(Mutex::new(None));
+        let (sink, failed) = (Arc::clone(&bytes), Arc::clone(&failure));
         let thread = thread::spawn(move || {
             let mut buffer = [0u8; 8192];
-            while let Ok(n) = pipe.read(&mut buffer) {
-                if n == 0 {
-                    break;
+            loop {
+                match pipe.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => sink
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .extend_from_slice(&buffer[..n]),
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e) => {
+                        *failed
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e.to_string());
+                        break;
+                    }
                 }
-                sink.lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .extend_from_slice(&buffer[..n]);
             }
         });
-        Reader { bytes, thread }
+        Reader {
+            bytes,
+            failure,
+            thread,
+        }
     }
 
-    /// What was read, once the pipe has ended or, when a process that the launcher left behind
-    /// holds it, at the `deadline`.
-    fn finish(self, deadline: Instant) -> String {
+    /// What was read and the error that stopped the read, once the pipe has ended or, when a
+    /// process that the launcher left behind holds it, at the `deadline`.
+    fn finish(self, deadline: Instant) -> (String, Option<String>) {
         while !self.thread.is_finished() && Instant::now() < deadline {
             thread::sleep(POLL);
         }
@@ -196,52 +249,190 @@ impl Reader {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        String::from_utf8_lossy(&bytes).into_owned()
+        let failure = self
+            .failure
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        (String::from_utf8_lossy(&bytes).into_owned(), failure)
     }
 }
 
-/// Starts `checks/<name>` in `root` and waits for it, for at most the time limit. The error is
-/// the reason the check could not be measured.
-fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, String> {
+/// Starts `checks/<name>` in `root`, which is an absolute path, and waits for it, for at most the
+/// time limit. The error is the reason the check could not be measured, with what it printed.
+fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
+    let nothing = |reason: String| Unended {
+        reason,
+        stdout: String::new(),
+        stderr: String::new(),
+    };
     let mut child = Command::new(root.join("checks").join(name))
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot start checks/{name}: {e}"))?;
-    let stdout = Reader::new(child.stdout.take().ok_or("no standard output")?);
-    let stderr = Reader::new(child.stderr.take().ok_or("no standard error")?);
+        .map_err(|e| nothing(format!("cannot start checks/{name}: {e}")))?;
+    let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
+        let notes = end(&mut child);
+        return Err(nothing(format!(
+            "checks/{name} has no pipe for its output{notes}"
+        )));
+    };
+    let (stdout, stderr) = (Reader::new(out), Reader::new(err));
     let deadline = Instant::now() + options.time_limit;
+    let mut unended = None;
     let status = loop {
         match child.try_wait() {
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("cannot wait for checks/{name}: {e}"));
+                let notes = end(&mut child);
+                unended = Some(format!("cannot wait for checks/{name}: {e}{notes}"));
+                break None;
             }
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Some(status),
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "checks/{name} did not end within {} seconds",
+                let notes = end(&mut child);
+                unended = Some(format!(
+                    "checks/{name} did not end within {} seconds{notes}",
                     options.time_limit.as_secs()
                 ));
+                break None;
             }
             Ok(None) => thread::sleep(POLL),
         }
     };
     let grace = Instant::now() + GRACE;
-    let (stdout, stderr) = (stdout.finish(grace), stderr.finish(grace));
-    match status.code() {
+    let ((stdout, out_failure), (stderr, err_failure)) =
+        (stdout.finish(grace), stderr.finish(grace));
+    let with_output = |reason: String| Unended {
+        reason,
+        stdout: stdout.clone(),
+        stderr: stderr.clone(),
+    };
+    if let Some(reason) = unended {
+        return Err(with_output(reason));
+    }
+    if let Some(e) = out_failure.or(err_failure) {
+        return Err(with_output(format!(
+            "cannot read the output of checks/{name}: {e}"
+        )));
+    }
+    match status.and_then(|status| status.code()) {
         Some(code) => Ok(Ran {
             code,
             stdout,
             stderr,
         }),
-        None => Err(format!("checks/{name} was ended by a signal")),
+        None => Err(with_output(format!("checks/{name} was ended by a signal"))),
     }
+}
+
+/// Ends a check that has not ended within the time limit, with the processes that it started:
+/// they are listed first, then they get TERM, and those that are still there after the grace get
+/// KILL. The result is what the reason of the check says about it, empty when all went well.
+fn end(child: &mut Child) -> String {
+    let root = child.id();
+    let (below, listing) = match descendants(root) {
+        Ok(below) => (below, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let mut all = vec![root];
+    all.extend(&below);
+    signal("TERM", &all);
+    let grace = Instant::now() + GRACE;
+    let mut ended = false;
+    while Instant::now() < grace {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            ended = true;
+            break;
+        }
+        thread::sleep(POLL);
+    }
+    if !ended {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // The check has ended and is reaped, so the processes below it are signalled by their own
+    // numbers only.
+    signal("KILL", &below);
+    thread::sleep(POLL);
+    let left = alive(&below);
+    match (listing, left.len()) {
+        (Some(e), _) => format!(
+            "; the processes it started could not be listed, so only the check itself was ended ({e})"
+        ),
+        (None, 0) => String::new(),
+        (None, n) => format!("; {n} of the processes it started are still running"),
+    }
+}
+
+/// The numbers of the processes that `root` started and that are still running: its children,
+/// their children and so on, as `ps` lists them.
+fn descendants(root: u32) -> Result<Vec<u32>, String> {
+    let output = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid="])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run ps: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("ps exited {}", output.status));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let pairs: Vec<(u32, u32)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut found: Vec<u32> = Vec::new();
+    let mut frontier = vec![root];
+    while let Some(parent) = frontier.pop() {
+        for &(pid, ppid) in &pairs {
+            if ppid == parent && pid != root && !found.contains(&pid) {
+                found.push(pid);
+                frontier.push(pid);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Sends `signal`, a name such as `TERM`, to each of the processes. A process that is gone is not
+/// an error. The shell of the system sends it, so that no library of signals is needed.
+fn signal(signal: &str, pids: &[u32]) {
+    if pids.is_empty() {
+        return;
+    }
+    let _ = Command::new("sh")
+        .args([
+            "-c",
+            r#"signal=$1; shift; kill -s "$signal" -- "$@" 2>/dev/null"#,
+            "sh",
+            signal,
+        ])
+        .args(pids.iter().map(u32::to_string))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Those of the processes that are still running.
+fn alive(pids: &[u32]) -> Vec<u32> {
+    pids.iter()
+        .copied()
+        .filter(|pid| {
+            Command::new("sh")
+                .args(["-c", r#"kill -0 "$1" 2>/dev/null"#, "sh", &pid.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+        .collect()
 }
 
 /// What the exit code and the standard output of the check `name` say.
@@ -354,6 +545,50 @@ mod tests {
                 format!("checks/d3 exited {code}, which is no verdict")
             );
         }
+    }
+
+    /// A pipe that gives what the script says: bytes, an interrupted read, or an error.
+    struct Scripted(Vec<std::io::Result<Vec<u8>>>);
+
+    impl Read for Scripted {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() {
+                return Ok(0);
+            }
+            match self.0.remove(0) {
+                Ok(bytes) => {
+                    buffer[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+                Err(e) => Err(e),
+            }
+        }
+    }
+
+    fn read_all(script: Vec<std::io::Result<Vec<u8>>>) -> (String, Option<String>) {
+        Reader::new(Scripted(script)).finish(Instant::now() + Duration::from_secs(30))
+    }
+
+    #[test]
+    fn an_interrupted_read_is_tried_again() {
+        let (text, failure) = read_all(vec![
+            Ok(b"one\n".to_vec()),
+            Err(std::io::Error::from(ErrorKind::Interrupted)),
+            Ok(b"two\n".to_vec()),
+        ]);
+        assert_eq!(text, "one\ntwo\n");
+        assert_eq!(failure, None);
+    }
+
+    #[test]
+    fn a_read_that_fails_is_reported_with_what_was_read_before_it() {
+        let (text, failure) = read_all(vec![
+            Ok(b"one\n".to_vec()),
+            Err(std::io::Error::other("planted")),
+            Ok(b"never read\n".to_vec()),
+        ]);
+        assert_eq!(text, "one\n");
+        assert_eq!(failure.as_deref(), Some("planted"));
     }
 
     #[test]

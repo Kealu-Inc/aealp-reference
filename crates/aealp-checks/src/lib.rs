@@ -8,8 +8,8 @@
 //! under `checks/`. [`trials`] runs an agent with the skill and an agent without it on three
 //! prompts and checks what they write. The program `d6` runs the four steps of [`d6`] and then
 //! [`trials`], and `checks/d6` starts it. [`d7`] runs the launchers of D3 to D6 one after the
-//! other. [`pins`] measures
-//! which value-level constraints of the schemas those cases pin, and the program `pins` prints it.
+//! other. [`pins`] measures which value-level constraints of the schemas those cases pin, and the
+//! program `pins` prints it.
 //! What D2 to D5 read the cases with (the listing of a directory, the loading of a file, the
 //! findings and the report) is in the private module `corpus`, and `d2::Report`, `d3::Report`,
 //! `d4::Report` and `d5::Report` are its one report type.

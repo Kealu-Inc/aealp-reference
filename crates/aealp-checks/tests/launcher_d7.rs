@@ -15,7 +15,10 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use aealp_checks::d7::CHECKS;
+
 mod common;
+// The module is shared by the launcher tests of several checks, and each file uses part of it.
 #[allow(dead_code)]
 mod launcher_support;
 use common::repo;
@@ -25,7 +28,7 @@ use launcher_support::run_building;
 fn scratch_checks() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("checks")).unwrap();
-    for name in ["d3", "d4", "d5", "d6"] {
+    for name in CHECKS {
         write_check(
             dir.path(),
             name,
@@ -176,12 +179,18 @@ fn tools_dir() -> tempfile::TempDir {
     bin
 }
 
-/// The launcher run with the `PATH` of `bin` only.
+/// The launcher run with the `PATH` of `bin` only and a `TMPDIR` of its own, which must be empty
+/// when the launcher has ended.
 fn with_path(bin: &Path) -> Output {
-    Command::new(repo().join("checks/d7"))
+    let tmp = tempfile::tempdir().unwrap();
+    let output = Command::new(repo().join("checks/d7"))
         .env("PATH", bin)
+        .env("TMPDIR", tmp.path())
         .output()
-        .unwrap()
+        .unwrap();
+    let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
+    assert!(left.is_empty(), "the launcher left {left:?} in TMPDIR");
+    output
 }
 
 /// A `cargo` that runs the shell script `body`, in a directory of its own with the tools.
@@ -253,6 +262,64 @@ fn a_status_that_the_verdict_line_does_not_back_is_unmeasured() {
         );
         assert_eq!(stdout(&output).lines().last().unwrap(), last, "{body}");
     }
+}
+
+#[test]
+fn a_launcher_that_cannot_create_its_first_temporary_file_exits_2() {
+    let bin = tools_dir();
+    let cargo = bin.path().join("cargo");
+    fs::write(&cargo, "#!/bin/sh\necho 'D7 passes: shim'\n").unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    let missing = bin.path().join("no-such-directory");
+    let output = Command::new(repo().join("checks/d7"))
+        .env("PATH", bin.path())
+        .env("TMPDIR", missing)
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+    assert_eq!(
+        stdout(&output).trim_end(),
+        "unmeasured: cannot create a temporary file"
+    );
+}
+
+#[test]
+fn a_launcher_that_cannot_create_its_second_temporary_file_exits_2_and_removes_the_first() {
+    // The `mktemp` of this test makes the first file and fails at the second, which is the branch
+    // that the first test cannot reach.
+    let bin = tools_dir();
+    let real = fs::read_link(bin.path().join("mktemp")).unwrap();
+    fs::remove_file(bin.path().join("mktemp")).unwrap();
+    let mktemp = bin.path().join("mktemp");
+    fs::write(
+        &mktemp,
+        format!(
+            "#!/bin/sh\nmark=\"$TMPDIR/mktemp-called\"\nif [ -e \"$mark\" ]; then exit 1; fi\n: > \"$mark\"\nexec {} \"$@\"\n",
+            real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&mktemp, fs::Permissions::from_mode(0o755)).unwrap();
+    let cargo = bin.path().join("cargo");
+    fs::write(&cargo, "#!/bin/sh\necho 'D7 passes: shim'\n").unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let output = Command::new(repo().join("checks/d7"))
+        .env("PATH", bin.path())
+        .env("TMPDIR", tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+    assert_eq!(
+        stdout(&output).trim_end(),
+        "unmeasured: cannot create a temporary file"
+    );
+    // Only the mark of this test is left: the first temporary file of the launcher is removed.
+    let left: Vec<_> = fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["mktemp-called"], "{left:?}");
 }
 
 #[test]
