@@ -316,6 +316,22 @@ mod tests {
     }
 
     #[test]
+    fn the_failures_come_before_what_is_unmeasured_and_the_exit_code_is_1() {
+        let mut found = Findings::default();
+        found.unmeasured.push("cannot read x".to_owned());
+        found.failures.push("a refusal case is missing".to_owned());
+        let report = conclude(found, &Tally::default(), true);
+        assert_eq!(report.exit_code, 1);
+        assert_eq!(
+            report.lines,
+            [
+                "D4 fails: a refusal case is missing",
+                "unmeasured: cannot read x"
+            ]
+        );
+    }
+
+    #[test]
     fn equal_lines_are_kept_once_in_order() {
         let mut lines = vec![
             "b".to_owned(),

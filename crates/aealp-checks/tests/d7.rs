@@ -729,11 +729,14 @@ fn a_process_that_a_check_leaves_holding_its_pipes_is_read_for_the_grace_and_no_
     let started = Instant::now();
     let report = run(dir.path());
     let took = started.elapsed();
-    // The process that the check left is not D7's to end, and the test ends it when it is still
-    // running.
-    if let Ok(pid) = fs::read_to_string(dir.path().join("sleep.pid")) {
-        let _ = gone_or_ended(0, pid.trim());
-    }
+    // The process that the check left is not D7's to end, as `docs/checks.md` says, so it is
+    // still running when D7 returns, and the test ends it.
+    let pid = fs::read_to_string(dir.path().join("sleep.pid")).expect("the check writes its pid");
+    let ended_by_itself = gone_or_ended(0, pid.trim());
+    assert!(
+        !ended_by_itself,
+        "the process that the check left was gone when D7 returned, which the documents say D7 does not cause"
+    );
     assert_eq!(report.exit_code, 0, "{:?}", report.lines);
     // Without the grace the run would wait for the 120 seconds of the process that was left. The
     // bound is far above the grace, because a busy machine can stop a test for tens of seconds.
