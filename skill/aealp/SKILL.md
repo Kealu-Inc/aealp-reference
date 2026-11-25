@@ -218,7 +218,7 @@ The rule of section 08 of the site:
 - The child cannot weaken a parent obligation.
 - The child cannot receive more authority than the parent holds, without an authorized, recorded policy change.
 
-This handoff is one that the checker accepts. Start from it and replace each value with the value of your handoff. It is a task whose `derivation` is `delegated`, whose `lineage` holds the prior evidence, and whose requirements carry an `origin`.
+This handoff is one that the checker accepts. Start from it and replace each value with the value of your handoff. It is a task whose `derivation` is `delegated`, whose `lineage` holds the parent task and the prior evidence, and whose requirements carry an `origin`.
 
 ```json
 {
