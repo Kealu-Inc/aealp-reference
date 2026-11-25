@@ -1,8 +1,8 @@
 # The checks
 
-This repository holds itself to its examples with five checks, numbered D2 to D6. The number opens the line that a check prints, `D2 passes: ...` or `D2 fails: ...`. This document says what D2 to D5 and the installer steps of D6 pass on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
+This repository holds itself to its examples with six checks, numbered D2 to D7. The number opens the line that a check prints, `D2 passes: ...` or `D2 fails: ...`. This document says what D2 to D5, the installer steps of D6 and D7 pass on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
 
-The programs are in the crate `crates/aealp-checks`. Each check has a shell launcher under `checks/`, from `d2` to `d6`. The installer steps of D6 also run alone, as the program `d6-install`, which has no launcher.
+The programs are in the crate `crates/aealp-checks`. Each check has a shell launcher under `checks/`, from `d2` to `d7`. The installer steps of D6 also run alone, as the program `d6-install`, which has no launcher.
 
 | Run | What it checks |
 | --- | --- |
@@ -11,6 +11,7 @@ The programs are in the crate `crates/aealp-checks`. Each check has a shell laun
 | `checks/d4` | The command line of the checker, over the cases of exchange B. |
 | `checks/d5` | A second program, over every case, those of the acknowledgement included. |
 | `checks/d6` | The four installer steps, and then the trials. [trials.md](trials.md) describes it. |
+| `checks/d7` | `checks/d3`, `checks/d4`, `checks/d5` and `checks/d6`, one after the other. [The demonstration](#the-demonstration) describes it. |
 | `cargo run -q -p aealp-checks --bin d6-install` | `install.sh`, in four steps. |
 
 The value constraints are checked by another program, `pins`. [checker.md](checker.md#value-constraints) describes it.
@@ -60,7 +61,7 @@ The launcher of `checks/d2` maps cargo's exit status like this:
 | 0 or 1 | No verdict line, as when cargo fails before the program runs (a toolchain that is not installed) or does nothing | Prints `unmeasured: cargo exited <n> without a D2 verdict line`. Exit 2. |
 | Any other | Anything | Prints `unmeasured: cargo exited <n>`. Exit 2. |
 
-The launchers of `checks/d3`, `checks/d4`, `checks/d5` and `checks/d6` apply the same rules to the lines that begin `D3 passes:`, `D4 passes:`, `D5 passes:` and `D6 passes:` and to the matching `fails:` lines.
+The launchers of `checks/d3`, `checks/d4`, `checks/d5`, `checks/d6` and `checks/d7` apply the same rules to the lines that begin `D3 passes:`, `D4 passes:`, `D5 passes:`, `D6 passes:` and `D7 passes:` and to the matching `fails:` lines.
 
 A launcher also does these things:
 
@@ -78,6 +79,7 @@ A launcher passes its arguments to its program.
 | `checks/d2` | `--root <dir>`: the repository to check, in place of the one that holds the launcher. |
 | `checks/d3`, `checks/d4` | `--root <dir>` and `--bin <file>`: the command line to start. |
 | `checks/d5` | `--root <dir>`, `--bin <file>`, `--second <dir>` and `--second-bin <file>`. |
+| `checks/d7` | `--root <dir>` and `--time-limit <seconds>`: the time that each check may take. |
 
 The root is the current directory when there is no `--root`. The launcher starts the program in the repository that holds it.
 
@@ -99,6 +101,49 @@ D2 fails: unexpected entry examples/exchange-a/accepted/a\nD2 passes: x.txt
 ```
 
 A control character in any other text of a line, such as the label of an expect file, is escaped the same way, except that a backslash is left as it is. No line of the output holds a control character.
+
+## The demonstration
+
+```
+./checks/d7
+```
+
+`checks/d7` runs `checks/d3`, `checks/d4`, `checks/d5` and `checks/d6` of the repository, one after the other, and passes when all four exit 0. It is the one command that shows the repository at work: the checker over its cases, the second checker over the same cases, and the skill with and without an agent. It starts the four launchers as programs and reads their exit statuses and what they print on standard output, so it measures what a person gets who runs them by hand. Each check has the repository root as its current directory and a closed standard input.
+
+D6 starts six agent sessions with the `claude` command, so `checks/d7` needs the login that [trials.md](trials.md) describes, and a run takes minutes, not seconds. `checks/d2` is not part of it, and neither are the tests of `cargo test`.
+
+The program prints the time of the run (UTC, RFC 3339), and then, for each check, every line the check printed with the name of the check in front of it, and the exit status of the check:
+
+```
+2026-11-25T03:39:54Z
+d3 | 2026-11-25T03:40:02Z
+d3 | D3 passes: ...
+d3 0
+d4 | ...
+d4 | D4 passes: ...
+d4 0
+d5 | ...
+d5 | D5 passes: ...
+d5 0
+d6 | ...
+d6 | D6 passes: ...
+d6 0
+D7 passes: d3 0, d4 0, d5 0, d6 0
+```
+
+A line that a check printed on standard error has `<name> stderr | ` in front of it. Each line of a check is written with its control characters escaped, as [Escaped text](#escaped-text) says, so that a check cannot print a line that reads as a line of `checks/d7`. `checks/d7` fixes no date of its own: the date of a run is the one that its first line carries.
+
+`checks/d7` reads the result of each check as the launchers of D3 to D6 read the result of their program:
+
+- Exit 0 passes when the output holds a line that begins `D<n> passes:` and no line that begins `D<n> fails:` or `unmeasured:`.
+- Exit 1 fails when the output holds a line that begins `D<n> fails:`.
+- Every other result is unmeasured: exit 2, an exit status that is not 0, 1 or 2, an end by a signal, a check that does not end within the time limit, a launcher that cannot be started, exit 0 without its line or with a line of a failure, and exit 1 without its line.
+
+It stops at the first check that does not pass. The checks after it are printed as `<name> not run`, and the last line is `D7 fails: checks/<name> exited 1` with exit 1, or `unmeasured: <reason>` with exit 2.
+
+Before it starts any check, `checks/d7` requires each of the four launchers to be an executable file. A missing launcher gives `unmeasured:` and exit 2 with no check run, because a demonstration that cannot pass should not start the agent sessions of D6.
+
+A check may take 3600 seconds. `--time-limit <seconds>` sets another time, a whole number of 1 or more, and a check that has not ended by then is ended and read as unmeasured.
 
 ## The examples
 
