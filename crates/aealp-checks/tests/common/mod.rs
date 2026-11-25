@@ -32,12 +32,18 @@ pub fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// Copies `schemas/`, `examples/` and the two lists of `checks/` into the directory `root`, which
-/// exists: what D2 reads.
-pub fn fill_scratch(root: &Path) {
+/// Copies `schemas/` and `examples/` into the directory `root`, which exists: what D3 and D4
+/// read, and no `checks/`.
+pub fn fill_schemas_and_examples(root: &Path) {
     for part in ["schemas", "examples"] {
         copy_tree(&repo().join(part), &root.join(part));
     }
+}
+
+/// Copies `schemas/`, `examples/` and the two lists of `checks/` into the directory `root`, which
+/// exists: what D2 reads.
+pub fn fill_scratch(root: &Path) {
+    fill_schemas_and_examples(root);
     fs::create_dir(root.join("checks")).unwrap();
     for list in ["site-items.json", "chosen-items.json"] {
         fs::copy(

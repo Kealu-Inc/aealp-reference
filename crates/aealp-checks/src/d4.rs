@@ -112,6 +112,12 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
             }
         }
     }
+    conclude(found, &tally, pair_run)
+}
+
+/// The lines and the exit code of a run: the failures, then what is unmeasured, and the line of a
+/// pass only when nothing failed, nothing is unmeasured and the bare-followed pair was run.
+fn conclude(mut found: Findings, tally: &Tally, pair_run: bool) -> Report {
     // The pair reads a case that the measurement has read, and a failure of the one is a failure of
     // the other.
     dedupe(&mut found.failures);
@@ -137,7 +143,7 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
         lines.push("unmeasured: the bare-followed pair was not run".to_owned());
         2
     } else {
-        lines.push(pass_line(&tally));
+        lines.push(pass_line(tally));
         0
     };
     let lines = lines.iter().map(|line| escape_controls(line)).collect();
@@ -276,7 +282,7 @@ fn run_pair(root: &Path, binary: &Path, followed_path: &Path, found: &mut Findin
 
 #[cfg(test)]
 mod tests {
-    use super::{bare_followed_of, dedupe};
+    use super::{bare_followed_of, conclude, dedupe, Findings, Tally};
     use serde_json::json;
 
     #[test]
@@ -289,6 +295,24 @@ mod tests {
         // Without statuses there is nothing to replace, and a record that is no object has none.
         assert_eq!(bare_followed_of(&json!({"a": 1})), None);
         assert_eq!(bare_followed_of(&json!([])), None);
+    }
+
+    #[test]
+    fn a_run_without_a_failure_or_an_unmeasured_reason_passes_only_when_the_pair_was_run() {
+        let report = conclude(Findings::default(), &Tally::default(), false);
+        assert_eq!(report.exit_code, 2);
+        assert_eq!(
+            report.lines,
+            ["unmeasured: the bare-followed pair was not run"]
+        );
+        let report = conclude(Findings::default(), &Tally::default(), true);
+        assert_eq!(report.exit_code, 0);
+        assert_eq!(report.lines.len(), 1);
+        assert!(
+            report.lines[0].starts_with("D4 passes: "),
+            "{:?}",
+            report.lines
+        );
     }
 
     #[test]

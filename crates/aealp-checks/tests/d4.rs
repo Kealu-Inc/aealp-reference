@@ -18,7 +18,7 @@ use aealp_checks::required::required_pointers;
 use serde_json::{json, Value};
 
 mod common;
-use common::{copy_tree, plant_strays, read_json, repo, write_json, STRAY_PLACES};
+use common::{fill_schemas_and_examples, plant_strays, read_json, repo, write_json, STRAY_PLACES};
 
 /// The binary of the checker, built once from this workspace.
 fn real_cli() -> PathBuf {
@@ -48,14 +48,8 @@ fn checker_being_built() -> RwLockWriteGuard<'static, ()> {
 /// A scratch copy of `schemas/` and `examples/`: what D4 reads. It holds no `checks/`.
 fn scratch() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    fill_scratch(dir.path());
+    fill_schemas_and_examples(dir.path());
     dir
-}
-
-fn fill_scratch(root: &Path) {
-    for part in ["schemas", "examples"] {
-        copy_tree(&repo().join(part), &root.join(part));
-    }
 }
 
 fn text(report: &Report) -> String {
@@ -1282,7 +1276,10 @@ fn a_missing_bare_followed_report_or_complete_report_fails() {
         let dir = scratch();
         let case = case_dir(dir.path(), kind);
         fs::remove_file(case.join(format!("{name}.json"))).unwrap();
-        let _ = fs::remove_file(case.join(format!("{name}.expect.json")));
+        // Only a changed case has an expect file.
+        if kind == "changed" {
+            fs::remove_file(case.join(format!("{name}.expect.json"))).unwrap();
+        }
         let report = run_real(dir.path());
         assert_eq!(report.exit_code, 1, "{name}: {}", text(&report));
         assert!(
@@ -1559,6 +1556,36 @@ fn a_case_that_is_not_json_fails() {
     );
     assert!(
         text(&report).contains("D4 fails: accepted case examples/exchange-b/accepted/report-detailed.json is not valid JSON"),
+        "{}",
+        text(&report)
+    );
+}
+
+#[test]
+fn a_bare_followed_report_that_is_not_json_fails_once_and_is_named_a_changed_case() {
+    let dir = scratch();
+    fs::write(
+        dir.path()
+            .join(B)
+            .join("changed/followed-instead-of-statuses.json"),
+        "{",
+    )
+    .unwrap();
+    let report = run_real(dir.path());
+    assert_eq!(report.exit_code, 1, "{}", text(&report));
+    // The pair reads the changed case again, and the line of the first read is the line of the
+    // second, so it stands once and says what the file is.
+    assert_eq!(
+        failures(&report)
+            .iter()
+            .filter(|line| line.contains("is not valid JSON"))
+            .count(),
+        1,
+        "{}",
+        text(&report)
+    );
+    assert!(
+        text(&report).contains("D4 fails: changed case examples/exchange-b/changed/followed-instead-of-statuses.json is not valid JSON"),
         "{}",
         text(&report)
     );
@@ -1904,7 +1931,7 @@ fn a_repository_whose_own_name_has_control_characters_is_printed_escaped() {
     // The checker that cannot start is named with its path escaped.
     let scratch_root = outer.path().join(format!("{NASTY}-2"));
     fs::create_dir(&scratch_root).unwrap();
-    fill_scratch(&scratch_root);
+    fill_schemas_and_examples(&scratch_root);
     let report = run(
         &scratch_root,
         &Cli::Path(scratch_root.join(format!("{NASTY}-none"))),

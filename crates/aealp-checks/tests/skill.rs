@@ -225,6 +225,52 @@ const TEMPLATES: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// `a`, `b` and `c`, each in backticks: how the skill writes a list of names.
+fn listed(names: &[&str]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+    match quoted.split_last() {
+        Some((last, first)) if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        Some((last, _)) => last.clone(),
+        None => String::new(),
+    }
+}
+
+/// The strings of the array at `value`, which must be an array of strings.
+fn strings(value: &Value) -> Vec<&str> {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("not an array: {value}"))
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .unwrap_or_else(|| panic!("not a string: {item}"))
+        })
+        .collect()
+}
+
+#[test]
+fn row_5_of_exchange_b_and_the_sentence_under_it_name_what_the_schema_requires() {
+    let schema = read_json(&repo().join("schemas/exchange-b-report.schema.json"));
+    let entry = &schema["properties"]["requirement_statuses"]["items"];
+    let members = listed(&strings(&entry["required"]));
+    let statuses = listed(&strings(&entry["properties"]["status"]["enum"]));
+    let text = skill();
+    let section = section(
+        &text,
+        "## Exchange B: the work product with an Evidence Record",
+    );
+    let row = format!(
+        "| 5 Status for each requirement | `requirement_statuses[]`, each with {members} |"
+    );
+    assert!(section.contains(&row), "{row}");
+    let statuses = format!("`status` is one of {statuses}.");
+    assert!(section.contains(&statuses), "{statuses}");
+    let carried = "Each entry of `requirement_statuses[]` carries `assigned_by` and `basis`.";
+    assert!(section.contains(carried), "{carried}");
+    // The two members that the site does not list among its nine items are required by the schema.
+    assert!(members.contains("`assigned_by`") && members.contains("`basis`"));
+}
+
 #[test]
 fn the_skill_has_one_template_for_each_exchange_under_its_section() {
     let text = skill();

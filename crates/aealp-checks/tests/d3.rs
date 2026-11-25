@@ -14,7 +14,7 @@ use aealp_checks::required::required_pointers;
 use serde_json::{json, Value};
 
 mod common;
-use common::{copy_tree, plant_strays, read_json, repo, write_json, STRAY_PLACES};
+use common::{fill_schemas_and_examples, plant_strays, read_json, repo, write_json, STRAY_PLACES};
 
 /// The binary of the checker, built once from this workspace.
 fn real_cli() -> PathBuf {
@@ -44,14 +44,8 @@ fn checker_being_built() -> RwLockWriteGuard<'static, ()> {
 /// A scratch copy of `schemas/` and `examples/`: what D3 reads.
 fn scratch() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    fill_scratch(dir.path());
+    fill_schemas_and_examples(dir.path());
     dir
-}
-
-fn fill_scratch(root: &Path) {
-    for part in ["schemas", "examples"] {
-        copy_tree(&repo().join(part), &root.join(part));
-    }
 }
 
 fn text(report: &Report) -> String {
@@ -1664,7 +1658,7 @@ fn a_repository_whose_own_name_has_control_characters_is_printed_escaped() {
     // The checker that cannot start is named with its path escaped.
     let scratch_root = outer.path().join(format!("{NASTY}-2"));
     fs::create_dir(&scratch_root).unwrap();
-    fill_scratch(&scratch_root);
+    fill_schemas_and_examples(&scratch_root);
     let report = run(
         &scratch_root,
         &Cli::Path(scratch_root.join(format!("{NASTY}-none"))),

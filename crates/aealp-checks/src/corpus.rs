@@ -526,6 +526,21 @@ mod tests {
     }
 
     #[test]
+    fn a_directory_of_the_removed_level_is_an_unexpected_entry_below_exchange_b() {
+        let found = stray_entries(
+            "exchange-b",
+            &[],
+            &["accepted", "refused", "changed", "light"],
+            &[],
+            |root, found| check_exchange_directory(root, Exchange::B, found),
+        );
+        assert_eq!(
+            found.failures,
+            ["unexpected entry examples/exchange-b/light"]
+        );
+    }
+
+    #[test]
     fn a_link_with_the_name_of_a_directory_of_an_exchange_is_an_unexpected_entry() {
         let found = stray_entries(
             "exchange-c",
