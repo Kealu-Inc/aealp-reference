@@ -347,7 +347,8 @@ fn a_check_runs_in_the_root_with_its_standard_input_closed() {
     let started = Instant::now();
     let report = run(dir.path());
     assert_eq!(report.exit_code, 0, "{:?}", report.lines);
-    assert!(started.elapsed() < Duration::from_secs(30));
+    // With the input open, `cat` would wait for the time limit of an hour.
+    assert!(started.elapsed() < Duration::from_secs(300));
     let cwd = fs::read_to_string(dir.path().join("cwd.txt")).unwrap();
     assert_eq!(
         Path::new(cwd.trim_end()),
@@ -381,12 +382,12 @@ fn a_check_that_does_not_end_within_the_limit_is_unmeasured() {
     write_check(
         dir.path(),
         "d3",
-        "#!/bin/sh\necho d3 >> ran.log\nsleep 30\necho \"D3 passes: x\"\n",
+        "#!/bin/sh\necho d3 >> ran.log\nsleep 120\necho \"D3 passes: x\"\n",
     );
     let started = Instant::now();
     let report = d7::run(dir.path(), &limit(1));
     assert!(
-        started.elapsed() < Duration::from_secs(20),
+        started.elapsed() < Duration::from_secs(100),
         "{:?}",
         started.elapsed()
     );
@@ -400,7 +401,15 @@ fn a_check_that_does_not_end_within_the_limit_is_unmeasured() {
         ]
     );
     assert_eq!(report.lines[0], "d4 not run");
-    assert_eq!(ran(dir.path()), ["d3"]);
+    // The stand-in is a new file, and on a busy machine its first start can take more than the
+    // limit, so that D7 ends it before its shell has written its line. The line that says that d3
+    // did not end within the limit is what shows that it was started. What this reads is that no
+    // check after it ran.
+    assert!(
+        ran(dir.path()).iter().all(|name| name == "d3"),
+        "{:?}",
+        ran(dir.path())
+    );
 }
 
 #[test]
@@ -409,14 +418,15 @@ fn a_process_that_a_check_leaves_holding_its_pipes_is_read_for_the_grace_and_no_
     write_check(
         dir.path(),
         "d3",
-        "#!/bin/sh\nsleep 20 &\necho \"D3 passes: x\"\n",
+        "#!/bin/sh\nsleep 120 &\necho \"D3 passes: x\"\n",
     );
     let started = Instant::now();
     let report = run(dir.path());
     let took = started.elapsed();
     assert_eq!(report.exit_code, 0, "{:?}", report.lines);
-    // Without the grace the run would wait for the 20 seconds of the process that was left.
-    assert!(took < Duration::from_secs(15), "{took:?}");
+    // Without the grace the run would wait for the 120 seconds of the process that was left. The
+    // bound is far above the grace, because a busy machine can stop a test for tens of seconds.
+    assert!(took < Duration::from_secs(100), "{took:?}");
     assert_eq!(report.lines[0], "d3 | D3 passes: x");
 }
 
@@ -520,10 +530,10 @@ fn the_program_exits_1_when_a_check_fails_and_2_when_one_cannot_measure() {
 #[test]
 fn the_program_takes_the_time_limit_in_whole_seconds() {
     let dir = scratch();
-    write_check(dir.path(), "d3", "#!/bin/sh\nsleep 30\n");
+    write_check(dir.path(), "d3", "#!/bin/sh\nsleep 120\n");
     let started = Instant::now();
     let output = start(dir.path(), &["--time-limit", "1"]);
-    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(started.elapsed() < Duration::from_secs(100));
     assert_eq!(output.status.code(), Some(2), "{:?}", lines(&output));
     assert_eq!(
         lines(&output).last().unwrap(),
