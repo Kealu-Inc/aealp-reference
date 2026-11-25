@@ -371,8 +371,9 @@ fn end(child: &mut Child) -> String {
     let running = alive(&below).unwrap_or_else(|_| below.clone());
     signals = signals.or(signal("KILL", &running).err());
     thread::sleep(POLL);
-    // A look that cannot be made gives no number; the notes already say that no shell could be
-    // started when that is the cause.
+    // The look before the KILL that cannot be made reads all of them as still running, and the
+    // KILL goes to all of them. The look after it that cannot be made gives no number; the notes
+    // already say that no shell could be started when that is the cause.
     let left = alive(&running).map_or(0, |left| left.len());
     notes(listing.as_deref(), signals.as_deref(), left)
 }
