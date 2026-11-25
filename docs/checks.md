@@ -1,6 +1,6 @@
 # The checks
 
-This repository holds itself to its examples with six checks, numbered D2 to D7. The number opens the line that a check prints, `D2 passes: ...` or `D2 fails: ...`. This document says what D2 to D5, the installer steps of D6 and D7 pass on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
+This repository holds itself to its examples with six checks, numbered D2 to D7. The number opens the line that a check prints, `D2 passes: ...` or `D2 fails: ...`. This document says what D2 to D5 pass on, what the installer steps of D6 pass on, what D7 passes on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
 
 The programs are in the crate `crates/aealp-checks`. Each check has a shell launcher under `checks/`, from `d2` to `d7`. The installer steps of D6 also run alone, as the program `d6-install`, which has no launcher.
 
@@ -79,7 +79,7 @@ A launcher passes its arguments to its program.
 | `checks/d2` | `--root <dir>`: the repository to check, in place of the one that holds the launcher. |
 | `checks/d3`, `checks/d4` | `--root <dir>` and `--bin <file>`: the command line to start. |
 | `checks/d5` | `--root <dir>`, `--bin <file>`, `--second <dir>` and `--second-bin <file>`. |
-| `checks/d7` | `--root <dir>` and `--time-limit <seconds>`: the time that each check may take. |
+| `checks/d7` | `--root <dir>`, a path that is read from the current directory when it is relative, and `--time-limit <seconds>`: the time that each check may take. |
 
 The root is the current directory when there is no `--root`. The launcher starts the program in the repository that holds it.
 
@@ -112,7 +112,7 @@ A control character in any other text of a line, such as the label of an expect 
 
 D6 starts six agent sessions with the `claude` command, so `checks/d7` needs the login that [trials.md](trials.md) describes, and a run takes minutes, not seconds. `checks/d2` is not part of it, and neither are the tests of `cargo test`.
 
-The program prints the time of the run (UTC, RFC 3339), and then, for each check, every line the check printed with the name of the check in front of it, and the exit status of the check:
+The program prints the time of the run (UTC, RFC 3339), and then, for each check, every line the check printed with the name of the check in front of it, and the exit status of the check, or `<name> no status` when the check ended without one:
 
 ```
 2026-11-25T03:39:54Z
@@ -131,19 +131,19 @@ d6 0
 D7 passes: d3 0, d4 0, d5 0, d6 0
 ```
 
-A line that a check printed on standard error has `<name> stderr | ` in front of it. Each line of a check is written with its control characters escaped, as [Escaped text](#escaped-text) says, so that a check cannot print a line that reads as a line of `checks/d7`. `checks/d7` fixes no date of its own: the date of a run is the one that its first line carries.
+A line that a check printed on standard error has `<name> stderr | ` in front of it, and the lines of standard output of a check come before those of its standard error, whatever the order in which the check printed them. Each line of a check is written with its control characters escaped, as [Escaped text](#escaped-text) says, so that a check cannot print a line that reads as a line of `checks/d7`. `checks/d7` fixes no date of its own: the date of a run is the one that its first line carries.
 
 `checks/d7` reads the result of each check as the launchers of D3 to D6 read the result of their program:
 
 - Exit 0 passes when the output holds a line that begins `D<n> passes:` and no line that begins `D<n> fails:` or `unmeasured:`.
 - Exit 1 fails when the output holds a line that begins `D<n> fails:`.
-- Every other result is unmeasured: exit 2, an exit status that is not 0, 1 or 2, an end by a signal, a check that does not end within the time limit, a launcher that cannot be started, exit 0 without its line or with a line of a failure, and exit 1 without its line.
+- Every other result is unmeasured: exit 2, an exit status that is not 0, 1 or 2, an end by a signal, a check that does not end within the time limit, a launcher that cannot be started, a pipe of its output that cannot be read, exit 0 without its line or with a line of a failure, and exit 1 without its line.
 
-It stops at the first check that does not pass. The checks after it are printed as `<name> not run`, and the last line is `D7 fails: checks/<name> exited 1` with exit 1, or `unmeasured: <reason>` with exit 2.
+It stops at the first check that does not pass. The checks after it are printed as `<name> not run`, and the last line is `D7 fails: checks/<name> exited 1` with exit 1, or `unmeasured: <reason>` with exit 2. A check that ended without an exit status that `checks/d7` can read (it did not end within the time limit, a signal ended it, it could not be started, or its output could not be read) has the lines that it printed before, then `<name> no status` in place of its exit status, then `<name> not run` for each check after it, and then the `unmeasured:` line.
 
 Before it starts any check, `checks/d7` requires each of the four launchers to be an executable file. A missing launcher gives `unmeasured:` and exit 2 with no check run, because a demonstration that cannot pass should not start the agent sessions of D6.
 
-A check may take 3600 seconds. `--time-limit <seconds>` sets another time, a whole number of 1 or more, and a check that has not ended by then is ended and read as unmeasured.
+A check may take 3600 seconds. `--time-limit <seconds>` sets another time, a whole number of 1 or more. A check that has not ended by then is ended together with the processes that it started and is read as unmeasured. `checks/d7` lists those processes with `ps`, sends them the signal TERM, which makes a launcher remove its temporary files, and after 2 seconds sends KILL to those that are still running. When `ps` cannot list them, only the check itself is ended, and the `unmeasured:` line says so; when a process is still running after the KILL, the line gives their number. A process that a check leaves behind after it has ended on its own is not ended: the output that it holds open is read for 2 seconds and no longer.
 
 ## The examples
 
