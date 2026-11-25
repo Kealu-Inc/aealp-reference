@@ -334,10 +334,13 @@ enum Stream {
 /// so the first write to the file fails with "File too large" and the program is not killed. A pipe whose
 /// reader is gone would do the same, but on macOS a program that another test thread starts while the pipe
 /// is being made can hold the reader open, and then the write succeeds; a file has no reader to hold.
+/// After the run the file is read again and must still be empty: a byte in it means that the stream could
+/// be written, and then the run proves nothing about a stream that cannot.
 fn run_with_an_unwritable(stream: Stream, file_name: &str, arguments: &[&str]) -> Output {
+    let path = scratch_file(file_name, b"");
     let sink = std::fs::OpenOptions::new()
         .write(true)
-        .open(common::scratch_file(file_name, b""))
+        .open(&path)
         .expect("the scratch file opens for writing");
     let mut command = Command::new("sh");
     command
@@ -352,7 +355,15 @@ fn run_with_an_unwritable(stream: Stream, file_name: &str, arguments: &[&str]) -
         Stream::Output => command.stdout(Stdio::from(sink)),
         Stream::Error => command.stderr(Stdio::from(sink)),
     };
-    command.output().expect("the shell starts")
+    let output = command.output().expect("the shell starts");
+    let written = std::fs::read(&path).expect("the scratch file can be read");
+    assert!(
+        written.is_empty(),
+        "the stream took {} bytes, so the size limit of the shell was not in force: {:?}",
+        written.len(),
+        String::from_utf8_lossy(&written)
+    );
+    output
 }
 
 #[test]
@@ -362,8 +373,7 @@ fn a_verdict_that_cannot_be_written_is_an_error_and_exits_2() {
         "command-line-unwritable-standard-output",
         &["--exchange", "a", &accepted_task()],
     );
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     let message = stderr_of(&output);
     assert!(
         message.starts_with("error: The result cannot be written: "),
@@ -379,6 +389,6 @@ fn an_error_that_cannot_be_reported_still_exits_2_and_leaves_standard_output_emp
         "command-line-unwritable-standard-error",
         &["--exchange"],
     );
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
 }
