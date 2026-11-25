@@ -206,8 +206,8 @@ impl Checker {
 
     /// Validates a record of `exchange`. On refusal, returns every violation, one per item,
     /// ordered by pointer. A member that is missing from an object that is itself reported missing
-    /// is not returned. The rule compares pointers and does not read the schema; the README says
-    /// what that means for a schema with alternative required members.
+    /// is not returned. The rule compares pointers and does not read the schema; `docs/checker.md`
+    /// says what that means for a schema with alternative required members.
     pub fn validate(&self, exchange: Exchange, instance: &Value) -> Result<(), Vec<Violation>> {
         let validator = &self.validators[exchange.index()];
         let mut violations: Vec<Violation> =
