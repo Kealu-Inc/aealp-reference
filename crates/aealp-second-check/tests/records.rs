@@ -138,13 +138,13 @@ fn an_acknowledgement_that_reports_execution_has_a_line_for_each_member_that_doe
     record["run_id"] = json!("run-1");
     record["attempt_id"] = json!("attempt-1");
     record["output_artifacts"] = json!([]);
-    record["completed_at"] = json!("2026-11-19T09:20:00Z");
+    record["timestamps"] = json!({"started_at": "2026-11-19T08:45:00Z", "completed_at": "2026-11-19T09:20:00Z"});
     let (stdout, code, stderr) = judge("execution-members-ack.json", &record, "ack");
     let expected = "\
 refused: invalid ACK execution: attempt ID: is a value that the schema forbids
-refused: invalid ACK execution: completion time: is a value that the schema forbids
 refused: invalid ACK execution: output artifacts: is a value that the schema forbids
 refused: invalid ACK execution: run ID: is a value that the schema forbids
+refused: invalid ACK execution: timestamps: is a value that the schema forbids
 ";
     assert_eq!(stdout, expected);
     assert_eq!(code, Some(1));

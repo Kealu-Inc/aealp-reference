@@ -981,7 +981,7 @@ fn an_acknowledgement_takes_three_statuses_and_refuses_the_statuses_of_a_report(
 
 #[test]
 fn an_acknowledgement_that_carries_a_member_of_execution_is_refused_for_that_member() {
-    for member in ["run_id", "attempt_id", "output_artifacts", "completed_at"] {
+    for member in ["run_id", "attempt_id", "output_artifacts", "timestamps"] {
         for value in [json!("x"), json!(null), json!([]), json!({"a": 1})] {
             let mut record = acknowledgement();
             record[member] = value.clone();

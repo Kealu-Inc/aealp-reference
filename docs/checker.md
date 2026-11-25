@@ -59,7 +59,7 @@ The wording of the reason is fixed by `aealp-check`. It has one of these forms:
 | `expected one of <values>` | is not in the closed set of values that a schema lists. The values come in the order of the schema. |
 | `does not match the pattern <pattern>` | is a string that does not match. The pattern is `^\S+$` for an identifier (no whitespace) and `\S` for a text (at least one character that is not whitespace). |
 | `is not a valid <format>` | is a string that is not in the format, such as `date-time`. |
-| `is a value that the schema forbids` | is present where a schema forbids the member, whatever its value. The schema of the acknowledgement forbids `run_id`, `attempt_id`, `output_artifacts` and `completed_at`. |
+| `is a value that the schema forbids` | is present where a schema forbids the member, whatever its value. The schema of the acknowledgement forbids `run_id`, `attempt_id`, `output_artifacts` and `timestamps`. |
 
 A wrong value that has no wording of its own gets the text of the schema validator. That text can change with a version of the validator.
 
@@ -132,7 +132,7 @@ More lines for handoffs:
 An acknowledgement is refused for a member that it lacks as any record is. Two more cases have lines of their own:
 
 - A status that is not `supported`, `unsupported` or `conflicting` is `invalid`, and the statuses of a report are among them: `refused: invalid ACK5 requirement acknowledgements: status: expected one of "supported", "unsupported", "conflicting"`.
-- A member that reports execution is `invalid`, whatever its value, an empty string, an empty list or `null` included: `refused: invalid ACK execution: run ID: is a value that the schema forbids`. The four members are `run_id`, `attempt_id`, `output_artifacts` and `completed_at`, named `ACK execution: run ID`, `ACK execution: attempt ID`, `ACK execution: output artifacts` and `ACK execution: completion time`. A record that carries several has a line for each.
+- A member that reports execution is `invalid`, whatever its value, an empty string, an empty list or `null` included: `refused: invalid ACK execution: run ID: is a value that the schema forbids`. The four members are `run_id`, `attempt_id`, `output_artifacts` and `timestamps`, named `ACK execution: run ID`, `ACK execution: attempt ID`, `ACK execution: output artifacts` and `ACK execution: timestamps`. A record that carries several has a line for each. Every other member of a report, such as `method`, is accepted in an acknowledgement and not checked.
 
 An exchange that has no acknowledgement is checked as it was, and the fields of the schemas of A, B and C do not change.
 
@@ -168,7 +168,7 @@ How the list of violations is built:
 
 ## Value constraints
 
-`checks/d2` tests that an item is present and, for some items, that it is not empty. A constraint on a value that is present is tested by a record that holds a wrong value. Such a constraint is a type, a constant, a value of an enumeration, a pattern, a minimum length or a format. The changed cases are those records. [checks.md](checks.md#the-changed-cases) says how they are made.
+`checks/d2` tests that an item is present and, for some items, that it is not empty. A constraint on a value that is present is tested by a record that holds a wrong value. Such a constraint is a type, a constant, a value of an enumeration, a pattern, a minimum length or a format. The changed cases are those records. [checks.md](checks.md#the-changed-cases) says how they are made. A member that the schema of the acknowledgement forbids is not such a constraint: it is refused whatever its value, and no class holds it. The `-present` changed cases and the tests of both programs hold it.
 
 A class is one change to the schemas. A case pins a class when the lines that the command prints for the case differ between the schemas and the changed schemas. `checks/d3` and `checks/d4` make that comparison.
 
@@ -177,7 +177,7 @@ There are two kinds of class:
 - The deletion of one keyword from a schema: `type`, `enum`, `const`, `pattern`, `minLength`, `minItems`, `format` or `$ref`.
 - The removal of one value from an enumeration.
 
-`$ref` counts as a keyword. So each field that names a definition has a class of its own, such as a field that stops being held to `$defs/identifier` or `$defs/text`.
+`$ref` counts as a keyword. So each field that names a definition has a class of its own, such as a field that stops being held to `$defs/identifier` or `$defs/text`. The `not` keyword of a member that the schema of the acknowledgement forbids is not among these keywords, so it has no class.
 
 A class is written `<schema>:<pointer of the keyword in the schema file>`. The schema is `A`, `B`, `C` or `ACK`, as in `A:/$defs/identifier/pattern`. A removed enumeration value is written `<schema>:<pointer> without <value>`. A change to the schema of A also changes the records of C, because C takes A in. The schema of the acknowledgement stands alone.
 
@@ -242,6 +242,6 @@ The checker reads one record. It does not check or model:
 - **Runtime observations and external issuers.** Section 06 says that where relevant they are identified separately from the agent returning the record. `issuer.relationship` is free text.
 - **Handoff by reference.** Section 04 says a handoff may reuse the records or verifiable references to them. The schema for C takes the Policy Package inline.
 - **Who assigned a status and on what basis, beyond presence.** Section 06 says every status names who assigned it and on what basis. `assigned_by` and `basis` are required. The schemas check that each is there and not blank. They do not check that the party exists or that the basis supports the status.
-- An acknowledgement is not compared with the Policy Package that it answers, and it is not checked for truth. It names requirements by an identifier, and nothing compares the identifiers with the requirements of the task. A status of `supported`, `unsupported` or `conflicting` is not checked against what the agent can do, and nothing compares an acknowledgement with the report that follows it. The schema refuses the members that report execution, and nothing observes whether the agent did the work.
+- An acknowledgement is not compared with the Policy Package that it answers, and it is not checked for truth. It names requirements by an identifier, and nothing compares the identifiers with the requirements of the task. A status of `supported`, `unsupported` or `conflicting` is not checked against what the agent can do, and nothing compares an acknowledgement with the report that follows it. The schema refuses the four members named above and accepts every other member without checking it, and nothing observes whether the agent did the work.
 - **The rules of behaviour in section 07.** These include the handling of unsupported obligations, the provenance of evidence and the separation of decision states. The code checks records and does not observe behaviour.
 - **Whether work stays within what a task permits.** A task states what the recipient may change in `delegated_scope.may_change`, and the checker checks that it says so. Nothing compares the artifacts or the evidence of a report with that statement, and nothing observes how the agent did the work.

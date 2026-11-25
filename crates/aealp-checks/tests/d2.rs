@@ -1838,7 +1838,7 @@ fn a_name_in_accepted_with_control_characters_is_printed_escaped() {
 
 /// What stands around the directories that hold cases is read too: `examples/` holds the directory
 /// of each exchange and an exchange directory holds `accepted/`, `refused/` and `changed/`, and
-/// each holds nothing else. D2 reads the three exchange directories and `examples/`.
+/// each holds nothing else. D2 reads the four exchange directories and `examples/`.
 #[test]
 fn a_stray_entry_of_examples_or_of_an_exchange_directory_is_an_unexpected_entry() {
     for place in &STRAY_PLACES {

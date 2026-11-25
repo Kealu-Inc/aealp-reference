@@ -13,7 +13,7 @@ The checker looks at what a record says. It takes no position on how the work wa
 - **Record formats.** One JSON Schema for each of the three exchanges (A, a task; B, a report; C, a handoff), and one for the acknowledgement that a receiving agent can return about a Policy Package, in `schemas/`.
 - **A checker.** `aealp-check` reads one record. It prints `accepted`, or one line for each item the protocol requires that the record leaves out.
 - **A second checker.** It shares no code with the first and reads the same schemas, has its own `Cargo.lock`, and gives the same verdict as the first on all 298 records in `examples/`.
-- **A skill for agents** such as Claude Code and Cursor, with an installer. It names the fields of each record and the command that checks one.
+- **A skill for agents** such as Claude Code and Cursor, with an installer. It names the fields of a task, a report and a handoff and the command that checks one.
 - **Examples.** Records that are accepted, records that are refused, and, for each item the protocol requires, a record that lacks exactly that item.
 
 ## Try it
@@ -57,7 +57,7 @@ The checker refuses a record that leaves out an item the protocol requires, and 
 - A task names its policy with a version reference, states each requirement on its own, says what the recipient may change and says what evidence it expects.
 - A report lists its statuses, each `met`, `not_met`, `not_evaluated` or `unsupported`, with who assigned it and on what basis. It names the artifacts it read and wrote, the method, the timestamps and the exceptions and limitations. "Followed" alone is refused.
 - A handoff carries the policy of the child task, a reference to the parent task or to prior evidence, and the origin of each requirement it passes on.
-- An acknowledgement lists, for each requirement that the receiving agent answers, a status that is `supported`, `unsupported` or `conflicting`, with who assigned it and on what basis. It carries no member that reports execution.
+- An acknowledgement lists, for each requirement that the receiving agent answers, a status that is `supported`, `unsupported` or `conflicting`, with who assigned it and on what basis. It says nothing about work done: a record that names a run, an attempt, outputs or the times of a run is refused.
 
 ## The records
 
@@ -132,7 +132,7 @@ Schema: `schemas/exchange-ack-acknowledgement.schema.json`. Site: section 04.
 
 Section 04 says: "A minimal acknowledgement can report supported, unsupported or conflicting requirements without asserting that execution has succeeded." The site gives no fields. This repository reads the sentence as a record of its own, which a receiving agent returns about a Policy Package before it does the work. For each requirement of the Policy Package that it answers, the agent says whether it supports the requirement, does not support it, or finds it in conflict. The record is optional. A task, a report and a handoff are checked as they are with or without an acknowledgement, and none of their fields changes.
 
-An acknowledgement says nothing about whether work was done. The statuses of a report (`met`, `not_met` and `not_evaluated`) are refused in it, and so is a record that carries a `run_id`, an `attempt_id`, `output_artifacts` or a `completed_at`, because each of them says that execution took place.
+An acknowledgement says nothing about whether work was done. The statuses of a report (`met`, `not_met` and `not_evaluated`) are refused in it, and so is a record that carries a `run_id`, an `attempt_id`, `output_artifacts` or `timestamps`, because each of them says that execution took place.
 
 The site states no numbered item for it. ACK1 to ACK6 number the members that this repository requires.
 
@@ -222,10 +222,10 @@ aealp.org lists the minimum information of each exchange and gives no schema. Wh
 | Lengths and formats: identifiers without whitespace, texts that are not blank, RFC 3339 timestamps, at least one entry in `requirements`, `expected_evidence`, `requirement_statuses`, `requirement_acknowledgements`, `delegated_scope.may_change` and `lineage.prior_evidence_refs` | A field that is present says something. |
 | The lists of exchange B that may be empty | An empty list states that there are none, which a missing list does not. `cargo test` holds each of the six lists to it (`an_empty_list_states_that_there_are_none_and_an_absent_list_is_missing` in `crates/aealp-check/tests/validate.rs`). |
 | The acknowledgement as a record of its own, with a schema, an example directory and the `--exchange` value `ack` | Section 04 says what a minimal acknowledgement can report and gives no fields. A record of its own leaves the records of A, B and C as they are, and an exchange without an acknowledgement is accepted as before. |
-| The members of the acknowledgement: `record_id`, `task_id`, `policy_addressed`, `issuer`, `requirement_acknowledgements[]` and `issued_at` required, and `protocol_version` optional | The site gives no fields for it. The members are those that it shares with a report: who issued it, which policy version and which task it is about, a status for each requirement and when it was issued. |
+| The members of the acknowledgement: `record_id`, `task_id`, `policy_addressed`, `issuer`, `requirement_acknowledgements[]` and `issued_at` required, and `protocol_version` optional | The site gives no fields for it. The members are those that a report has in a form of its own: who issued it, which policy version and which task it is about, a status for each requirement and when it was issued. A report holds the time of issue inside `timestamps` and its statuses in `requirement_statuses`. |
 | The status values `supported`, `unsupported` and `conflicting` as the closed set of an acknowledgement | Section 04 names these three kinds of requirement and gives no values. A status needs a fixed set to be checked. |
 | `requirement_acknowledgements[].assigned_by` and `requirement_acknowledgements[].basis` required | A status of an acknowledgement is held to the rule that section 06 states for a status of a report: it names who assigned it and on what basis. |
-| `run_id`, `attempt_id`, `output_artifacts` and `completed_at` refused in an acknowledgement, and the statuses `met`, `not_met` and `not_evaluated` refused | Section 04 says that an acknowledgement reports "without asserting that execution has succeeded". A record that names a run, an attempt, outputs or a completion time asserts that execution took place, and a status of a report says what was done. |
+| `run_id`, `attempt_id`, `output_artifacts` and `timestamps` refused in an acknowledgement, and the statuses `met`, `not_met` and `not_evaluated` refused | Section 04 says that an acknowledgement reports "without asserting that execution has succeeded". A record that names a run, an attempt, outputs or the times of a run asserts that execution took place, and a status of a report says what was done. |
 | The names ACK1 to ACK6 | The site states no numbered item for the acknowledgement. A refusal says which member is missing, and a member that the site does not state has to be named. |
 
 ## Repository layout
