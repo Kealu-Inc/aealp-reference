@@ -77,6 +77,22 @@ fn a_value_that_is_not_utf_8_is_unmeasured_for_each_program() {
                     ["unmeasured: an argument is not valid UTF-8: \"\\xFF\""],
                     "{name} {args:?}"
                 );
+            } else if args.len() == 2 {
+                // The value of `--root` is a path, and a path of that kind is a root that cannot
+                // be read.
+                assert!(
+                    lines
+                        .iter()
+                        .all(|line| line.starts_with("unmeasured: cannot read ")),
+                    "{name} {args:?}: {lines:?}"
+                );
+            } else {
+                // An argument after the root is read as text.
+                assert_eq!(
+                    lines,
+                    ["unmeasured: an argument is not valid UTF-8"],
+                    "{name} {args:?}"
+                );
             }
         }
     }

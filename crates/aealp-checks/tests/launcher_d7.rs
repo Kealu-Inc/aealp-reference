@@ -133,9 +133,9 @@ fn the_launcher_passes_its_arguments_to_the_program() {
 #[test]
 fn a_relative_root_is_read_from_the_repository_that_holds_the_launcher() {
     // The launcher starts the program in the repository that holds it, so a relative `--root` is
-    // read from there and not from the directory that the launcher was started in. The scratch
-    // repository is a directory next to the working directory of the run, and the same root as an
-    // absolute path passes.
+    // read from there and not from the directory that the launcher was started in. The run starts
+    // in the directory above the scratch repository, so the root is the name of a directory that
+    // is in the working directory of the run, and the same root as an absolute path passes.
     let dir = scratch_checks();
     let parent = dir.path().parent().unwrap();
     let name = dir.path().file_name().unwrap();

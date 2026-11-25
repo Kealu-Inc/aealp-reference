@@ -386,8 +386,9 @@ fn the_output_of_a_check_is_read_while_it_runs() {
     assert_eq!(report.lines.len(), 100_002 + 100_000 + 1 + 6 + 1);
 }
 
-/// Whether the process with this number is running. A process that is ended and not yet collected
-/// by its parent counts as running, so a few tries are made.
+/// Whether the process with this number has ended within `seconds`. It looks every 50
+/// milliseconds until then, and once when `seconds` is 0. A process that is ended and not yet
+/// collected by its parent counts as running, which is why more than one look is made.
 fn ended_within(seconds: u64, pid: &str) -> bool {
     let until = Instant::now() + Duration::from_secs(seconds);
     loop {
@@ -406,8 +407,9 @@ fn ended_within(seconds: u64, pid: &str) -> bool {
     }
 }
 
-/// Ends a process that a test started, when it is still running. A process that is gone is left
-/// alone, because its number may be another process by now.
+/// Sends KILL to the process with this number without looking at it first. Its one caller is
+/// `gone_or_ended`, which looks first, because the number of a process that is gone may belong to
+/// another process by now.
 fn end_for_the_test(pid: &str) {
     let _ = Command::new("kill").args(["-9", pid]).status();
 }
@@ -633,6 +635,10 @@ fn when_no_shell_can_be_started_the_line_says_that_a_signal_could_not_be_sent() 
         "{last}"
     );
     assert!(
+        !last.contains("still running"),
+        "the line gives no number for the processes that run on: {last}"
+    );
+    assert!(
         below_running,
         "the process below the check was ended, which the line says it was not"
     );
@@ -723,9 +729,10 @@ fn a_process_that_a_check_leaves_holding_its_pipes_is_read_for_the_grace_and_no_
     let started = Instant::now();
     let report = run(dir.path());
     let took = started.elapsed();
-    // The process that the check left is not D7's to end, and the test ends it.
+    // The process that the check left is not D7's to end, and the test ends it when it is still
+    // running.
     if let Ok(pid) = fs::read_to_string(dir.path().join("sleep.pid")) {
-        let _ = Command::new("kill").arg(pid.trim()).status();
+        let _ = gone_or_ended(0, pid.trim());
     }
     assert_eq!(report.exit_code, 0, "{:?}", report.lines);
     // Without the grace the run would wait for the 120 seconds of the process that was left. The
@@ -888,7 +895,7 @@ fn the_program_takes_the_time_limit_in_whole_seconds() {
 #[test]
 fn a_bad_argument_is_unmeasured_exit_2_with_the_date_line_first_and_nothing_run() {
     let dir = scratch();
-    let cases: [(&[&str], &str); 7] = [
+    let cases: [(&[&str], &str); 9] = [
         (&["--root"], "unmeasured: --root needs a directory"),
         (
             &["--time-limit"],
@@ -908,6 +915,14 @@ fn a_bad_argument_is_unmeasured_exit_2_with_the_date_line_first_and_nothing_run(
         ),
         (
             &["--time-limit", "1.5"],
+            "unmeasured: --time-limit needs a whole number of seconds, 1 or more",
+        ),
+        (
+            &["--time-limit", "18446744073709551616"],
+            "unmeasured: --time-limit needs a whole number of seconds, 1 or more",
+        ),
+        (
+            &["--time-limit", "123456789012345678901234"],
             "unmeasured: --time-limit needs a whole number of seconds, 1 or more",
         ),
         (
