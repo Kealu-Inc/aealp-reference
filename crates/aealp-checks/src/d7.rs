@@ -64,9 +64,10 @@ pub const CHECKS: [&str; 4] = ["d3", "d4", "d5", "d6"];
 /// sessions of up to 300 seconds each, and D3 to D5 may build the workspace first.
 pub const DEFAULT_TIME_LIMIT_SECONDS: u64 = 3600;
 
-/// How long the output of a check is read after the check has ended, for both of its streams
-/// together. A process that the launcher left behind can hold its pipes open, and the output is
-/// read for this long and no longer.
+/// Two waits of the same length. The output of a check is read for this long after the check has
+/// ended, for both of its streams together, because a process that the launcher left behind can
+/// hold its pipes open. A check that has reached the time limit, and the processes below it, get
+/// this long after TERM to end before the KILL.
 const GRACE: Duration = Duration::from_secs(2);
 
 /// How often a running check is looked at.
@@ -370,6 +371,8 @@ fn end(child: &mut Child) -> String {
     let running = alive(&below).unwrap_or_else(|_| below.clone());
     signals = signals.or(signal("KILL", &running).err());
     thread::sleep(POLL);
+    // A look that cannot be made gives no number; the notes already say that no shell could be
+    // started when that is the cause.
     let left = alive(&running).map_or(0, |left| left.len());
     notes(listing.as_deref(), signals.as_deref(), left)
 }
