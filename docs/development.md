@@ -11,7 +11,7 @@ All code is Rust. `install.sh` and the executables under `checks/` are shell lau
 | Crate | Kind | What it is |
 | --- | --- | --- |
 | `crates/aealp-check` | Library and binary | The checker. |
-| `crates/aealp-second-check` | Binary | A second checker, independent of the first. It is outside the workspace and has its own `Cargo.lock`. |
+| `crates/aealp-second-check` | Binary | A second checker that shares no code with the first and reads the same schemas. It is outside the workspace and has its own `Cargo.lock`. |
 | `crates/aealp-install` | Library and binary | The installer of the skill. |
 | `crates/aealp-checks` | Library and binaries | The code that the checks share, and one binary for each check (`d2`, `d3`, `d4`, `d5`, `d6` and `d6-install`) and for `pins`. |
 
@@ -47,11 +47,10 @@ cargo fmt --check --manifest-path crates/aealp-second-check/Cargo.toml
 
 The workspace sets `rust-version` to 1.88 in `[workspace.package]` of `Cargo.toml`, and each crate of the workspace inherits it. The second crate declares 1.88 in its own manifest, and has its own `Cargo.lock`.
 
-- 1.88 is the highest `rust-version` that a package of either `Cargo.lock` declares. `time` 0.3.55 declares 1.88, and `jsonschema` 0.61.2 declares 1.85.
-- The code of this repository needs 1.82, for `Option::is_none_or`.
+- 1.88 is the highest `rust-version` that a package of either `Cargo.lock` declares: `time` 0.3.55 declares 1.88, and `jsonschema` 0.61.2 declares 1.85. The code of this repository itself needs 1.82, for `Option::is_none_or`.
 - A toolchain below 1.88 stops with the version message of cargo, and not with a compiler error.
 
-The version is read from the declarations of the packages. No test builds the workspace with a 1.88 toolchain.
+The tests read the versions that the packages declare. None builds the workspace with a 1.88 toolchain.
 
 `crates/aealp-checks/tests/rust_version.rs` fails when a crate, the second crate among them, does not declare the version, when a package of either `Cargo.lock` requires more, or when the version is higher than the highest that a package outside the workspace and the second crate declares.
 

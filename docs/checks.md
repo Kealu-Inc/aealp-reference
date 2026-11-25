@@ -1,6 +1,6 @@
 # The checks
 
-This repository holds itself to its examples with five checks, D2 to D6. This document says what D2 to D5 and the installer steps of D6 pass on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
+This repository holds itself to its examples with five checks, numbered D2 to D6. The number opens the line that a check prints, `D2 passes: ...` or `D2 fails: ...`. This document says what D2 to D5 and the installer steps of D6 pass on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
 
 The programs are in the crate `crates/aealp-checks`. Each check has a shell launcher under `checks/`, from `d2` to `d6`. The installer steps of D6 also run alone, as the program `d6-install`, which has no launcher.
 
