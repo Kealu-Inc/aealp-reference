@@ -1,4 +1,4 @@
-//! What the launcher tests of D3, D4 and D5 share: the lock that serialises the launchers, the
+//! What the launcher tests of D3 to D7 share: the lock that serialises the launchers, the
 //! target directory and a copy of the checker that no build replaces. A test file takes them with
 //! `mod launcher_support;` beside `mod common;`, whose `repo` this module reads, and uses all of them.
 //!

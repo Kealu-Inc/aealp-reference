@@ -12,7 +12,7 @@
 //! program `pins` prints it.
 //! What D2 to D5 read the cases with (the listing of a directory, the loading of a file, the
 //! findings and the report) is in the private module `corpus`, and `d2::Report`, `d3::Report`,
-//! `d4::Report` and `d5::Report` are its one report type.
+//! `d4::Report` and `d5::Report` are its one report type, which `d7::Report` is as well.
 
 pub mod chosen;
 mod corpus;

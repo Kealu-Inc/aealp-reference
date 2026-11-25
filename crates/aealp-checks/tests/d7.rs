@@ -406,11 +406,16 @@ fn ended_within(seconds: u64, pid: &str) -> bool {
     }
 }
 
+/// Ends a process that a test started and that the program under test should have ended.
+fn end_for_the_test(pid: &str) {
+    let _ = Command::new("kill").args(["-9", pid]).status();
+}
+
 #[test]
 fn a_check_that_does_not_end_within_the_limit_is_ended_with_what_it_started_and_is_unmeasured() {
-    // The first check is the one that does not end, so that no stand-in has to start within the
-    // limit when the machine is busy. The stand-in starts a process of its own and writes its
-    // number first, so that a number that is there is the one of a process that was started.
+    // The first check is the one that does not end. The stand-in starts a process of its own and
+    // writes its number first. The limit of 10 seconds is long enough for a stand-in to start on
+    // a busy machine, so that what the test reads does not depend on the start.
     let dir = scratch();
     write_check(
         dir.path(),
@@ -418,7 +423,7 @@ fn a_check_that_does_not_end_within_the_limit_is_ended_with_what_it_started_and_
         "#!/bin/sh\necho d3 >> ran.log\nsleep 4321 &\necho $! > sleep.pid\necho first line of d3\necho second line of d3\nwait\n",
     );
     let started = Instant::now();
-    let report = d7::run(dir.path(), &limit(3));
+    let report = d7::run(dir.path(), &limit(10));
     assert!(
         started.elapsed() < Duration::from_secs(100),
         "{:?}",
@@ -426,41 +431,27 @@ fn a_check_that_does_not_end_within_the_limit_is_ended_with_what_it_started_and_
     );
     assert_eq!(report.exit_code, 2, "{:?}", report.lines);
     assert_eq!(
-        report.lines[report.lines.len() - 5..],
+        report.lines,
         [
+            "d3 | first line of d3",
+            "d3 | second line of d3",
             "d3 no status",
             "d4 not run",
             "d5 not run",
             "d6 not run",
-            "unmeasured: checks/d3 did not end within 3 seconds"
+            "unmeasured: checks/d3 did not end within 10 seconds"
         ]
     );
-    // What the check printed before it was ended is printed, in order and with its name.
-    let printed: Vec<&str> = report.lines[..report.lines.len() - 5]
-        .iter()
-        .map(String::as_str)
-        .collect();
-    assert!(
-        ["d3 | first line of d3", "d3 | second line of d3"].starts_with(&printed),
-        "{printed:?}"
-    );
-    // The stand-in is a new file, and on a busy machine its first start can take more than the
-    // limit. What this reads is that no check after it ran.
-    assert!(
-        ran(dir.path()).iter().all(|name| name == "d3"),
-        "{:?}",
-        ran(dir.path())
-    );
+    assert_eq!(ran(dir.path()), ["d3"]);
     // The process that the stand-in started is gone when D7 returns.
-    if let Ok(pid) = fs::read_to_string(dir.path().join("sleep.pid")) {
-        assert!(
-            ended_within(5, pid.trim()),
-            "the process {} that the check started is still running",
-            pid.trim()
-        );
-    } else {
-        assert!(printed.is_empty(), "{printed:?}");
-    }
+    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
+    let gone = ended_within(5, pid.trim());
+    end_for_the_test(pid.trim());
+    assert!(
+        gone,
+        "the process {} that the check started is still running",
+        pid.trim()
+    );
 }
 
 #[test]
@@ -474,19 +465,160 @@ fn a_check_that_is_ended_at_the_limit_runs_the_trap_that_removes_its_temporary_f
         "d3",
         "#!/bin/sh\nf=\"$PWD/leftover.tmp\"\n: > \"$f\"\ntrap 'rm -f \"$f\"' EXIT\ntrap 'exit 2' HUP INT TERM\necho d3 >> ran.log\nsh -c 'echo $$ > sleep.pid; exec sleep 4321'\n",
     );
-    let report = d7::run(dir.path(), &limit(3));
+    let report = d7::run(dir.path(), &limit(10));
     assert_eq!(report.exit_code, 2, "{:?}", report.lines);
     assert_eq!(
         report.lines.last().unwrap(),
-        "unmeasured: checks/d3 did not end within 3 seconds"
+        "unmeasured: checks/d3 did not end within 10 seconds"
     );
-    if ran(dir.path()) == ["d3"] {
-        // The shell started, so its temporary file was made, and it is removed.
-        assert!(!dir.path().join("leftover.tmp").exists());
-        if let Ok(pid) = fs::read_to_string(dir.path().join("sleep.pid")) {
-            assert!(ended_within(5, pid.trim()), "the process {pid} is running");
-        }
+    // The shell started, so its temporary file was made, and it is removed.
+    assert_eq!(ran(dir.path()), ["d3"]);
+    assert!(!dir.path().join("leftover.tmp").exists());
+    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
+    let gone = ended_within(5, pid.trim());
+    end_for_the_test(pid.trim());
+    assert!(gone, "the process {pid} is running");
+}
+
+#[test]
+fn a_process_below_a_check_that_ignores_term_is_killed_when_the_grace_has_passed() {
+    // The process below the check ignores TERM, and `exec` keeps that, so only KILL ends it.
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho d3 >> ran.log\nsh -c 'trap \"\" TERM; echo $$ > ignores.pid; exec sleep 4322' &\nwait\n",
+    );
+    let report = d7::run(dir.path(), &limit(10));
+    let pid = fs::read_to_string(dir.path().join("ignores.pid")).unwrap();
+    let gone = ended_within(5, pid.trim());
+    end_for_the_test(pid.trim());
+    assert!(gone, "the process {pid} ignored TERM and is still running");
+    // Nothing is left, so the line has no note.
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "unmeasured: checks/d3 did not end within 10 seconds"
+    );
+}
+
+#[test]
+fn a_process_below_a_check_that_needs_time_after_term_gets_it_before_the_kill() {
+    // The check ends at once on TERM. The process below it needs half a second after TERM to write
+    // its file, and the KILL must not come before that.
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho d3 >> ran.log\nsh -c 'trap \"sleep 0.5; echo done > slow.done; exit 0\" TERM; echo ready > slow.ready; while :; do sleep 0.1; done' &\nwait\n",
+    );
+    let report = d7::run(dir.path(), &limit(10));
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert!(dir.path().join("slow.ready").exists());
+    assert!(
+        dir.path().join("slow.done").exists(),
+        "the process below the check was killed before it had written its file"
+    );
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "unmeasured: checks/d3 did not end within 10 seconds"
+    );
+}
+
+#[test]
+fn a_time_limit_that_the_clock_cannot_count_is_no_limit() {
+    let dir = scratch();
+    let report = d7::run(
+        dir.path(),
+        &Options {
+            time_limit: Duration::from_secs(u64::MAX),
+        },
+    );
+    assert_eq!(report.exit_code, 0, "{:?}", report.lines);
+}
+
+#[test]
+fn the_program_takes_the_largest_whole_numbers_as_a_time_limit() {
+    let dir = scratch();
+    for seconds in ["9223372036854775807", "18446744073709551615"] {
+        let output = start(dir.path(), &["--time-limit", seconds]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{seconds}: {:?}",
+            lines(&output)
+        );
+        assert_eq!(
+            lines(&output).last().unwrap(),
+            "D7 passes: d3 0, d4 0, d5 0, d6 0"
+        );
     }
+}
+
+/// The program started with the `PATH` that is given, which is where it finds `ps` and `sh`.
+fn start_with_path(root: &Path, args: &[&str], path: &Path) -> Output {
+    Command::new(program())
+        .current_dir(root)
+        .args(args)
+        .env("PATH", path)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn when_ps_cannot_list_the_processes_the_line_says_that_only_the_check_was_ended() {
+    let dir = scratch();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("ps"), "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(bin.join("ps"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho d3 >> ran.log\nsleep 4323 &\necho $! > sleep.pid\nwait\n",
+    );
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let output = start_with_path(dir.path(), &["--time-limit", "10"], Path::new(&path));
+    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
+    // The process below the check was not listed, so it was not ended, and the test ends it.
+    let running = !ended_within(0, pid.trim());
+    end_for_the_test(pid.trim());
+    assert_eq!(output.status.code(), Some(2), "{:?}", lines(&output));
+    let last = lines(&output).pop().unwrap();
+    assert!(
+        last.starts_with(
+            "unmeasured: checks/d3 did not end within 10 seconds; the processes below the check could not be listed, so only the check itself was ended (ps exited "
+        ),
+        "{last}"
+    );
+    assert!(running, "the line says that the process was not ended");
+}
+
+#[test]
+fn when_no_shell_can_be_started_the_line_says_that_a_signal_could_not_be_sent() {
+    let dir = scratch();
+    // A `PATH` that holds `ps` and no `sh`.
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let ps = ["/bin/ps", "/usr/bin/ps"]
+        .into_iter()
+        .find(|path| Path::new(path).exists())
+        .expect("a ps");
+    std::os::unix::fs::symlink(ps, bin.join("ps")).unwrap();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho d3 >> ran.log\n/bin/sleep 4324 &\necho $! > sleep.pid\nwait\n",
+    );
+    let output = start_with_path(dir.path(), &["--time-limit", "10"], &bin);
+    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
+    end_for_the_test(pid.trim());
+    assert_eq!(output.status.code(), Some(2), "{:?}", lines(&output));
+    let last = lines(&output).pop().unwrap();
+    assert!(
+        last.starts_with("unmeasured: checks/d3 did not end within 10 seconds; a signal could not be sent (cannot run sh: "),
+        "{last}"
+    );
 }
 
 #[test]

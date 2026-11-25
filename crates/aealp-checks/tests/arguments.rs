@@ -1,4 +1,4 @@
-//! Each program that takes arguments (`d2`, `d3`, `d4`, `d5`, `pins`, `d6-install`) prints
+//! Each program that takes arguments (`d2`, `d3`, `d4`, `d5`, `d7`, `pins`, `d6-install`) prints
 //! `unmeasured:` and exits 2 when an argument is not valid UTF-8, and does not panic. `d5` and
 //! `d6-install` take the value of `--root` as a path, which on unix need not be UTF-8, so for them
 //! a path of that kind is a root that cannot be read; the other four read every argument as text.
@@ -14,10 +14,11 @@ mod common;
 use common::repo;
 
 /// The program, its path, and whether it reads the value of `--root` as text.
-const PROGRAMS: [(&str, &str, bool); 6] = [
+const PROGRAMS: [(&str, &str, bool); 7] = [
     ("d2", env!("CARGO_BIN_EXE_d2"), true),
     ("d3", env!("CARGO_BIN_EXE_d3"), true),
     ("d4", env!("CARGO_BIN_EXE_d4"), true),
+    ("d7", env!("CARGO_BIN_EXE_d7"), true),
     ("pins", env!("CARGO_BIN_EXE_pins"), true),
     ("d5", env!("CARGO_BIN_EXE_d5"), false),
     ("d6-install", env!("CARGO_BIN_EXE_d6-install"), false),
