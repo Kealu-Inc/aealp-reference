@@ -323,20 +323,45 @@ fn a_refusal_prints_nothing_on_standard_error() {
     assert!(stderr_of(&output).is_empty());
 }
 
-/// A pipe that nothing reads: the first write to it fails with a broken pipe.
-fn pipe_with_no_reader() -> std::io::PipeWriter {
-    let (reader, writer) = std::io::pipe().expect("a pipe can be made");
-    drop(reader);
-    writer
+/// The standard stream that a run makes unwritable.
+enum Stream {
+    Output,
+    Error,
+}
+
+/// Runs the program with one of its standard streams on a regular file that nothing can be written to.
+/// The shell sets the size limit of files to 0 and ignores the signal that a write over the limit raises,
+/// so the first write to the file fails with "File too large" and the program is not killed. A pipe whose
+/// reader is gone would do the same, but on macOS a program that another test thread starts while the pipe
+/// is being made can hold the reader open, and then the write succeeds; a file has no reader to hold.
+fn run_with_an_unwritable(stream: Stream, file_name: &str, arguments: &[&str]) -> Output {
+    let sink = std::fs::OpenOptions::new()
+        .write(true)
+        .open(common::scratch_file(file_name, b""))
+        .expect("the scratch file opens for writing");
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            r#"trap '' XFSZ; ulimit -f 0; exec "$@""#,
+            "sh",
+            common::BINARY,
+        ])
+        .args(arguments);
+    match stream {
+        Stream::Output => command.stdout(Stdio::from(sink)),
+        Stream::Error => command.stderr(Stdio::from(sink)),
+    };
+    command.output().expect("the shell starts")
 }
 
 #[test]
 fn a_verdict_that_cannot_be_written_is_an_error_and_exits_2() {
-    let output = Command::new(common::BINARY)
-        .args(["--exchange", "a", &accepted_task()])
-        .stdout(Stdio::from(pipe_with_no_reader()))
-        .output()
-        .expect("the program under test starts");
+    let output = run_with_an_unwritable(
+        Stream::Output,
+        "command-line-unwritable-standard-output",
+        &["--exchange", "a", &accepted_task()],
+    );
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let message = stderr_of(&output);
@@ -349,11 +374,11 @@ fn a_verdict_that_cannot_be_written_is_an_error_and_exits_2() {
 
 #[test]
 fn an_error_that_cannot_be_reported_still_exits_2_and_leaves_standard_output_empty() {
-    let output = Command::new(common::BINARY)
-        .arg("--exchange")
-        .stderr(Stdio::from(pipe_with_no_reader()))
-        .output()
-        .expect("the program under test starts");
+    let output = run_with_an_unwritable(
+        Stream::Error,
+        "command-line-unwritable-standard-error",
+        &["--exchange"],
+    );
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
 }
