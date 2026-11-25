@@ -1,8 +1,10 @@
 # AEALP reference
 
-A reference implementation of the Agentic Engineering Assurance Layer Protocol (AEALP) 0.1: a checker that reads the records agents exchange and refuses the ones that leave out what the protocol requires.
+A reference implementation of the Agentic Engineering Assurance Layer Protocol (AEALP) 0.1: a checker that reads the records agents exchange and refuses the ones that leave out what the protocol requires. It is for people who build or run agents and tools that pass tasks, reports and handoffs to each other.
 
-[AEALP](https://aealp.org) is "a proposed open protocol for carrying engineering policies and execution evidence across AI agents, tools and vendors." Its first version concerns information exchange: what a task must say, what a report must show, and what travels when one agent hands work to another. This repository turns that information into schemas, a command you can run and a skill that teaches an agent to write the records.
+[AEALP](https://aealp.org) is "a proposed open protocol for carrying engineering policies and execution evidence across AI agents, tools and vendors." Its first version concerns information exchange: what a task must say, what a report must show, and what travels when one agent hands work to another. This repository turns that information into schemas, a command you can run and a skill, a package of instructions that an agent such as Claude Code loads, which teaches the agent to write the records.
+
+A report that says only that the policy was followed gives the next agent nothing to check. This checker refuses that report and names the item it lacks.
 
 The checker looks at what a record says. It takes no position on how the work was done.
 
@@ -10,7 +12,7 @@ The checker looks at what a record says. It takes no position on how the work wa
 
 - **Record formats.** One JSON Schema for each of the three exchanges (A, a task; B, a report; C, a handoff), in `schemas/`.
 - **A checker.** `aealp-check` reads one record. It prints `accepted`, or one line for each item the protocol requires that the record leaves out.
-- **An independent second checker.** It has its own code and its own `Cargo.lock`, and it gives the same verdict as the first on all 239 examples.
+- **A second checker.** It shares no code with the first and reads the same schemas, has its own `Cargo.lock`, and gives the same verdict as the first on all 239 examples.
 - **A skill for agents** such as Claude Code and Cursor, with an installer. It names the fields of each record and the command that checks one.
 - **Examples.** Records that are accepted, records that are refused, and, for each item the protocol requires, a record that lacks exactly that item.
 
@@ -42,8 +44,8 @@ The names in the refusals come from aealp.org. `A2` is item 2 of exchange A, the
 
 AEALP describes three exchanges. The reference checks one record of each. The section numbers below are those of aealp.org.
 
-- **A, a task with its Policy Package** (section 05 of aealp.org). The task says which policy applies and in which version, which requirements are individually identified, what the recipient may change and what evidence is expected back.
-- **B, the work product with its Evidence Record** (section 06). The report says what was done against each requirement, who assigned each status and on what basis, how the work was performed, and which exceptions and limitations apply. aealp.org says the executing agent "records limitations, failed checks and unsupported requirements rather than reducing the result to a generic success message".
+- **A, a task with its Policy Package** (section 05 of aealp.org). The Policy Package is what the task says: which policy applies and in which version, which requirements are individually identified, what the recipient may change and what evidence is expected back.
+- **B, the work product with its Evidence Record** (section 06). The Evidence Record is what the report says: what was done against each requirement, who assigned each status and on what basis, how the work was performed, and which exceptions and limitations apply. aealp.org says the executing agent "records limitations, failed checks and unsupported requirements rather than reducing the result to a generic success message".
 - **C, a handoff** (sections 04 and 08). When work moves to another agent, the relevant policy and evidence travel with it. The task that passes work on is the parent task, and the task it creates for the next agent is the child task. Each requirement that the child inherits from the parent carries its origin: the policy it comes from and the version of that policy.
 
 ## What the checker refuses
@@ -163,7 +165,7 @@ It does not check:
 
 ## Where the protocol is silent
 
-aealp.org lists the minimum information of each exchange and gives no schema. Where the reference needs something the written text does not state, it makes a choice. Each choice is listed here with its reason, so that you can see where the reference reads the protocol and where it only follows it.
+aealp.org lists the minimum information of each exchange and gives no schema. Where the reference needs something the written text does not state, it makes a choice. The table lists each choice with its reason, so you can see where the reference follows the text of the site and where it reads something into it.
 
 | Choice | Reason |
 | --- | --- |
@@ -173,7 +175,7 @@ aealp.org lists the minimum information of each exchange and gives no schema. Wh
 | `policy_authority.capacity` as `owner` or `authorized_delegator` | Item 3 reads "Policy owner or authorized delegator". A record says which of the two the party is. |
 | The names `started_at`, `completed_at` and `issued_at` | Item 7 reads "Timestamps" and names none. These say when the work began and ended and when the record was issued. |
 | All three timestamps `started_at`, `completed_at` and `issued_at` required | Item 7 reads "Timestamps" and does not say which. A record that omits one leaves out when the work began, when it ended or when the record was issued. |
-| `requirement_statuses[].assigned_by` and `requirement_statuses[].basis` required | The site says in one sentence, "Every status names who assigned it and on what basis.", under the heading "Illustrative statuses" and after its list of minimum information. That list has nine entries and names neither field, so they are listed here as choices and not as items of the site. |
+| `requirement_statuses[].assigned_by` and `requirement_statuses[].basis` required | The site says in one sentence, "Every status names who assigned it and on what basis.", under the heading "Illustrative statuses" and after its list of minimum information. That list has nine entries and names neither field, so this table lists the two fields as choices of the reference. |
 | The status values `met`, `not_met`, `not_evaluated` and `unsupported` as the closed set | The site lists them under "Illustrative statuses" and labels them illustrative. A status needs a fixed set to be checked. |
 | `protocol_version` fixed to the string `0.1` in A | The schemas read version 0.1. A record of another version is refused. In B the field is optional. |
 | The field names of the requirement attributes: `text`, `scope`, `mandatory`, `reference`, `verification` | The site names the attributes in a sentence and no fields. |
@@ -194,11 +196,11 @@ examples/<exchange>/accepted/ records the checker accepts
 examples/<exchange>/refused/  records the checker refuses, one for each required item
 examples/<exchange>/changed/  accepted records with one item replaced or added
 crates/aealp-check/           the checker: a library and a command
-crates/aealp-second-check/    the second checker, independent of the first; outside the workspace, with its own Cargo.lock
+crates/aealp-second-check/    the second checker, which shares no code with the first; outside the workspace, with its own Cargo.lock
 crates/aealp-install/         the installer of the skill
 crates/aealp-checks/          the programs that check this repository against its examples
-checks/                       launchers for the checks D2 to D6, and their data files
-trials/prompts/               the three prompts that D6 gives an agent
+checks/                       launchers for the five checks (`d2` to `d6`), and their data files
+trials/prompts/               the three prompts that the agent trials (`d6`) give an agent
 skill/aealp/                  the agent skill
 install.sh                    the launcher of the installer
 docs/                         reference documentation
@@ -206,7 +208,7 @@ docs/                         reference documentation
 
 `<exchange>` is `exchange-a`, `exchange-b` or `exchange-c`. All code is Rust. `install.sh` and the executables under `checks/` are shell launchers that start Rust programs.
 
-The repository holds itself to its examples with five checks, D2 to D6, each started by a launcher under `checks/`. D2 runs the checker library over the accepted and refused examples of all three exchanges. D3 and D4 run the command of the checker over the cases of exchanges A and C, and of exchange B. D5 runs the second checker over every case and compares the verdicts. D6 installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker.
+The repository holds itself to its examples with five checks. Each has a launcher under `checks/`, named `d2` to `d6` after the number that opens its pass line, as in `D2 passes: ...`. `d2` runs the checker library over the accepted and refused examples of all three exchanges. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker.
 
 ## Build and test
 

@@ -57,7 +57,7 @@ The program prints a line with the current time (UTC, RFC 3339), and then the li
 
    Each ends the run with exit 2. The JSON holds an e-mail address and organisation ids. The program neither prints nor stores it.
 
-3. The configuration directory of the login. The path `$HOME/.claude/skills/aealp` must not exist. A trial without the skill runs under `$HOME/.claude`, the default configuration directory, and a copy of the skill there is a skill that the trial was meant to leave out. Whether such a copy reaches the agent depends on `--setting-sources project`, which the program does not measure. A copy that reached some of the trials without the skill would let one refusal among the others make D6 pass on a contrast that the run did not establish.
+3. The configuration directory of the login. The path `$HOME/.claude/skills/aealp` must not exist. A trial without the skill runs under `$HOME/.claude`, the default configuration directory, and a copy of the skill there could reach an agent that is meant to work without it. The program does not measure whether such a copy would reach the agent, so it stops with `unmeasured` while one exists.
    - `unmeasured: the configuration directory of the login holds a copy of the skill at $HOME/.claude/skills/aealp, so a trial without it cannot be measured` when the path exists, as a directory, a file or a symbolic link, one that leads nowhere included.
    - `unmeasured: cannot read $HOME/.claude/skills/aealp, the place of a copy of the skill: <error>` when the path cannot be looked at.
    - `unmeasured: HOME is not set, so the configuration directory of the login cannot be searched for a copy of the skill` when `HOME` is not set or is empty.
