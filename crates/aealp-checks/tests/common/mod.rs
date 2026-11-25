@@ -1,6 +1,7 @@
 //! What the test files of `aealp-checks` share: the repository, a copy of a directory tree, the
-//! scratch copy that D2 reads, and JSON files. A test file takes them with `mod common;`, and uses
-//! some of them. The tests of the launchers of D3, D4 and D5 add `launcher_support`.
+//! copy of `schemas/` and `examples/` that D3 and D4 read, the scratch copy that D2 reads (that
+//! one and the two lists of `checks/`), and JSON files. A test file takes them with `mod common;`,
+//! and uses some of them. The tests of the launchers of D3, D4 and D5 add `launcher_support`.
 #![allow(dead_code)]
 
 use std::fs;

@@ -79,15 +79,28 @@ fn a_value_that_is_not_utf_8_is_unmeasured_for_each_program() {
                 );
             } else if args.len() == 2 {
                 // The value of `--root` is a path, and a path of that kind is a root that cannot
-                // be read.
-                assert!(
-                    lines
-                        .iter()
-                        .all(|line| line.starts_with("unmeasured: cannot read ")),
-                    "{name} {args:?}: {lines:?}"
-                );
+                // be read. `d5` first cannot read the two manifests of the crates, which are
+                // paths of the repository and not of the root, and then the two directories of the
+                // root; `d6-install` cannot read the file of the installer in the root. The root
+                // is printed with U+FFFD for the byte that is not UTF-8.
+                let expected: &[&str] = match name {
+                    "d5" => &[
+                        "unmeasured: cannot read crates/aealp-check/Cargo.toml: ",
+                        "unmeasured: cannot read crates/aealp-checks/Cargo.toml: ",
+                        "unmeasured: cannot read \u{FFFD}/schemas: no such directory",
+                        "unmeasured: cannot read \u{FFFD}/examples: no such directory",
+                    ],
+                    "d6-install" => &["unmeasured: cannot read \u{FFFD}/install.sh: "],
+                    other => panic!("{other} has no line for a root that is not UTF-8"),
+                };
+                assert_eq!(lines.len(), expected.len(), "{name} {args:?}: {lines:?}");
+                for (line, prefix) in lines.iter().zip(expected) {
+                    assert!(line.starts_with(prefix), "{name} {args:?}: {lines:?}");
+                }
             } else {
-                // An argument after the root is read as text.
+                // An argument after the root is read as text, and these two programs do not print
+                // the argument where the five others do.
+                assert_eq!(args.len(), 3, "{name} {args:?}");
                 assert_eq!(
                     lines,
                     ["unmeasured: an argument is not valid UTF-8"],
