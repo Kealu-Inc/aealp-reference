@@ -31,11 +31,14 @@
 //! signal ended it, it could not be started, or its output could not be read); the lines that it
 //! printed before are printed as well. A check that D7 did not reach is `d<n> not run`.
 //!
-//! A check that has not ended within the time limit is ended with everything that it started:
-//! D7 lists the processes below it with `ps`, sends the signal TERM to them, and sends KILL to
-//! those that are still there after the grace. A launcher then removes its temporary files, as it
-//! does when a person ends it. A process that a check leaves behind after it has ended on its own
-//! is not ended; its output is read for the grace and no longer.
+//! A check that has not ended within the time limit is ended with the processes that `ps` shows
+//! below it at that moment, its children, their children and so on: D7 sends the signal TERM to
+//! the check and to them, waits for the grace until the check and they have ended, and then sends
+//! KILL to those that are still running. A launcher removes its temporary files when it gets TERM,
+//! as it does when a person ends it. A process whose parent has ended before the listing, and a
+//! process that starts after it, is not one of them: it is not ended and not counted, and the
+//! line of the reason says nothing of it. A process that a check leaves behind after it has ended
+//! on its own is not ended either; its output is read for the grace and no longer.
 //!
 //! The last line is `D7 passes: d3 0, d4 0, d5 0, d6 0` with exit 0, `D7 fails: checks/d<n>
 //! exited 1` with exit 1, or `unmeasured: <reason>` with exit 2. D7 fixes no date: the program that
@@ -69,10 +72,14 @@ const GRACE: Duration = Duration::from_secs(2);
 /// How often a running check is looked at.
 const POLL: Duration = Duration::from_millis(20);
 
+/// How often the processes below a check that is being ended are looked at: one shell is started
+/// for each look.
+const LOOK: Duration = Duration::from_millis(50);
+
 /// What D7 reads besides the repository root.
 pub struct Options {
     /// The time that one check may take. A check that has not ended by then is ended by D7, with
-    /// the processes that it started.
+    /// the processes that `ps` shows below it at that moment.
     pub time_limit: Duration,
 }
 
@@ -280,7 +287,8 @@ fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
         )));
     };
     let (stdout, stderr) = (Reader::new(out), Reader::new(err));
-    let deadline = Instant::now() + options.time_limit;
+    // A limit that the clock cannot add to the time now is no limit.
+    let deadline = Instant::now().checked_add(options.time_limit);
     let mut unended = None;
     let status = loop {
         match child.try_wait() {
@@ -290,7 +298,7 @@ fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
                 break None;
             }
             Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() >= deadline => {
+            Ok(None) if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
                 let notes = end(&mut child);
                 unended = Some(format!(
                     "checks/{name} did not end within {} seconds{notes}",
@@ -327,9 +335,11 @@ fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
     }
 }
 
-/// Ends a check that has not ended within the time limit, with the processes that it started:
-/// they are listed first, then they get TERM, and those that are still there after the grace get
-/// KILL. The result is what the reason of the check says about it, empty when all went well.
+/// Ends a check that has not ended within the time limit, with the processes that `ps` shows below
+/// it at that moment. The check and they get TERM, and D7 waits for the grace until the check and
+/// they have ended; those that are still running then get KILL. A process whose parent has ended
+/// before the listing, and one that starts after it, is not one of them. The result is what the
+/// reason of the check says about the end, empty when all went well.
 fn end(child: &mut Child) -> String {
     let root = child.id();
     let (below, listing) = match descendants(root) {
@@ -338,32 +348,50 @@ fn end(child: &mut Child) -> String {
     };
     let mut all = vec![root];
     all.extend(&below);
-    signal("TERM", &all);
+    let mut signals = signal("TERM", &all).err();
     let grace = Instant::now() + GRACE;
     let mut ended = false;
     while Instant::now() < grace {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            ended = true;
-            break;
+        ended = ended || matches!(child.try_wait(), Ok(Some(_)));
+        if !ended {
+            thread::sleep(POLL);
+            continue;
         }
-        thread::sleep(POLL);
+        // The check has ended and is reaped, so the processes below it are looked at by number.
+        match alive(&below) {
+            Ok(running) if !running.is_empty() => thread::sleep(LOOK),
+            _ => break,
+        }
     }
     if !ended {
         let _ = child.kill();
         let _ = child.wait();
     }
-    // The check has ended and is reaped, so the processes below it are signalled by their own
-    // numbers only.
-    signal("KILL", &below);
+    let running = alive(&below).unwrap_or_else(|_| below.clone());
+    signals = signals.or(signal("KILL", &running).err());
     thread::sleep(POLL);
-    let left = alive(&below);
-    match (listing, left.len()) {
-        (Some(e), _) => format!(
-            "; the processes it started could not be listed, so only the check itself was ended ({e})"
-        ),
-        (None, 0) => String::new(),
-        (None, n) => format!("; {n} of the processes it started are still running"),
+    let left = alive(&running).map_or(0, |left| left.len());
+    notes(listing.as_deref(), signals.as_deref(), left)
+}
+
+/// What the reason of a check that was ended says about the end: that the processes below it
+/// could not be listed, that a signal could not be sent, and how many are still running.
+fn notes(listing: Option<&str>, signals: Option<&str>, left: usize) -> String {
+    let mut text = String::new();
+    if let Some(e) = listing {
+        text.push_str(&format!(
+            "; the processes below the check could not be listed, so only the check itself was ended ({e})"
+        ));
     }
+    if let Some(e) = signals {
+        text.push_str(&format!("; a signal could not be sent ({e})"));
+    }
+    if left > 0 {
+        text.push_str(&format!(
+            "; {left} of the processes below the check are still running"
+        ));
+    }
+    text
 }
 
 /// The numbers of the processes that `root` started and that are still running: its children,
@@ -400,12 +428,13 @@ fn descendants(root: u32) -> Result<Vec<u32>, String> {
 }
 
 /// Sends `signal`, a name such as `TERM`, to each of the processes. A process that is gone is not
-/// an error. The shell of the system sends it, so that no library of signals is needed.
-fn signal(signal: &str, pids: &[u32]) {
+/// an error. The shell of the system sends it, so that no library of signals is needed; the error
+/// is that this shell could not be started.
+fn signal(signal: &str, pids: &[u32]) -> Result<(), String> {
     if pids.is_empty() {
-        return;
+        return Ok(());
     }
-    let _ = Command::new("sh")
+    Command::new("sh")
         .args([
             "-c",
             r#"signal=$1; shift; kill -s "$signal" -- "$@" 2>/dev/null"#,
@@ -416,23 +445,32 @@ fn signal(signal: &str, pids: &[u32]) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()
+        .map(|_| ())
+        .map_err(|e| format!("cannot run sh: {e}"))
 }
 
-/// Those of the processes that are still running.
-fn alive(pids: &[u32]) -> Vec<u32> {
-    pids.iter()
-        .copied()
-        .filter(|pid| {
-            Command::new("sh")
-                .args(["-c", r#"kill -0 "$1" 2>/dev/null"#, "sh", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
-        })
-        .collect()
+/// Those of the processes that are still running, or why that cannot be read. One shell looks at
+/// all of them.
+fn alive(pids: &[u32]) -> Result<Vec<u32>, String> {
+    if pids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            r#"for pid; do kill -0 "$pid" 2>/dev/null && echo "$pid"; done; exit 0"#,
+            "sh",
+        ])
+        .args(pids.iter().map(u32::to_string))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run sh: {e}"))?;
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.trim().parse().ok())
+        .collect())
 }
 
 /// What the exit code and the standard output of the check `name` say.
@@ -589,6 +627,27 @@ mod tests {
         ]);
         assert_eq!(text, "one\n");
         assert_eq!(failure.as_deref(), Some("planted"));
+    }
+
+    #[test]
+    fn the_notes_of_an_end_say_what_could_not_be_listed_or_sent_and_what_is_still_running() {
+        assert_eq!(notes(None, None, 0), "");
+        assert_eq!(
+            notes(Some("ps exited 1"), None, 0),
+            "; the processes below the check could not be listed, so only the check itself was ended (ps exited 1)"
+        );
+        assert_eq!(
+            notes(None, Some("cannot run sh: gone"), 0),
+            "; a signal could not be sent (cannot run sh: gone)"
+        );
+        assert_eq!(
+            notes(None, None, 2),
+            "; 2 of the processes below the check are still running"
+        );
+        assert_eq!(
+            notes(None, Some("x"), 1),
+            "; a signal could not be sent (x); 1 of the processes below the check are still running"
+        );
     }
 
     #[test]
