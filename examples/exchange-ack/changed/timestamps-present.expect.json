@@ -1,8 +1,8 @@
 {
   "base": "acknowledgement-supported.json",
-  "pointer": "/completed_at",
+  "pointer": "/timestamps",
   "change": "added",
   "verdict": "invalid",
-  "item": "ACK execution: completion time",
+  "item": "ACK execution: timestamps",
   "reason": "is a value that the schema forbids"
 }

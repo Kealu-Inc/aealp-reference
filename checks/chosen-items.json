@@ -81,7 +81,7 @@
       {"item": "ACK execution: run ID", "pointer": "/run_id"},
       {"item": "ACK execution: attempt ID", "pointer": "/attempt_id"},
       {"item": "ACK execution: output artifacts", "pointer": "/output_artifacts"},
-      {"item": "ACK execution: completion time", "pointer": "/completed_at"}
+      {"item": "ACK execution: timestamps", "pointer": "/timestamps"}
     ]
   }
 }

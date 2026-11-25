@@ -152,7 +152,7 @@ Every item that a schema requires, at any depth, has a refused example in which 
 
   A stray `.DS_Store` in either directory fails `checks/d2`.
 
-The same rules apply to `changed/`, for `checks/d3` and `checks/d4`: a file is `<name>.json` or `<name>.expect.json`.
+The same rules apply to `changed/`, for `checks/d3` and `checks/d4`, and for `checks/d5` where it reads the acknowledgement: a file is `<name>.json` or `<name>.expect.json`.
 
 The rules also cover the directories that hold them. `examples/` holds the directory of each exchange and nothing else. An exchange directory holds `accepted/`, `refused/` and `changed/` and nothing else. Every other entry is an unexpected entry: a file, a directory of another name, and a symbolic link, whether it points to a directory or to nothing and whatever its name is. `checks/d2` makes this check for `examples/` and the four exchange directories. `checks/d3` makes it for `examples/` and the directories of A and C. `checks/d4` makes it for `examples/` and the directory of B. `checks/d5` reads the corpus as `checks/d3` and `checks/d4` do, the directory of the acknowledgement included, and prints each such entry once.
 
@@ -196,7 +196,7 @@ The pointers that `checks/d2`, `checks/d3` and `checks/d4` derive from a schema 
 - Each required item that stands inside a list entry has a refused example at the second entry, with `1` in its pointer: `/requirements/1/text`, `/requirements/1/enforcement/control` and `/requirement_statuses/1/basis`. For C that includes `/requirements/1/origin` and the two items of an origin.
 - Each list that holds a required item has one refused example at the third entry, with `2` in its pointer. The corpus has `/requirements/2/requirement_id` and `/expected_evidence/2/description` for A and C. It has `/input_artifacts/2/artifact_id`, `/output_artifacts/2/artifact_id` and `/requirement_statuses/2/requirement_id` for B, and `/requirement_acknowledgements/2/requirement_id` for the acknowledgement.
 
-These cases are made from an accepted example with three entries: `task-three-entries.json`, `handoff-three-entries.json`, `report-three-entries.json` and, for the acknowledgement, `acknowledgement-all-statuses.json`. Each case is its base with one item removed, and has an expect file like the cases of the first entry. `checks/d3` and `checks/d4` hold it to its base as they hold those.
+These cases are made from an accepted example with three entries: `task-three-entries.json`, `handoff-three-entries.json`, `report-three-entries.json` and, for the acknowledgement, `acknowledgement-all-statuses.json`. Each case is its base with one item removed, and has an expect file like the cases of the first entry. `checks/d3` and `checks/d4` hold it to its base as they hold those, and `checks/d5` holds the cases of the acknowledgement to theirs.
 
 One case at a second entry is not made from a base of three entries: `missing-requirement-statuses-1-assigned-by.json`, made from `report-minimal.json`.
 
@@ -249,9 +249,9 @@ The changed cases hold the values that the schemas constrain and the refused exa
 - a field that is made present with an allowed value that no accepted example holds;
 - for the acknowledgement, a member that its schema forbids, added to an accepted example.
 
-The changed cases of the acknowledgement include one for each way in which it is refused for saying that work was done. `requirement-acknowledgements-status-met.json`, `requirement-acknowledgements-status-not-met.json` and `requirement-acknowledgements-status-not-evaluated.json` give a requirement a status of a report. `run-id-present.json`, `attempt-id-present.json`, `output-artifacts-present.json` and `completed-at-present.json` add a member that reports execution, and `run-id-empty.json` and `output-artifacts-empty-list.json` add one with an empty value. Each expects the line `refused: invalid <item>: <reason>`. `note-added.json` adds a member that the schema does not list, and expects `accepted`.
+The changed cases of the acknowledgement include one for each way in which it is refused for saying that work was done. `requirement-acknowledgements-status-met.json`, `requirement-acknowledgements-status-not-met.json` and `requirement-acknowledgements-status-not-evaluated.json` give a requirement a status of a report. `run-id-present.json`, `attempt-id-present.json`, `output-artifacts-present.json` and `timestamps-present.json` add a member that reports execution, and `run-id-empty.json` and `output-artifacts-empty-list.json` add one with an empty value. Each expects the line `refused: invalid <item>: <reason>`. `note-added.json` adds a member that the schema does not list, and expects `accepted`.
 
-`checks/d3` and `checks/d4` fail for a changed case that is not its base with the one item changed, for a base that is not an accepted example, and for an expect file that is not valid.
+`checks/d3` and `checks/d4` fail for a changed case that is not its base with the one item changed, for a base that is not an accepted example, and for an expect file that is not valid. `checks/d5` fails for the same in the cases of the acknowledgement, which `checks/d3` and `checks/d4` do not read.
 
 ### The bare-followed report
 
@@ -278,7 +278,7 @@ The whole record is replaced, so the pointer is empty. `checks/d4` also checks t
 The pass line has this form, with `...` standing for the same counts for B, C and ACK:
 
 ```
-D2 passes: A <n> accepted <m> refused, B ..., C ...; control <k> of <k> accepted with the item restored
+D2 passes: A <n> accepted <m> refused, B ..., C ..., ACK ...; control <k> of <k> accepted with the item restored
 ```
 
 The program prints it only when no failure was observed and nothing was unmeasured.
@@ -360,7 +360,7 @@ The pointer in these lines is that of the schema that `checks/d2` is walking whe
 
 ### The lists of item names
 
-`checks/site-items.json` holds the items that the site states. For each exchange it has a label and the JSON pointer of the field that carries each item. The pointers are taken from the rows of [the tables in the README](../README.md#the-records) that the site states: items 1 to 8 for A and items 1 to 9 for B. The site gives exchange C no list, and a handoff reuses the Policy Package, so the list of C is that of A. The site states no item for the acknowledgement, so its list, under the key `ACK`, is empty. The fields that this repository chose are not in this file.
+`checks/site-items.json` holds the items that the site states. For each exchange it has a label and the JSON pointer of the field that carries each item. The pointers are taken from the rows of [the tables in the README](../README.md#the-records) that the site states: items 1 to 8 for A and items 1 to 9 for B. The site gives exchange C no list, and a handoff reuses the Policy Package, so the list of C is that of A. The site states no item for the acknowledgement, so the file has no list for it under the key `ACK`, and the programs read its list as empty. The fields that this repository chose are not in this file.
 
 `checks/chosen-items.json` holds the fields that the site does not state, each with its name. The entry of a field that a schema requires carries `"required": true`. Its list for the acknowledgement names every field of it: the six members that its schema requires, numbered ACK1 to ACK6, the optional `protocol_version` and the four members that its schema forbids.
 

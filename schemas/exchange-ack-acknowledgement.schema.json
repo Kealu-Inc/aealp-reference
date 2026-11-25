@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:aealp-reference:schema:exchange-ack-acknowledgement",
   "title": "Acknowledgement: the answer of a receiving agent about a Policy Package",
-  "description": "This repository's reading of the minimal acknowledgement of AEALP 0.1 (https://aealp.org/specification, section 04): an acknowledgement can report supported, unsupported or conflicting requirements without asserting that execution has succeeded. It is not a statement of conformance to AEALP. The site gives no fields and states no numbered item for it; the field names are this repository's, and ACK1 to ACK6 number the members that the schema requires. The agent that receives a Policy Package returns the acknowledgement before it does the work. Each entry of requirement_acknowledgements says whether the agent supports one requirement of the Policy Package, does not support it, or finds it in conflict. An acknowledgement is a record of its own, and an exchange does not need one. It reports no execution: the schema lists run_id, attempt_id, output_artifacts and completed_at only to refuse a record that carries one of them, whatever its value.",
+  "description": "This repository's reading of the minimal acknowledgement of AEALP 0.1 (https://aealp.org/specification, section 04): an acknowledgement can report supported, unsupported or conflicting requirements without asserting that execution has succeeded. It is not a statement of conformance to AEALP. The site gives no fields and states no numbered item for it; the field names are this repository's, and ACK1 to ACK6 number the members that the schema requires. The agent that receives a Policy Package returns the acknowledgement before it does the work. Each entry of requirement_acknowledgements says whether the agent supports one requirement of the Policy Package, does not support it, or finds it in conflict. An acknowledgement is a record of its own, and an exchange does not need one. It reports no execution: the schema lists run_id, attempt_id, output_artifacts and timestamps only to refuse a record that carries one of them, whatever its value.",
   "type": "object",
   "required": [
     "record_id",
@@ -92,8 +92,8 @@
       "description": "An acknowledgement carries no output artifacts: it does not report that execution produced anything.",
       "not": {}
     },
-    "completed_at": {
-      "description": "An acknowledgement carries no completion time: it does not report that execution has finished.",
+    "timestamps": {
+      "description": "An acknowledgement carries no timestamps: a report holds there the time at which execution began and the time at which it ended, and an acknowledgement reports neither. It has its own issued_at.",
       "not": {}
     }
   },

@@ -1716,11 +1716,12 @@ fn a_repository_without_its_directories_does_not_build_the_checker() {
 
 #[test]
 fn a_schema_that_cannot_be_read_is_unmeasured() {
-    // The walk of the schema of B reads the three schemas, so each of them is needed.
+    // The walk of the schema of B reads the four schemas, so each of them is needed.
     for file in [
         "exchange-b-report.schema.json",
         "exchange-a-task.schema.json",
         "exchange-c-handoff.schema.json",
+        "exchange-ack-acknowledgement.schema.json",
     ] {
         let dir = scratch();
         fs::remove_file(dir.path().join("schemas").join(file)).unwrap();

@@ -368,8 +368,9 @@ fn a_copy_with_a_second_crate_that_gives_the_verdicts_of_the_first_passes() {
     assert_eq!(run.stderr, "");
 }
 
-/// D5 reads the corpus as D3 and D4 do, so a stray entry of `examples/` or of an exchange directory
-/// is a failure of D5, and one that D3 and D4 both find is printed once.
+/// D5 reads the corpus as D3 and D4 do, and the directory of the acknowledgement as well, which D3
+/// and D4 do not read. So a stray entry of `examples/` or of an exchange directory is a failure of
+/// D5, and one that D3 and D4 both find is printed once.
 #[test]
 fn a_stray_entry_of_examples_or_of_an_exchange_directory_is_an_unexpected_entry() {
     let dir = scratch();

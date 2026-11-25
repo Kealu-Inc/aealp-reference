@@ -800,7 +800,7 @@ fn a_member_that_reports_execution_is_refused_in_an_acknowledgement_whatever_its
         ("run_id", "ACK execution: run ID"),
         ("attempt_id", "ACK execution: attempt ID"),
         ("output_artifacts", "ACK execution: output artifacts"),
-        ("completed_at", "ACK execution: completion time"),
+        ("timestamps", "ACK execution: timestamps"),
     ] {
         for value in [
             json!("x"),
@@ -837,15 +837,15 @@ fn an_acknowledgement_that_carries_several_members_of_execution_has_a_line_for_e
     ));
     record["run_id"] = json!("run-1");
     record["output_artifacts"] = json!([]);
-    record["completed_at"] = json!("2026-11-20T10:00:00Z");
+    record["timestamps"] = json!({"completed_at": "2026-11-20T10:00:00Z"});
     record.as_object_mut().unwrap().remove("record_id");
     assert_eq!(
         refusal(&check_record("ack", &record)),
         [
-            "refused: invalid ACK execution: completion time: is a value that the schema forbids",
             "refused: invalid ACK execution: output artifacts: is a value that the schema forbids",
             "refused: missing ACK1 record ID",
             "refused: invalid ACK execution: run ID: is a value that the schema forbids",
+            "refused: invalid ACK execution: timestamps: is a value that the schema forbids",
         ]
     );
 }

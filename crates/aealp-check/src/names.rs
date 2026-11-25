@@ -9,6 +9,9 @@
 //! {"exchanges": {"A": [{"item": "A2 task ID", "pointer": "/task_id"}], "B": [], "C": [], "ACK": []}}
 //! ```
 //!
+//! The file of the site has the keys `A`, `B` and `C` and no `ACK`: the site states no item for the
+//! acknowledgement, and its list is read as empty.
+//!
 //! A pointer writes `0` for the index of a list entry. A pointer that an exchange names in both
 //! lists is an error: an item has one name.
 

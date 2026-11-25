@@ -605,7 +605,7 @@ fn the_schema_of_the_acknowledgement_takes_three_statuses_and_defines_no_member_
     // The four members that report execution are no member of the record: none is required, none
     // has a type or a reference of its own, and each is refused with whatever value it has.
     let required = schema["required"].as_array().unwrap();
-    for member in ["run_id", "attempt_id", "output_artifacts", "completed_at"] {
+    for member in ["run_id", "attempt_id", "output_artifacts", "timestamps"] {
         assert!(!required.contains(&json!(member)), "{member}");
         assert_eq!(schema["properties"][member]["not"], json!({}), "{member}");
         let keywords: BTreeSet<&str> = schema["properties"][member]
