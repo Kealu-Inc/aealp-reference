@@ -1624,7 +1624,7 @@ fn a_second_crate_whose_only_source_is_a_link_that_cannot_be_followed_is_unmeasu
 
 #[test]
 fn a_link_through_a_file_and_a_link_to_itself_are_unmeasured_and_a_link_to_a_missing_file_is_not() {
-    // The README says which links the walk cannot follow: those whose error is not "not found". A
+    // `docs/checks.md` says which links the walk cannot follow: those whose error is not "not found". A
     // link through a file that is not a directory and a link to itself are cannot-read lines, and a
     // link to a file that is not there is a link to nothing. The crate has `src/main.rs`, so none of
     // them empties the tree: the exit code is 2 for the first two and 0 for the third.

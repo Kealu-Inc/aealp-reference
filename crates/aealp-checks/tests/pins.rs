@@ -631,7 +631,7 @@ fn a_corpus_file_whose_name_holds_a_control_character_is_written_out_in_the_unme
 }
 
 #[test]
-fn an_argument_with_a_control_character_is_quoted_in_the_form_the_readme_says() {
+fn an_argument_with_a_control_character_is_quoted_in_the_form_the_documents_give() {
     for (c, shown) in QUOTED {
         let argument = format!("--x{c}error: forged");
         let (code, lines) = pins_lines(&[argument.as_ref()]);

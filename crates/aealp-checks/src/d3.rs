@@ -1303,7 +1303,7 @@ mod tests {
 
     #[test]
     fn a_property_named_zero_is_read_as_the_index_of_a_list_entry() {
-        // The limit that the README names: `required` writes `0` for an index, so a property of
+        // The limit that `docs/checks.md` names: `required` writes `0` for an index, so a property of
         // that name cannot be told from one.
         let later = later_entries(&set(&["/0/x"]));
         assert_eq!(later.second, set(&["/1/x"]));

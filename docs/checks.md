@@ -385,7 +385,7 @@ Each case is a record, an expected exit status and the lines that the command mu
 
 - `examples/<exchange>/accepted/<name>.json` expects `accepted` and exit 0.
 - `examples/<exchange>/refused/<name>.json` expects `refused: missing <item>` and exit 1. `checks/d2` reads these cases too. `<item>` is the `item` of the expect file. When `change` is `emptied` and the item that the case holds is a string or a list, the line ends in ` (empty)`. An emptied object has no ` (empty)`, because an object that lacks what it must hold is missing it. So the `item` of an expect file is the name that the command prints: for an item that the site states, the label in `checks/site-items.json`.
-- `examples/<exchange>/changed/<name>.json` is read only by `checks/d3` and `checks/d4`. It expects the line that its expect file says. [The changed cases](#the-changed-cases) describes them.
+- `examples/<exchange>/changed/<name>.json` is read by `checks/d3` and `checks/d4`, and by `checks/d5`, which counts it. It expects the line that its expect file says. [The changed cases](#the-changed-cases) describes them.
 
 `checks/d3` also checks the case file against its expect file, as the control of `checks/d2` does:
 
@@ -463,7 +463,7 @@ Each case is a report, an expected exit status and the lines that the command mu
 
 - `examples/exchange-b/accepted/<name>.json` expects `accepted` and exit 0.
 - `examples/exchange-b/refused/<name>.json` expects `refused: missing <item>` and exit 1, with ` (empty)` for an emptied string or list, as for `checks/d3`. `checks/d2` reads these cases too. `checks/d4` holds the case file to its expect file as `checks/d3` does: the base is an accepted example that has the pointer, and the case is the base with that one item removed or emptied and nothing else changed.
-- `examples/exchange-b/changed/<name>.json` is read only by `checks/d4`. It expects the line that its expect file says.
+- `examples/exchange-b/changed/<name>.json` is read by `checks/d4` and by `checks/d5`, which counts it. It expects the line that its expect file says.
 
 The cases are the examples of `checks/d2` for B and the changed cases besides. `checks/d4` reads no case of exchange A or C.
 

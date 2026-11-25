@@ -1762,10 +1762,10 @@ fn a_link_with_the_name_of_a_directory_of_an_exchange_is_an_unexpected_entry() {
     );
 }
 
-/// The example that the README gives for a name that holds a newline: a file `a`, a newline and
+/// The example that `docs/checks.md` gives for a name that holds a newline: a file `a`, a newline and
 /// `D2 passes: x.txt` in `accepted/`. The same name that ends in `.json` is an example.
 #[test]
-fn the_name_that_the_readme_gives_as_its_example_is_printed_as_one_line() {
+fn the_name_that_the_documents_give_as_their_example_is_printed_as_one_line() {
     let dir = scratch();
     let accepted = dir.path().join("examples/exchange-a/accepted");
     fs::write(accepted.join("a\nD2 passes: x.txt"), "").unwrap();

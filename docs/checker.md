@@ -117,11 +117,11 @@ The `lineage` of a handoff carries a parent-task reference, at least one prior-e
 
 A handoff that holds neither is `refused: missing A8 parent-task or prior-evidence references`. Its `lineage` is absent, or it is an object that holds neither reference. The one line is for the lineage. It names the site's item, and the site's item does not say which of the two references is required.
 
-Two more lines for handoffs:
+More lines for handoffs:
 
 - A requirement without an origin is `refused: missing C origin of an inherited requirement`.
 - A parent-task reference or a prior-evidence reference that is present and not a string is `invalid`, under the name of that field: `refused: invalid A8 parent-task or prior-evidence references: parent task reference: expected string`.
-- A list of prior-evidence references that is empty is `refused: missing A8 parent-task or prior-evidence references: prior evidence references (empty)`, and a blank entry in it is `refused: missing A8 parent-task or prior-evidence references: one prior evidence reference (empty)`. Both hold when the `lineage` also has a parent-task reference.
+- A list of prior-evidence references that is empty is `refused: missing A8 parent-task or prior-evidence references: prior evidence references (empty)`, and an empty entry in it is `refused: missing A8 parent-task or prior-evidence references: one prior evidence reference (empty)`. Both hold when the `lineage` also has a parent-task reference.
 
 ## The library
 

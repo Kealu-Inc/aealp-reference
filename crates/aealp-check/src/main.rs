@@ -2,7 +2,7 @@
 //!
 //! Prints `accepted` and exits 0, or prints one line per refused item and exits 1. The line is
 //! `refused: missing <item>`, `refused: missing <item> (empty)` or `refused: invalid <item>:
-//! <reason>`, with the item named as the README says. A usage error, an unreadable file or a file
+//! <reason>`, with the item named as `docs/checker.md` says. A usage error, an unreadable file or a file
 //! that is not JSON prints `error: ...` to standard error and exits 2: no judgement was made.
 
 use std::process::ExitCode;

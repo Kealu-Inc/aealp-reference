@@ -12,7 +12,7 @@ The checker looks at what a record says. It takes no position on how the work wa
 
 - **Record formats.** One JSON Schema for each of the three exchanges (A, a task; B, a report; C, a handoff), in `schemas/`.
 - **A checker.** `aealp-check` reads one record. It prints `accepted`, or one line for each item the protocol requires that the record leaves out.
-- **A second checker.** It shares no code with the first and reads the same schemas, has its own `Cargo.lock`, and gives the same verdict as the first on all 239 examples.
+- **A second checker.** It shares no code with the first and reads the same schemas, has its own `Cargo.lock`, and gives the same verdict as the first on all 239 records in `examples/`.
 - **A skill for agents** such as Claude Code and Cursor, with an installer. It names the fields of each record and the command that checks one.
 - **Examples.** Records that are accepted, records that are refused, and, for each item the protocol requires, a record that lacks exactly that item.
 
@@ -77,7 +77,7 @@ Schema: `schemas/exchange-a-task.schema.json`. Site: section 05.
 
 Section 05 says each requirement identifies its task or artifact scope, whether it is mandatory, the instruction or policy reference, and the expected verification or evidence. The schema carries each as a field and checks that it is present and, for a text, not blank.
 
-`enforcement` is optional on a requirement: `{"kind": "narrative" | "deterministic", "control": text}`. A `narrative` enforcement says in words how the requirement is met. A `deterministic` one says that a control enforces it, and `control` is required and names that control. Section 05 says an obligation that needs deterministic enforcement must identify the implementing control, or be escalated as unsupported. The schema models the first half: it checks that a control is named, not that it exists. "Escalated as unsupported" is carried by the status `unsupported` in exchange B and is not checked across records.
+`enforcement` is optional on a requirement: `{"kind": "narrative" | "deterministic", "control": text}`. A `narrative` enforcement says the requirement is met in words rather than by a control, and the record carries no further field for it. A `deterministic` one says that a control enforces it, and `control` is required and names that control. Section 05 says an obligation that needs deterministic enforcement must identify the implementing control, or be escalated as unsupported. The schema models the first half: it checks that a control is named, not that it exists. "Escalated as unsupported" is carried by the status `unsupported` in exchange B and is not checked across records.
 
 The schemas check that an immutable reference is present and non-blank. They do not check that it is immutable: a label such as `latest` is accepted. This holds for `policy.immutable_ref` in A, `policy_addressed.immutable_ref` in B and `requirements[].origin.immutable_ref` in C.
 
@@ -186,7 +186,7 @@ aealp.org lists the minimum information of each exchange and gives no schema. Wh
 | `requirements[].origin` required on every requirement in C | The site says each obligation has its origin (section 08). It does not say that a requirement carries an `origin` object. A record of C has one on every requirement, so that a comparison with the parent can read it. |
 | `origin.policy_id` and `origin.immutable_ref` required in C | The site says each obligation has its origin and does not say what an origin consists of. The diagram writes a policy and a version. |
 | Lengths and formats: identifiers without whitespace, texts that are not blank, RFC 3339 timestamps, at least one entry in `requirements`, `expected_evidence`, `requirement_statuses`, `delegated_scope.may_change` and `lineage.prior_evidence_refs` | A field that is present says something. |
-| The lists of exchange B that may be empty | An empty list states that there are none, which a missing list does not. |
+| The lists of exchange B that may be empty | An empty list states that there are none, which a missing list does not. `cargo test` holds each of the six lists to it (`an_empty_list_states_that_there_are_none_and_an_absent_list_is_missing` in `crates/aealp-check/tests/validate.rs`). |
 
 ## Repository layout
 
@@ -208,7 +208,7 @@ docs/                         reference documentation
 
 `<exchange>` is `exchange-a`, `exchange-b` or `exchange-c`. All code is Rust. `install.sh` and the executables under `checks/` are shell launchers that start Rust programs.
 
-The repository holds itself to its examples with five checks. Each has a launcher under `checks/`, named `d2` to `d6` after the number that opens its pass line, as in `D2 passes: ...`. `d2` runs the checker library over the accepted and refused examples of all three exchanges. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker.
+The repository holds itself to its examples with five checks. Each has a launcher under `checks/`, named `d2` to `d6` after the number that opens its pass line, as in `D2 passes: ...`. The numbers are names, and there is no `d1`. `d2` runs the checker library over the accepted and refused examples of all three exchanges. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker.
 
 ## Build and test
 
