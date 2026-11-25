@@ -1,7 +1,7 @@
 //! Each program that takes arguments (`d2`, `d3`, `d4`, `d5`, `d7`, `pins`, `d6-install`) prints
 //! `unmeasured:` and exits 2 when an argument is not valid UTF-8, and does not panic. `d5` and
 //! `d6-install` take the value of `--root` as a path, which on unix need not be UTF-8, so for them
-//! a path of that kind is a root that cannot be read; the other four read every argument as text.
+//! a path of that kind is a root that cannot be read; the other five read every argument as text.
 //! The launchers pass their arguments on, so what a program takes is what its launcher takes.
 
 #![cfg(unix)]

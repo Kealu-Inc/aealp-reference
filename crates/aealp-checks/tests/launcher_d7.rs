@@ -131,6 +131,34 @@ fn the_launcher_passes_its_arguments_to_the_program() {
 }
 
 #[test]
+fn a_relative_root_is_read_from_the_repository_that_holds_the_launcher() {
+    // The launcher starts the program in the repository that holds it, so a relative `--root` is
+    // read from there and not from the directory that the launcher was started in. The scratch
+    // repository is a directory next to the working directory of the run, and the same root as an
+    // absolute path passes.
+    let dir = scratch_checks();
+    let parent = dir.path().parent().unwrap();
+    let name = dir.path().file_name().unwrap();
+    let mut relative = Command::new(repo().join("checks/d7"));
+    relative.current_dir(parent).arg("--root").arg(name);
+    let output = run_building(&mut relative);
+    assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
+    assert!(
+        stdout(&output).contains("unmeasured: cannot read checks/d3: "),
+        "{}",
+        stdout(&output)
+    );
+    let absolute = run_launcher(dir.path(), &[]);
+    assert_eq!(
+        code(&absolute),
+        0,
+        "{}{}",
+        stdout(&absolute),
+        stderr(&absolute)
+    );
+}
+
+#[test]
 fn the_launcher_finds_the_repository_from_the_path_that_started_it() {
     let dir = scratch_checks();
     let elsewhere = tempfile::tempdir().unwrap();

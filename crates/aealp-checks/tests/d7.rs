@@ -406,9 +406,20 @@ fn ended_within(seconds: u64, pid: &str) -> bool {
     }
 }
 
-/// Ends a process that a test started and that the program under test should have ended.
+/// Ends a process that a test started, when it is still running. A process that is gone is left
+/// alone, because its number may be another process by now.
 fn end_for_the_test(pid: &str) {
     let _ = Command::new("kill").args(["-9", pid]).status();
+}
+
+/// Waits for up to `seconds` for the process to end by itself, ends it for the test when it has
+/// not, and says whether it had ended.
+fn gone_or_ended(seconds: u64, pid: &str) -> bool {
+    let gone = ended_within(seconds, pid);
+    if !gone {
+        end_for_the_test(pid);
+    }
+    gone
 }
 
 #[test]
@@ -424,11 +435,12 @@ fn a_check_that_does_not_end_within_the_limit_is_ended_with_what_it_started_and_
     );
     let started = Instant::now();
     let report = d7::run(dir.path(), &limit(10));
-    assert!(
-        started.elapsed() < Duration::from_secs(100),
-        "{:?}",
-        started.elapsed()
-    );
+    let took = started.elapsed();
+    // The process that the stand-in started is gone when D7 returns. The test ends it when it is
+    // not, before it asserts anything.
+    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
+    let gone = gone_or_ended(5, pid.trim());
+    assert!(took < Duration::from_secs(100), "{took:?}");
     assert_eq!(report.exit_code, 2, "{:?}", report.lines);
     assert_eq!(
         report.lines,
@@ -443,10 +455,6 @@ fn a_check_that_does_not_end_within_the_limit_is_ended_with_what_it_started_and_
         ]
     );
     assert_eq!(ran(dir.path()), ["d3"]);
-    // The process that the stand-in started is gone when D7 returns.
-    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
-    let gone = ended_within(5, pid.trim());
-    end_for_the_test(pid.trim());
     assert!(
         gone,
         "the process {} that the check started is still running",
@@ -466,6 +474,8 @@ fn a_check_that_is_ended_at_the_limit_runs_the_trap_that_removes_its_temporary_f
         "#!/bin/sh\nf=\"$PWD/leftover.tmp\"\n: > \"$f\"\ntrap 'rm -f \"$f\"' EXIT\ntrap 'exit 2' HUP INT TERM\necho d3 >> ran.log\nsh -c 'echo $$ > sleep.pid; exec sleep 4321'\n",
     );
     let report = d7::run(dir.path(), &limit(10));
+    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
+    let gone = gone_or_ended(5, pid.trim());
     assert_eq!(report.exit_code, 2, "{:?}", report.lines);
     assert_eq!(
         report.lines.last().unwrap(),
@@ -474,9 +484,6 @@ fn a_check_that_is_ended_at_the_limit_runs_the_trap_that_removes_its_temporary_f
     // The shell started, so its temporary file was made, and it is removed.
     assert_eq!(ran(dir.path()), ["d3"]);
     assert!(!dir.path().join("leftover.tmp").exists());
-    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
-    let gone = ended_within(5, pid.trim());
-    end_for_the_test(pid.trim());
     assert!(gone, "the process {pid} is running");
 }
 
@@ -491,8 +498,7 @@ fn a_process_below_a_check_that_ignores_term_is_killed_when_the_grace_has_passed
     );
     let report = d7::run(dir.path(), &limit(10));
     let pid = fs::read_to_string(dir.path().join("ignores.pid")).unwrap();
-    let gone = ended_within(5, pid.trim());
-    end_for_the_test(pid.trim());
+    let gone = gone_or_ended(5, pid.trim());
     assert!(gone, "the process {pid} ignored TERM and is still running");
     // Nothing is left, so the line has no note.
     assert_eq!(report.exit_code, 2, "{:?}", report.lines);
@@ -510,9 +516,12 @@ fn a_process_below_a_check_that_needs_time_after_term_gets_it_before_the_kill() 
     write_check(
         dir.path(),
         "d3",
-        "#!/bin/sh\necho d3 >> ran.log\nsh -c 'trap \"sleep 0.5; echo done > slow.done; exit 0\" TERM; echo ready > slow.ready; while :; do sleep 0.1; done' &\nwait\n",
+        "#!/bin/sh\necho d3 >> ran.log\nsh -c 'echo $$ > slow.pid; trap \"sleep 0.5; echo done > slow.done; exit 0\" TERM; echo ready > slow.ready; while :; do sleep 0.1; done' &\nwait\n",
     );
     let report = d7::run(dir.path(), &limit(10));
+    // The shell below the check ends by its own trap; a test that fails leaves it, so it is ended.
+    let pid = fs::read_to_string(dir.path().join("slow.pid")).unwrap();
+    let _ = gone_or_ended(5, pid.trim());
     assert_eq!(report.exit_code, 2, "{:?}", report.lines);
     assert!(dir.path().join("slow.ready").exists());
     assert!(
@@ -581,8 +590,7 @@ fn when_ps_cannot_list_the_processes_the_line_says_that_only_the_check_was_ended
     let output = start_with_path(dir.path(), &["--time-limit", "10"], Path::new(&path));
     let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
     // The process below the check was not listed, so it was not ended, and the test ends it.
-    let running = !ended_within(0, pid.trim());
-    end_for_the_test(pid.trim());
+    let running = !gone_or_ended(0, pid.trim());
     assert_eq!(output.status.code(), Some(2), "{:?}", lines(&output));
     let last = lines(&output).pop().unwrap();
     assert!(
@@ -608,16 +616,82 @@ fn when_no_shell_can_be_started_the_line_says_that_a_signal_could_not_be_sent() 
     write_check(
         dir.path(),
         "d3",
-        "#!/bin/sh\necho d3 >> ran.log\n/bin/sleep 4324 &\necho $! > sleep.pid\nwait\n",
+        "#!/bin/sh\necho $$ > check.pid\ntrap 'echo trapped > trap.ran; exit 0' TERM\necho d3 >> ran.log\n/bin/sleep 4324 &\necho $! > sleep.pid\nwait\n",
     );
     let output = start_with_path(dir.path(), &["--time-limit", "10"], &bin);
-    let pid = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
-    end_for_the_test(pid.trim());
+    let below = fs::read_to_string(dir.path().join("sleep.pid")).unwrap();
+    let check = fs::read_to_string(dir.path().join("check.pid")).unwrap();
+    // The check itself is ended by the KILL after the 2 seconds. It is looked at first, because it
+    // ends by itself when the process that it waits for is ended. No TERM was sent, so the process
+    // below the check is still running, and the test ends it.
+    let check_gone = gone_or_ended(5, check.trim());
+    let below_running = !gone_or_ended(0, below.trim());
     assert_eq!(output.status.code(), Some(2), "{:?}", lines(&output));
     let last = lines(&output).pop().unwrap();
     assert!(
         last.starts_with("unmeasured: checks/d3 did not end within 10 seconds; a signal could not be sent (cannot run sh: "),
         "{last}"
+    );
+    assert!(
+        below_running,
+        "the process below the check was ended, which the line says it was not"
+    );
+    assert!(
+        check_gone,
+        "the check was not ended by the KILL after the grace"
+    );
+    assert!(
+        !dir.path().join("trap.ran").exists(),
+        "the trap of TERM ran, so a TERM reached the check, which the line says was not sent"
+    );
+}
+
+#[test]
+fn a_check_that_ignores_term_is_killed_when_the_grace_has_passed() {
+    // The check ignores TERM, so only the KILL after the 2 seconds ends it.
+    let dir = scratch();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho $$ > check.pid\ntrap '' TERM\necho d3 >> ran.log\nwhile :; do sleep 1; done\n",
+    );
+    let report = d7::run(dir.path(), &limit(10));
+    let pid = fs::read_to_string(dir.path().join("check.pid")).unwrap();
+    let gone = gone_or_ended(5, pid.trim());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "unmeasured: checks/d3 did not end within 10 seconds"
+    );
+    assert!(gone, "the check {pid} ignored TERM and is still running");
+}
+
+#[test]
+fn a_process_two_levels_below_a_check_is_found_and_ended() {
+    // The check starts a shell, which starts a process that ignores TERM, so that only a KILL
+    // that reaches the grandchild ends it. The walk below the check must go past the children.
+    let dir = scratch();
+    fs::write(
+        dir.path().join("mid.sh"),
+        "#!/bin/sh\nsh -c 'trap \"\" TERM; echo $$ > deep.pid; exec sleep 4325' &\nwait\n",
+    )
+    .unwrap();
+    write_check(
+        dir.path(),
+        "d3",
+        "#!/bin/sh\necho d3 >> ran.log\nsh ./mid.sh &\nwait\n",
+    );
+    let report = d7::run(dir.path(), &limit(10));
+    let pid = fs::read_to_string(dir.path().join("deep.pid")).unwrap();
+    let gone = gone_or_ended(5, pid.trim());
+    assert_eq!(report.exit_code, 2, "{:?}", report.lines);
+    assert_eq!(
+        report.lines.last().unwrap(),
+        "unmeasured: checks/d3 did not end within 10 seconds"
+    );
+    assert!(
+        gone,
+        "the process {pid} two levels below the check is still running"
     );
 }
 
@@ -732,6 +806,25 @@ fn the_program_reads_the_root_of_the_option_and_not_the_current_directory() {
     assert_eq!(output.status.code(), Some(0), "{:?}", lines(&output));
     assert_eq!(ran(dir.path()), ["d3", "d4", "d5", "d6"]);
     assert_eq!(ran(elsewhere.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_root_that_cannot_be_made_absolute_is_unmeasured_and_nothing_is_run() {
+    let dir = scratch();
+    // An empty path cannot be made absolute.
+    let output = start(dir.path(), &["--root", ""]);
+    assert_eq!(output.status.code(), Some(2), "{:?}", lines(&output));
+    let printed = lines(&output);
+    assert!(is_date_line(&printed[0]), "{printed:?}");
+    assert_eq!(
+        printed[1..5],
+        ["d3 not run", "d4 not run", "d5 not run", "d6 not run"]
+    );
+    assert!(
+        printed[5].starts_with("unmeasured: cannot make the repository root absolute: "),
+        "{printed:?}"
+    );
+    assert_eq!(printed.len(), 6, "{printed:?}");
 }
 
 #[test]
