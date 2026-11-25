@@ -639,7 +639,7 @@ fn the_bare_followed_report_is_refused_for_the_status_of_each_requirement() {
 }
 
 #[test]
-fn a_report_with_neither_statuses_nor_followed_is_refused_for_the_same_item() {
+fn a_report_with_neither_statuses_nor_followed_is_refused_for_the_statuses() {
     let mut record = read_json(&example(
         "b",
         "changed",
