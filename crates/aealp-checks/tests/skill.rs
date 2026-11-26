@@ -14,9 +14,11 @@ use serde_json::Value;
 mod common;
 use common::{read_json, repo};
 
-// This file takes the lock and the copy of the checker from the module and uses both: the tests
-// start the checker as the copy that `first_program` makes, and the test of the copy holds the lock
-// (`building`) while it builds the checker. The target directory of the module is not used here.
+// This file takes a lock (`launcher_support`) and the copy of the checker from the module and uses
+// both: the tests start the checker as the copy that `first_program` makes, and the first call of
+// `first_program`, the test of the copy (`building`) and the test of the module each hold the lock
+// while they build the checker. The lock belongs to this test file alone. The target directory of
+// the module is not used here.
 #[allow(dead_code)]
 mod launcher_support;
 use launcher_support::{building, first_program};
