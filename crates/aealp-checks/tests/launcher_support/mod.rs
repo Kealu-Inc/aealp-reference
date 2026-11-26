@@ -9,9 +9,11 @@
 //! program under `target/` each time it runs, even when nothing is to be built, and the file is gone
 //! for a moment: a launcher that starts `target/debug/aealp-check` or the program of its own check
 //! while a test builds it prints `unmeasured: cannot run the checker`. The lock is held while a
-//! test runs the real `cargo`, itself or through a launcher, so that no test starts a program while
-//! another builds it. A test that needs a checker as the file that a program is given takes the
-//! copy, which is made once and is not replaced afterwards.
+//! test runs the real `cargo`, itself or through a launcher, so that no test of the file starts a
+//! program while another test of the file builds it. Each test file is a binary of its own and has
+//! a lock of its own, so the lock orders the tests of one file and not those of two files. A test
+//! that needs a checker as the file that a program is given takes the copy, which is made once and
+//! is not replaced afterwards.
 
 use std::fs;
 use std::path::{Path, PathBuf};
