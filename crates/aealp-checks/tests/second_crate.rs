@@ -2,8 +2,9 @@
 //! does not run them, so this test starts `cargo test` for the manifest of the second crate and
 //! reads what it printed. The second crate has a `Cargo.lock` of its own, and builds into the
 //! target directory that the launcher tests use. A test compares that file with the `Cargo.lock`
-//! of the workspace. The test that runs `cargo test` for the second crate holds the lock of
-//! `launcher_support` while it runs, and that lock belongs to this test file alone.
+//! of the workspace. Two tests of this binary hold a lock (`launcher_support`) while they build:
+//! the test that runs `cargo test` for the second crate, and the test of the module, which builds
+//! the checker. The lock orders those two tests, and it belongs to this test file alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
