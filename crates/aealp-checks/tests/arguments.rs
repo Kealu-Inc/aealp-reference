@@ -24,6 +24,14 @@ const PROGRAMS: [(&str, &str, bool); 7] = [
     ("d6-install", env!("CARGO_BIN_EXE_d6-install"), false),
 ];
 
+/// A line that `d5` or `d6-install` prints for a root that is not UTF-8, as the test expects it:
+/// the whole line, or its start where the rest is the message of the operating system.
+#[derive(Debug)]
+enum Expected {
+    Whole(&'static str),
+    Start(&'static str),
+}
+
 fn run(program: &str, args: &[&OsStr]) -> Output {
     Command::new(program)
         .args(args)
@@ -83,21 +91,31 @@ fn a_value_that_is_not_utf_8_is_unmeasured_for_each_program() {
                 // under the root and prints without it, and then the two directories of the root;
                 // `d6-install` cannot read the file of the installer in the root. Where the root is
                 // printed, it shows U+FFFD for the byte that is not UTF-8.
-                let expected: &[&str] = match name {
+                let expected: &[Expected] = match name {
                     "d5" => &[
-                        "unmeasured: cannot read crates/aealp-check/Cargo.toml: ",
-                        "unmeasured: cannot read crates/aealp-checks/Cargo.toml: ",
-                        "unmeasured: cannot read \u{FFFD}/schemas: no such directory",
-                        "unmeasured: cannot read \u{FFFD}/examples: no such directory",
+                        Expected::Start("unmeasured: cannot read crates/aealp-check/Cargo.toml: "),
+                        Expected::Start("unmeasured: cannot read crates/aealp-checks/Cargo.toml: "),
+                        Expected::Whole(
+                            "unmeasured: cannot read \u{FFFD}/schemas: no such directory",
+                        ),
+                        Expected::Whole(
+                            "unmeasured: cannot read \u{FFFD}/examples: no such directory",
+                        ),
                     ],
-                    "d6-install" => &["unmeasured: cannot read \u{FFFD}/install.sh: "],
+                    "d6-install" => &[Expected::Start(
+                        "unmeasured: cannot read \u{FFFD}/install.sh: ",
+                    )],
                     other => panic!("{other} has no line for a root that is not UTF-8"),
                 };
                 assert_eq!(lines.len(), expected.len(), "{name} {args:?}: {lines:?}");
-                for (line, prefix) in lines.iter().zip(expected) {
+                for (index, (line, expected)) in lines.iter().zip(expected).enumerate() {
+                    let matches = match expected {
+                        Expected::Whole(text) => line.as_str() == *text,
+                        Expected::Start(text) => line.starts_with(text),
+                    };
                     assert!(
-                        line.starts_with(prefix),
-                        "{name} {args:?}: expected a line that starts {prefix:?}, got {lines:?}"
+                        matches,
+                        "{name} {args:?}: line {index} is {line:?}, and the test expected {expected:?}; all the lines: {lines:?}"
                     );
                 }
             } else {
