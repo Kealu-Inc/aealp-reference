@@ -102,7 +102,7 @@ The test that stops a run with a directory that the user cannot write is `the_li
 - A test that reads a launcher and not the build gives it a copy of the checker that no build replaces.
 - The tests of `install.sh` run it one at a time. Two runs at once can end each other, because `cargo run` links its binary again at the start of a run.
 
-The locks keep the tests apart from each other, and not from another process. A `cargo build` that another process runs in the same target directory while the tests run can replace the checker that a test starts. A test then prints `cannot run the checker`.
+The locks keep the tests apart from each other, and not from another process. A run of `cargo test` starts the test files one after another, so the lock of a file is enough to keep the tests of the run apart; a runner that starts test files at the same time is not covered. A `cargo build` that another process runs in the same target directory while the tests run can replace the checker that a test starts. A test then prints `cannot run the checker`.
 
 **Data files.**
 

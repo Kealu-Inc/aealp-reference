@@ -4,7 +4,7 @@
 //! Every run gives the launcher `--root` of a scratch repository whose `checks/d3` to `checks/d6`
 //! are stand-ins, so that no test starts a real check, and none starts the agent sessions of D6.
 //! The launcher itself and its program are the ones of this repository. The tests that start the
-//! launcher with the real `cargo` hold the lock of `launcher_support`, so that no launcher of this
+//! launcher with the real `cargo` hold a lock (`launcher_support`), so that no launcher of this
 //! file starts a program while another builds it. The cases that need no build put a `cargo` of
 //! their own first in the `PATH`: a script that prints what the case needs and exits with the
 //! status it needs. Those cases run in every shell of the system that the other launcher tests use,

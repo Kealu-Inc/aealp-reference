@@ -12,9 +12,9 @@
 //! The scratch copies build into the target directory of this workspace, so that the registry
 //! crates are not built again. `cargo build` replaces the file of a program under `target/` each time
 //! it runs, and the file is gone for a moment: the tests that start the launcher with the real
-//! `cargo` hold a lock, so that no launcher of this file starts a program while another builds it.
-//! The cases that need no build put a `cargo` of their own first in the `PATH`: a script that
-//! prints what the case needs and exits with the status it needs.
+//! `cargo` hold a lock (`launcher_support`), so that no launcher of this file starts a program
+//! while another builds it. The cases that need no build put a `cargo` of their own first in the
+//! `PATH`: a script that prints what the case needs and exits with the status it needs.
 
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
