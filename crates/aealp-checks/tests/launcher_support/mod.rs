@@ -1,5 +1,5 @@
 //! What the tests of the launchers of D3 to D7, of the second crate and of the skill share: the
-//! lock that serialises the launchers that build, the target directory and a copy of the checker
+//! lock that serialises the tests that run `cargo`, the target directory and a copy of the checker
 //! that no build replaces. A test file takes the module with `mod launcher_support;` beside
 //! `mod common;`, whose `repo` this module reads, and uses a part of it: `launcher_d3` to
 //! `launcher_d6` use the lock, the target directory and the copy; `launcher_d7` uses the lock;
@@ -8,10 +8,10 @@
 //! The tests of a file run at the same time over one `target/`. `cargo build` replaces the file of a
 //! program under `target/` each time it runs, even when nothing is to be built, and the file is gone
 //! for a moment: a launcher that starts `target/debug/aealp-check` or the program of its own check
-//! while another launcher builds it prints `unmeasured: cannot run the checker`. The lock is held
-//! while a launcher runs with the real `cargo`, so that no launcher starts a program while another
-//! builds it. A test that needs a checker as the file that a program is given takes the copy, which
-//! is made once and is not replaced afterwards.
+//! while a test builds it prints `unmeasured: cannot run the checker`. The lock is held while a
+//! test runs the real `cargo`, itself or through a launcher, so that no test starts a program while
+//! another builds it. A test that needs a checker as the file that a program is given takes the
+//! copy, which is made once and is not replaced afterwards.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,7 +30,7 @@ pub fn target_dir() -> PathBuf {
         .unwrap_or_else(|| repo().join("target"))
 }
 
-/// Held while a launcher runs with the real `cargo`, which builds programs under `target/`.
+/// Held while a test runs the real `cargo`, which builds programs under `target/`.
 static BUILDING: Mutex<()> = Mutex::new(());
 
 pub fn building() -> MutexGuard<'static, ()> {

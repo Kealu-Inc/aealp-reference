@@ -1021,8 +1021,9 @@ fn a_launcher_of_another_clone_measures_that_clone_and_not_the_one_that_starts_i
     assert_eq!(code(&output), 0, "{}{}", stdout(&output), stderr(&output));
 }
 
-// The lock of `launcher_support`, which seven test files take for the launchers that build:
-// `launcher_d3` to `launcher_d7`, `second_crate` and `skill`.
+// The lock of `launcher_support`, which seven test files take while a test runs `cargo`, itself or
+// through a launcher: `launcher_d3` to `launcher_d7`, `second_crate` and `skill`. The test below
+// gives it shell commands in place of `cargo`.
 
 #[test]
 fn launchers_that_build_do_not_run_at_the_same_time() {
