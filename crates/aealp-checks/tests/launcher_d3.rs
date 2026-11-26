@@ -6,10 +6,11 @@
 //! The scratch copies build into the target directory of this workspace, so that the registry
 //! crates are not built again. `cargo build` replaces the file of a program under `target/` each time
 //! it runs, and the file is gone for a moment: the tests that start the launcher with the real
-//! `cargo` hold a lock (`launcher_support`), so that no launcher starts a program while another
-//! builds it, and the tests that read the launcher and not the build give it a copy of the checker
-//! that no build replaces. The cases that need no build put a `cargo` of their own first in the
-//! `PATH`: a script that prints what the case needs and exits with the status it needs.
+//! `cargo` hold a lock (`launcher_support`), so that no launcher of this file starts a program
+//! while another builds it, and the tests that read the launcher and not the build give it a copy
+//! of the checker that no build replaces. The cases that need no build put a `cargo` of their own
+//! first in the `PATH`: a script that prints what the case needs and exits with the status it
+//! needs.
 
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -1026,7 +1027,7 @@ fn a_launcher_of_another_clone_measures_that_clone_and_not_the_one_that_starts_i
 // gives it shell commands in place of `cargo`.
 
 #[test]
-fn launchers_that_build_do_not_run_at_the_same_time() {
+fn commands_run_under_the_lock_do_not_run_at_the_same_time() {
     // Each command logs `start`, waits and logs `end`. With the lock the log reads start, end,
     // start, end, ...; a command that runs beside another logs its `start` before the other's `end`.
     let log = tempfile::NamedTempFile::new().unwrap();
