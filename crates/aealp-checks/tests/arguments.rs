@@ -59,14 +59,17 @@ fn unmeasured_lines(name: &str, args: &[&OsStr], output: &Output) -> Vec<String>
 #[test]
 fn an_option_that_is_not_utf_8_is_unmeasured_for_each_program() {
     let bad = OsStr::from_bytes(b"\xff");
-    for (name, program, _) in PROGRAMS {
+    for (name, program, text) in PROGRAMS {
         let args = [bad];
         let lines = unmeasured_lines(name, &args, &run(program, &args));
-        assert_eq!(lines.len(), 1, "{name}: {lines:?}");
-        assert!(
-            lines[0].starts_with("unmeasured: an argument is not valid UTF-8"),
-            "{name}: {lines:?}"
-        );
+        // The five programs that read every argument as text print the argument after the reason;
+        // `d5` and `d6-install` do not.
+        let expected = if text {
+            "unmeasured: an argument is not valid UTF-8: \"\\xFF\""
+        } else {
+            "unmeasured: an argument is not valid UTF-8"
+        };
+        assert_eq!(lines, [expected], "{name}");
     }
 }
 
