@@ -1,6 +1,9 @@
-//! What the launcher tests of D3 to D7 share: the lock that serialises the launchers, the
-//! target directory and a copy of the checker that no build replaces. A test file takes them with
-//! `mod launcher_support;` beside `mod common;`, whose `repo` this module reads, and uses all of them.
+//! What the tests of the launchers of D3 to D7, of the second crate and of the skill share: the
+//! lock that serialises the launchers that build, the target directory and a copy of the checker
+//! that no build replaces. A test file takes the module with `mod launcher_support;` beside
+//! `mod common;`, whose `repo` this module reads, and uses a part of it: `launcher_d3` to
+//! `launcher_d6` use the lock, the target directory and the copy; `launcher_d7` uses the lock;
+//! `second_crate` uses the lock and the target directory; `skill` uses the lock and the copy.
 //!
 //! The tests of a file run at the same time over one `target/`. `cargo build` replaces the file of a
 //! program under `target/` each time it runs, even when nothing is to be built, and the file is gone
