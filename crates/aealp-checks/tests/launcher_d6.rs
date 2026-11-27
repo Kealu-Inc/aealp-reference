@@ -315,13 +315,13 @@ fn a_compile_error_in_the_check_makes_the_launcher_exit_2() {
 fn a_compile_error_in_the_check_makes_the_launcher_exit_2_under_sh_e() {
     // With -e, a cargo that exits 101 must not end the launcher before it prints its line.
     let dir = scratch_with_a_check_that_does_not_compile();
-    let output = Command::new("sh")
-        .arg("-e")
-        .arg(dir.path().join("checks/d6"))
-        .args(without_claude())
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(
+        Command::new("sh")
+            .arg("-e")
+            .arg(dir.path().join("checks/d6"))
+            .args(without_claude())
+            .env("CARGO_TARGET_DIR", target_dir()),
+    );
     assert_a_compile_error_is_unmeasured(&output);
 }
 
