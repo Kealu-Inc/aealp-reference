@@ -16,10 +16,10 @@
 //! test runs the real `cargo`, itself or through a launcher, so that no test of the file starts a
 //! program while another test of the file builds it. The test of this module holds it longer, past
 //! its build, while it moves the built file aside, starts the copy and moves the file back, so that
-//! no build of the file runs in that time. Each test file is a binary of its own and has a lock of
-//! its own, so the lock orders the tests of one file and not those of two files. A test that needs
-//! a checker as the file that a program is given takes the copy, which is made once and is not
-//! replaced afterwards.
+//! no build of the checker runs in that time. Each test file is a binary of its own and has a lock
+//! of its own, so the lock orders the tests of one file and not those of two files. A test that
+//! needs a checker as the file that a program is given takes the copy, which is made once and is
+//! not replaced afterwards.
 
 use std::fs;
 use std::path::{Path, PathBuf};
