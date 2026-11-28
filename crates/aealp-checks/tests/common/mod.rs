@@ -1,8 +1,9 @@
 //! What the test files of `aealp-checks` share: the repository, a copy of a directory tree, the
 //! copy of `schemas/` and `examples/` that D3 and D4 read, the scratch copy that D2 reads (that
 //! one and the two lists of `checks/`), and JSON files. A test file takes them with `mod common;`,
-//! and uses some of them. The tests of the launchers of D3 to D7, of the second crate and of the
-//! skill (`launcher_d3` to `launcher_d7`, `second_crate` and `skill`) add `launcher_support`.
+//! and uses some of them. The tests of the launchers of D2 to D7, of the second crate and of the
+//! skill (`launcher` and `launcher_d3` to `launcher_d7`, `second_crate` and `skill`) add
+//! `launcher_support`.
 #![allow(dead_code)]
 
 use std::fs;
