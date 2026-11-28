@@ -4,28 +4,35 @@
 //! orders only its own tests, so each file that builds needs a lock, and a file that has none fails
 //! only when two of its tests meet.
 //!
-//! This test reads the sources of the test files, the files directly under `tests/`, and finds a
-//! file that starts `cargo` by the words in `STARTS_CARGO`. It asks three things:
+//! This test reads the sources of the test files, which are the files directly under `tests/` and
+//! the `main.rs` of each folder there, and finds a file that starts `cargo` by the words in
+//! `STARTS_CARGO`. It asks three things:
 //!
 //! - A file that starts `cargo` is in `LOCKED` or in `OTHER`. A new file that starts `cargo` and is
 //!   in neither list fails, whether or not it takes `launcher_support`.
-//! - A file in `LOCKED` takes `launcher_support`, and each of its functions that starts a command
-//!   or the build holds the lock, gives the command a `PATH` of its own that holds a stand-in
-//!   `cargo` or none, names a toolchain that is not installed so that `cargo` stops before it
-//!   builds, or is in `EXEMPT` with the reason it needs none.
+//! - A file in `LOCKED` takes `launcher_support`, and each part of it that starts a command or the
+//!   build, a function or a type with its methods, holds the lock, gives the command a `PATH` of
+//!   its own that holds a stand-in `cargo` or none, names a toolchain that is not installed so that
+//!   `cargo` stops before it builds, or is in `EXEMPT` with the reason it needs none.
 //! - A file in `OTHER` starts `cargo` and names the reason it needs no part in that lock, and where
 //!   the file has a lock of its own, a word of that lock is still in its source.
 //!
-//! The test reads words and not meaning. It does not find a file that starts `cargo` through a
-//! function of the library that no word of `STARTS_CARGO` names, and it does not check that each
-//! test of a file in `OTHER` takes the lock of its own file. A function that holds the lock for one
-//! command and starts another without it is found only when that command is one of the words in
-//! `STARTS_COMMAND`, and a function that holds the lock is not read for what it starts. The tests
-//! at the end take the sources, change one in memory in the way a fault would, and check that the
-//! change is found.
+//! The test reads words and not meaning. It does not find:
+//!
+//! - a start of `cargo` that no word of `STARTS_CARGO` names, such as a launcher path that is built
+//!   from two pieces, or a function of the library that builds and that no word names;
+//! - a test file that the manifest names with a `[[test]]` table, and the files that a test file
+//!   takes with `mod`, such as `common/mod.rs` and `launcher_support/mod.rs`;
+//! - a second command in a part that holds the lock with `building()` or names a `PATH` or a
+//!   toolchain: the whole part counts as covered;
+//! - whether each test of a file in `OTHER` takes the lock of its own file.
+//!
+//! The tests at the end take the sources, change one in memory in the way a fault would, and check
+//! that the change is found, and that the faults the change adds are those and no others.
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 mod common;
 use common::repo;
@@ -112,7 +119,7 @@ const EXEMPT: [(&str, &str, &str); 2] = [
 /// The words that show a test file starts `cargo`, outside its comment lines: the program, the
 /// variable `CARGO`, the library function that builds the checker, a launcher and the installer.
 const STARTS_CARGO: [&str; 5] = [
-    "\"cargo\"",
+    "cargo",
     "\"CARGO\"",
     "build_cli(",
     "checks/d",
@@ -129,15 +136,27 @@ const GUARD: &str = "building()";
 /// installed: the `cargo` that the command finds is a stand-in, none, or one that stops at once.
 const NO_BUILD: [&str; 2] = ["\"PATH\"", "\"RUSTUP_TOOLCHAIN\""];
 
-/// The test files directly under `tests/`, by name, without their comment lines.
+/// The test files of this crate, without their comment lines: each `.rs` file directly under
+/// `tests/`, by its name, and each `main.rs` in a folder of `tests/`, which cargo takes as a test
+/// file of its own, by `folder/main.rs`.
 fn sources() -> BTreeMap<String, String> {
-    let dir = repo().join("crates/aealp-checks/tests");
+    sources_in(&repo().join("crates/aealp-checks/tests"))
+}
+
+fn sources_in(dir: &Path) -> BTreeMap<String, String> {
     let mut sources = BTreeMap::new();
-    for entry in fs::read_dir(&dir).unwrap() {
+    for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().is_some_and(|extension| extension == "rs") {
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            sources.insert(name, without_comments(&fs::read_to_string(&path).unwrap()));
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let (name, file) = if path.is_dir() {
+            (format!("{name}/main.rs"), path.join("main.rs"))
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            (name, path)
+        } else {
+            continue;
+        };
+        if let Ok(text) = fs::read_to_string(file) {
+            sources.insert(name, without_comments(&text));
         }
     }
     sources
@@ -165,18 +184,25 @@ fn parts(code: &str) -> Vec<String> {
     parts
 }
 
-/// The name of the function that a part declares, if it declares one.
+/// The name of the function that a part declares, whatever comes before `fn` in its first line:
+/// `pub`, `pub(crate)`, `async`, `const` or `unsafe`.
 fn function_name(part: &str) -> Option<&str> {
-    part.lines()
-        .find_map(|line| {
-            line.strip_prefix("pub fn ")
-                .or_else(|| line.strip_prefix("fn "))
-        })
-        .map(|rest| {
-            &rest[..rest
-                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .unwrap_or(rest.len())]
-        })
+    let mut words = part.lines().next()?.split_whitespace();
+    words.find(|word| *word == "fn")?;
+    let name = words.next()?;
+    let end = name
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(name.len());
+    Some(&name[..end])
+}
+
+/// What a part is called in a fault: its function, or its first line when it is another kind of
+/// part, such as the `impl` of a type, whose methods are read as part of it.
+fn label(part: &str) -> String {
+    function_name(part).map_or_else(
+        || part.lines().next().unwrap_or("").trim().to_owned(),
+        str::to_owned,
+    )
 }
 
 fn starts_command(part: &str) -> bool {
@@ -213,15 +239,13 @@ fn faults(sources: &BTreeMap<String, String>) -> Vec<String> {
             faults.push(format!("{file} is in LOCKED and takes no launcher_support"));
         }
         for part in parts(code) {
-            let Some(function) = function_name(&part) else {
-                continue;
-            };
             let exempt = EXEMPT
                 .iter()
-                .any(|(f, name, _)| *f == file && *name == function);
+                .any(|(f, name, _)| *f == file && function_name(&part) == Some(*name));
             if starts_without_a_lock(&part) && !exempt {
                 faults.push(format!(
-                    "{file}: {function} starts a command or the build and does not hold the lock of launcher_support"
+                    "{file}: {} starts a command or the build and does not hold the lock of launcher_support",
+                    label(&part)
                 ));
             }
         }
@@ -258,23 +282,31 @@ fn faults(sources: &BTreeMap<String, String>) -> Vec<String> {
     faults
 }
 
-/// `sources` with `old` in `file` replaced by `new`, the text being there once.
-fn changed(
-    sources: &BTreeMap<String, String>,
-    file: &str,
-    old: &str,
-    new: &str,
-) -> BTreeMap<String, String> {
-    let mut changed = sources.clone();
-    let code = changed.get_mut(file).unwrap();
+/// `old` in `file` replaced by `new`, the text being there once.
+fn replace_once(sources: &mut BTreeMap<String, String>, file: &str, old: &str, new: &str) {
+    let code = sources.get_mut(file).unwrap();
     assert_eq!(
         code.matches(old).count(),
         1,
         "{file} does not hold {old:?} once, and this test changes that text"
     );
     *code = code.replace(old, new);
-    changed
 }
+
+/// The faults that `change` of the real sources adds to the faults that the real sources have, so
+/// that a test of the change does not depend on the real sources being free of faults.
+fn added_by(change: impl FnOnce(&mut BTreeMap<String, String>)) -> Vec<String> {
+    let mut sources = sources();
+    let before = faults(&sources);
+    change(&mut sources);
+    faults(&sources)
+        .into_iter()
+        .filter(|fault| !before.contains(fault))
+        .collect()
+}
+
+const UNLOCKED: &str =
+    "starts a command or the build and does not hold the lock of launcher_support";
 
 #[test]
 fn each_test_file_that_starts_cargo_holds_the_lock_or_says_why_it_needs_none() {
@@ -309,124 +341,201 @@ fn the_lists_name_each_file_once_and_each_exemption_a_reason() {
 fn a_hold_taken_out_of_a_helper_is_found() {
     // The helper of `checks/d3` runs the launcher through the lock; the same helper that runs it
     // itself starts the real cargo with no lock.
-    let sources = changed(
-        &sources(),
-        "launcher_d3.rs",
-        "run_building(&mut command)",
-        "command.output().unwrap()",
-    );
+    let found = added_by(|sources| {
+        replace_once(
+            sources,
+            "launcher_d3.rs",
+            "run_building(&mut command)",
+            "command.output().unwrap()",
+        );
+    });
     assert_eq!(
-        faults(&sources),
-        vec![
-            "launcher_d3.rs: run_launcher starts a command or the build and does not hold the lock of launcher_support"
-        ]
+        found,
+        vec![format!("launcher_d3.rs: run_launcher {UNLOCKED}")]
     );
 }
 
 #[test]
 fn a_hold_taken_out_of_a_test_is_found() {
-    let sources = changed(
-        &sources(),
-        "launcher_d3.rs",
-        "run_building(launcher_with_the_copy(&repo()).current_dir(std::env::temp_dir()))",
-        "launcher_with_the_copy(&repo()).current_dir(std::env::temp_dir()).output().unwrap()",
-    );
+    let found = added_by(|sources| {
+        replace_once(
+            sources,
+            "launcher_d3.rs",
+            "run_building(launcher_with_the_copy(&repo()).current_dir(std::env::temp_dir()))",
+            "launcher_with_the_copy(&repo()).current_dir(std::env::temp_dir()).output().unwrap()",
+        );
+    });
     assert_eq!(
-        faults(&sources),
-        vec![
-            "launcher_d3.rs: the_launcher_runs_from_any_current_directory starts a command or the build and does not hold the lock of launcher_support"
-        ]
+        found,
+        vec![format!(
+            "launcher_d3.rs: the_launcher_runs_from_any_current_directory {UNLOCKED}"
+        )]
     );
 }
 
 #[test]
 fn a_guard_taken_out_of_a_test_is_found() {
-    let sources = changed(
-        &sources(),
-        "skill.rs",
-        "    let _building = building();\n    let built = build_cli(&repo())",
-        "    let built = build_cli(&repo())",
-    );
+    let found = added_by(|sources| {
+        replace_once(
+            sources,
+            "skill.rs",
+            "    let _building = building();\n    let built = build_cli(&repo())",
+            "    let built = build_cli(&repo())",
+        );
+    });
     assert_eq!(
-        faults(&sources),
-        vec![
-            "skill.rs: the_checker_that_the_tests_start_is_a_copy_and_not_the_built_file starts a command or the build and does not hold the lock of launcher_support"
-        ]
+        found,
+        vec![format!(
+            "skill.rs: the_checker_that_the_tests_start_is_a_copy_and_not_the_built_file {UNLOCKED}"
+        )]
+    );
+}
+
+#[test]
+fn a_function_declared_in_another_way_is_read() {
+    // The first fault again, in a function that is `pub(crate)`, `async`, `const` or `unsafe`.
+    for declaration in ["pub(crate) fn", "async fn", "const fn", "unsafe fn"] {
+        let found = added_by(|sources| {
+            replace_once(
+                sources,
+                "launcher.rs",
+                "fn run_launcher(root: &Path) -> Output {",
+                &format!("{declaration} run_launcher(root: &Path) -> Output {{"),
+            );
+            replace_once(
+                sources,
+                "launcher.rs",
+                "run_building(&mut command)",
+                "command.output().unwrap()",
+            );
+        });
+        assert_eq!(
+            found,
+            vec![format!("launcher.rs: run_launcher {UNLOCKED}")],
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn a_method_in_an_impl_is_read() {
+    let found = added_by(|sources| {
+        sources.get_mut("launcher_d3.rs").unwrap().push_str(
+            "\nstruct Probe;\n\nimpl Probe {\n    fn run(&self) -> Output {\n        Command::new(repo().join(\"checks/d3\")).env(\"CARGO_TARGET_DIR\", target_dir()).output().unwrap()\n    }\n}\n",
+        );
+    });
+    assert_eq!(
+        found,
+        vec![format!("launcher_d3.rs: impl Probe {{ {UNLOCKED}")]
     );
 }
 
 #[test]
 fn a_test_file_that_takes_no_launcher_support_is_found() {
-    let sources = changed(
-        &sources(),
-        "launcher_d4.rs",
-        "mod launcher_support;",
-        "mod something_else;",
-    );
+    let found = added_by(|sources| {
+        replace_once(
+            sources,
+            "launcher_d4.rs",
+            "mod launcher_support;",
+            "mod something_else;",
+        );
+    });
     assert_eq!(
-        faults(&sources),
+        found,
         vec!["launcher_d4.rs is in LOCKED and takes no launcher_support"]
     );
 }
+
+const NEW_FILE_FAULT: &str = "starts cargo and is in neither LOCKED nor OTHER: take launcher_support and hold its lock, or list it in OTHER with the reason it needs none";
 
 #[test]
 fn a_new_test_file_that_starts_cargo_with_no_lock_is_found() {
     // A file that takes no `launcher_support`, whose helper runs the real launcher in the target
     // directory of the workspace.
-    let mut sources = sources();
-    sources.insert(
-        "launcher_d8.rs".to_owned(),
-        "mod common;\nuse common::repo;\n\nfn run_launcher() -> std::process::Output {\n    let mut command = Command::new(repo().join(\"checks/d8\"));\n    command.env(\"CARGO_TARGET_DIR\", repo().join(\"target\"));\n    command.output().unwrap()\n}\n".to_owned(),
-    );
-    assert_eq!(
-        faults(&sources),
-        vec![
-            "launcher_d8.rs starts cargo and is in neither LOCKED nor OTHER: take launcher_support and hold its lock, or list it in OTHER with the reason it needs none"
-        ]
-    );
+    let found = added_by(|sources| {
+        sources.insert(
+            "launcher_d8.rs".to_owned(),
+            "mod common;\nuse common::repo;\n\nfn run_launcher() -> std::process::Output {\n    let mut command = Command::new(repo().join(\"checks/d8\"));\n    command.env(\"CARGO_TARGET_DIR\", repo().join(\"target\"));\n    command.output().unwrap()\n}\n".to_owned(),
+        );
+    });
+    assert_eq!(found, vec![format!("launcher_d8.rs {NEW_FILE_FAULT}")]);
+}
+
+#[test]
+fn a_new_test_file_that_starts_cargo_in_a_longer_text_is_found() {
+    let found = added_by(|sources| {
+        sources.insert(
+            "launcher_d9.rs".to_owned(),
+            "fn build() {\n    Command::new(\"sh\").arg(\"-c\").arg(\"cargo build -p aealp-check\").output().unwrap();\n}\n".to_owned(),
+        );
+    });
+    assert_eq!(found, vec![format!("launcher_d9.rs {NEW_FILE_FAULT}")]);
+}
+
+#[test]
+fn a_test_file_in_a_folder_is_read() {
+    // Cargo takes `tests/extra/main.rs` as a test file of its own.
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("extra")).unwrap();
+    fs::write(
+        dir.path().join("extra/main.rs"),
+        "// a comment\nfn build() { Command::new(\"cargo\").output().unwrap(); }\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.path().join("module")).unwrap();
+    fs::write(dir.path().join("module/mod.rs"), "fn other() {}\n").unwrap();
+    fs::write(dir.path().join("top.rs"), "fn top() {}\n").unwrap();
+    fs::write(dir.path().join("notes.txt"), "text\n").unwrap();
+    let sources = sources_in(dir.path());
+    let names: Vec<&str> = sources.keys().map(String::as_str).collect();
+    assert_eq!(names, ["extra/main.rs", "top.rs"]);
+    assert!(!sources["extra/main.rs"].contains("a comment"));
+    assert!(faults(&sources).contains(&format!("extra/main.rs {NEW_FILE_FAULT}")));
 }
 
 #[test]
 fn a_file_in_other_that_loses_its_own_lock_is_found() {
-    let sources = changed(
-        &sources(),
-        "d6_trials.rs",
-        "fn building() -> MutexGuard<'static, ()> {",
-        "fn something_else() -> MutexGuard<'static, ()> {",
-    );
+    let found = added_by(|sources| {
+        replace_once(
+            sources,
+            "d6_trials.rs",
+            "fn building() -> MutexGuard<'static, ()> {",
+            "fn something_else() -> MutexGuard<'static, ()> {",
+        );
+    });
     assert_eq!(
-        faults(&sources),
+        found,
         vec!["d6_trials.rs is in OTHER for its own lock, and `fn building(` is not in it"]
     );
 }
 
 #[test]
 fn a_file_in_other_that_starts_no_cargo_is_found() {
-    let mut sources = sources();
-    let code = sources.get_mut("d7.rs").unwrap();
-    assert!(
-        code.contains("checks/d"),
-        "d7.rs is in OTHER for these words"
-    );
-    *code = code.replace("checks/d", "checks/x");
-    assert_eq!(
-        faults(&sources),
-        vec!["d7.rs is in OTHER and starts no cargo"]
-    );
+    let found = added_by(|sources| {
+        let code = sources.get_mut("d7.rs").unwrap();
+        assert!(
+            code.contains("checks/d"),
+            "d7.rs is in OTHER for these words"
+        );
+        *code = code.replace("checks/d", "checks/x");
+    });
+    assert_eq!(found, vec!["d7.rs is in OTHER and starts no cargo"]);
 }
 
 #[test]
 fn an_exemption_for_a_function_that_holds_the_lock_is_found() {
     // The function of `skill.rs` that is exempt takes a `PATH` of its own: it is no longer one
     // that starts a command with no lock, and the exemption is out of date.
-    let sources = changed(
-        &sources(),
-        "skill.rs",
-        "    let output = Command::new(checker())\n        .args([\"--exchange\", exchange])",
-        "    let output = Command::new(checker())\n        .env(\"PATH\", \"\")\n        .args([\"--exchange\", exchange])",
-    );
+    let found = added_by(|sources| {
+        replace_once(
+            sources,
+            "skill.rs",
+            "    let output = Command::new(checker())\n        .args([\"--exchange\", exchange])",
+            "    let output = Command::new(checker())\n        .env(\"PATH\", \"\")\n        .args([\"--exchange\", exchange])",
+        );
+    });
     assert_eq!(
-        faults(&sources),
+        found,
         vec!["skill.rs: check_path is in EXEMPT and is not a function that starts a command with no lock"]
     );
 }
