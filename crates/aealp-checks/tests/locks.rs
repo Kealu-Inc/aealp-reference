@@ -18,11 +18,19 @@
 //!   `cargo` stops before it builds, or is in `EXEMPT` with the reason it needs none. `building()`
 //!   holds the lock for the whole part. `run_building(&mut command)` holds it for the one command
 //!   that it runs, so a part that runs one command through it and starts another with a word of
-//!   `STARTS_COMMAND` is a fault, whether or not the other command builds. Such a part runs the
-//!   other command through `run_building` too, or it takes `building()` and starts each of its
-//!   commands itself. A part that takes `building()` runs none through `run_building`: that
-//!   function takes the lock itself, so the part would wait for a lock that it holds, and its test
-//!   would not return.
+//!   `STARTS_COMMAND` is a fault, whether or not the other command builds, unless the part passes
+//!   in one of the other ways above: a `PATH` of its own, a toolchain that is not installed, or
+//!   `EXEMPT`. Such a part runs the other command through `run_building` too, or it takes
+//!   `building()` and starts each of its commands itself. Two functions of `launcher_support` take
+//!   the lock themselves: `run_building` on each call, and `first_program` on its first call in a
+//!   test binary, when it builds the checker. A part that takes `building()` runs none through
+//!   `run_building`, and gets the copy of the checker before it takes the guard, as
+//!   `the_checker_that_the_tests_start_is_a_copy_and_not_the_built_file` of `skill.rs` does. A part
+//!   that does otherwise waits for a lock that it holds, and its test hangs or panics: at each call
+//!   of `run_building`, and at a call of `first_program` that is the first in the binary. A helper
+//!   of the file that calls either function does the same for its caller: `run_launcher` of
+//!   `launcher_d3.rs` runs its command through `run_building`, and `launcher_with_the_copy` of that
+//!   file and `checker` of `skill.rs` call `first_program`.
 //! - A file in `OTHER` starts `cargo` and names the reason it needs no part in that lock, and where
 //!   the file has a lock of its own, a word of that lock is still in its source.
 //!
@@ -35,8 +43,9 @@
 //! - a second command in a part that holds the lock with `building()` or names a `PATH` or a
 //!   toolchain: the whole part counts as covered, so a lock that the part takes and lets go before
 //!   its command, and a `PATH` that holds the real `cargo`, are not found;
-//! - a part that takes `building()` and also runs a command through `run_building`: the part counts
-//!   as covered, and its test does not return;
+//! - a part that takes `building()` and then runs a command through `run_building`, makes the first
+//!   call of `first_program` in its binary, or calls a helper of the file that does either: the
+//!   part counts as covered, and its test hangs or panics;
 //! - whether each test of a file in `OTHER` takes the lock of its own file;
 //! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
 //!   `d6_install.rs`, `d7.rs`, `locks.rs` and `rust_version.rs` give none, so a second test of
@@ -57,8 +66,9 @@
 //!   the code.
 //! - `code_of` starts each line outside a string. On the line that closes a string over several
 //!   lines it takes the closing `"` as the start of a string, so a comment after code on that line
-//!   stays in the code, a hold word in that comment is a hold, and a start in that part can pass
-//!   unseen.
+//!   stays in the code, and a hold word in that comment is a hold. The next `"` on the line then
+//!   ends that string, so a `//` inside a later string of the line is read as a comment and cuts
+//!   the line there, and a start word after it is not read. A start in that part can pass unseen.
 //! - A line that continues a string over several lines is read as code, so a `//` in it, such as
 //!   one in a URL, cuts the line there, and a line of it that begins with `//` is dropped.
 //!
