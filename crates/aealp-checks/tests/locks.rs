@@ -4,16 +4,22 @@
 //! orders only its own tests, so each file that builds needs a lock, and a file that has none fails
 //! only when two of its tests meet.
 //!
-//! This test reads the sources of the test files, which are the files directly under `tests/` and
-//! the `main.rs` of each folder there, and finds a file that starts `cargo` by the words in
-//! `STARTS_CARGO`. It asks three things:
+//! This test reads the sources of the test files of this crate, which are the files directly under
+//! `crates/aealp-checks/tests/` and the `main.rs` of each folder there, and finds a file that
+//! starts `cargo` by the words in `STARTS_CARGO`. It reads no other crate: `aealp-check`,
+//! `aealp-install` and `aealp-second-check` have test files that it does not read. It asks three
+//! things:
 //!
 //! - A file that starts `cargo` is in `LOCKED` or in `OTHER`. A new file that starts `cargo` and is
 //!   in neither list fails, whether or not it takes `launcher_support`.
 //! - A file in `LOCKED` takes `launcher_support`, and each part of it that starts a command or the
 //!   build, a function or a type with its methods, holds the lock, gives the command a `PATH` of
 //!   its own that holds a stand-in `cargo` or none, names a toolchain that is not installed so that
-//!   `cargo` stops before it builds, or is in `EXEMPT` with the reason it needs none.
+//!   `cargo` stops before it builds, or is in `EXEMPT` with the reason it needs none. `building()`
+//!   holds the lock for the whole part. `run_building(&mut command)` holds it for the one command
+//!   that it runs, so a part that runs one command through it and starts another with a word of
+//!   `STARTS_COMMAND` is a fault, whether or not the other command builds. Such a part takes
+//!   `building()`, or runs the other command through `run_building` too.
 //! - A file in `OTHER` starts `cargo` and names the reason it needs no part in that lock, and where
 //!   the file has a lock of its own, a word of that lock is still in its source.
 //!
@@ -26,7 +32,26 @@
 //! - a second command in a part that holds the lock with `building()` or names a `PATH` or a
 //!   toolchain: the whole part counts as covered, so a lock that the part takes and lets go before
 //!   its command, and a `PATH` that holds the real `cargo`, are not found;
-//! - whether each test of a file in `OTHER` takes the lock of its own file.
+//! - whether each test of a file in `OTHER` takes the lock of its own file;
+//! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
+//!   `d6_install.rs`, `d7.rs`, `locks.rs` and `rust_version.rs` give none, so a second test of
+//!   `d6_install.rs` that starts the real `install.sh`, or a test of one of the other three that
+//!   builds, is not found.
+//!
+//! The reader of the sources is plain text matching, and it reads some text wrongly:
+//!
+//! - A line inside a string over several lines that opens at the first column with a letter or `#`
+//!   begins a part of its own. A function that holds such a string is read in pieces, and a piece
+//!   that starts a command and has no hold word is a fault that names a line of the string, though
+//!   the function as a whole holds the lock.
+//! - A word in a block comment or in a string counts as it stands: a hold word there is a hold,
+//!   and a start word there is a start. Only a line that begins with `//`, and the comment that
+//!   follows code on a line, are cut.
+//! - `code_of` takes the `'"'` of a character literal, as in `trim_matches('"')` in
+//!   `second_crate.rs`, as the start of a string, so a comment after code on such a line stays in
+//!   the code.
+//! - A line that continues a string over several lines is read as code, so a `//` in it, such as
+//!   one in a URL, cuts the line there, and a line of it that begins with `//` is dropped.
 //!
 //! The tests at the end take the sources, change one in memory in the way a fault would, and check
 //! that the change is found, and that the faults the change adds are those and no others.
@@ -588,6 +613,70 @@ fn a_command_started_through_its_type_is_a_start() {
         let code = format!("fn run() {{\n    Command::{start}(&mut command).unwrap()\n}}\n");
         assert!(starts_without_a_lock(&code), "{start}");
     }
+}
+
+#[test]
+fn a_command_started_with_status_or_spawn_is_found() {
+    // The helper of `checks/d3` again, with the start written as `.status()` and as `.spawn()`.
+    // The helper holds no other word of `STARTS_COMMAND`, so the word of the form is the one that
+    // finds it.
+    for start in [
+        "command.status().unwrap()",
+        "command.spawn().unwrap().wait_with_output().unwrap()",
+    ] {
+        let found = added_by(|sources| {
+            replace_once(
+                sources,
+                "launcher_d3.rs",
+                "run_building(&mut command)",
+                start,
+            );
+        });
+        assert_eq!(
+            found,
+            vec![format!("launcher_d3.rs: run_launcher {UNLOCKED}")],
+            "{start}"
+        );
+    }
+}
+
+#[test]
+fn a_new_test_file_that_starts_cargo_by_its_variable_or_the_installer_is_found() {
+    // Each file holds one word of `STARTS_CARGO` and no other: `"CARGO"` is the variable that cargo
+    // sets to its own path, and `"install.sh"` is the installer, which starts `cargo run`.
+    for (name, code) in [
+        (
+            "fixture_cargo_variable.rs",
+            "fn build() {\n    Command::new(std::env::var_os(\"CARGO\").unwrap()).arg(\"build\").output().unwrap();\n}\n",
+        ),
+        (
+            "fixture_installer.rs",
+            "fn install() {\n    Command::new(repo().join(\"install.sh\")).output().unwrap();\n}\n",
+        ),
+    ] {
+        let found = added_by(|sources| {
+            sources.insert(name.to_owned(), code.to_owned());
+        });
+        assert_eq!(found, vec![format!("{name} {NEW_FILE_FAULT}")], "{name}");
+    }
+}
+
+#[test]
+fn a_second_command_beside_run_building_is_found() {
+    // `run_building` holds the lock for the one command that it runs and not for the part. The
+    // second command is a fault though it starts no `cargo`, because the reader sees words only.
+    let found = added_by(|sources| {
+        replace_once(
+            sources,
+            "launcher_d3.rs",
+            "run_building(&mut command)",
+            "run_building(&mut command);\n    Command::new(\"sh\").output().unwrap()",
+        );
+    });
+    assert_eq!(
+        found,
+        vec![format!("launcher_d3.rs: run_launcher {UNLOCKED}")]
+    );
 }
 
 #[test]
