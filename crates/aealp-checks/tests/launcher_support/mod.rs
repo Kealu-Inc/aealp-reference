@@ -1,11 +1,11 @@
-//! What the tests of the launchers of D3 to D7, of the second crate and of the skill take from this
+//! What the tests of the launchers of D2 to D7, of the second crate and of the skill take from this
 //! module: a lock that serialises the tests of a file that run `cargo`, the target directory and a
 //! copy of the checker that no build replaces. A test file takes the module with
 //! `mod launcher_support;` beside `mod common;`, whose `repo` this module reads, and uses a part of
 //! it: `launcher_d3` to `launcher_d6` use the lock, the target directory and the copy;
-//! `launcher_d7` uses the lock; `second_crate` uses the lock and the target directory; `skill` uses
-//! the lock and the copy. The test of this module,
-//! `the_copy_of_the_checker_starts_while_the_built_file_is_gone`, runs in each of the seven
+//! `launcher_d7` uses the lock; `launcher` and `second_crate` use the lock and the target
+//! directory; `skill` uses the lock and the copy. The test of this module,
+//! `the_copy_of_the_checker_starts_while_the_built_file_is_gone`, runs in each of the eight
 //! binaries and calls `first_program` and `building`, so each of them makes the copy and builds the
 //! checker, whatever part its own tests use.
 //!

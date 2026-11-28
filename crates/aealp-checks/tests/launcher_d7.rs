@@ -18,7 +18,7 @@ use std::process::{Command, Output};
 use aealp_checks::d7::CHECKS;
 
 mod common;
-// The module is shared by seven test files, and each file uses part of it.
+// The module is shared by eight test files, and each file uses part of it.
 #[allow(dead_code)]
 mod launcher_support;
 use common::repo;

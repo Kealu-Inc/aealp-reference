@@ -2,7 +2,10 @@
 //!
 //! Each failing mode runs in a scratch copy of the workspace, never in the repository itself.
 //! The scratch copies build into the target directory of this workspace, so that the registry
-//! crates are not built again. The cases that need no build put a `cargo` of their own first in
+//! crates are not built again. `cargo build` replaces the file of a program under `target/` each
+//! time it runs, and the file is gone for a moment: the tests that start the launcher with the real
+//! `cargo` hold a lock (`launcher_support`), so that no launcher of this file starts a program
+//! while another builds it. The cases that need no build put a `cargo` of their own first in
 //! the `PATH`: a script that prints what the case needs and exits with the status it needs.
 
 use std::fs;
@@ -11,13 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod common;
+// The module is shared by eight test files, and each file uses part of it.
+#[allow(dead_code)]
+mod launcher_support;
 use common::{copy_tree, repo};
-
-fn target_dir() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target"))
-}
+use launcher_support::{run_building, target_dir};
 
 /// A scratch copy of everything the launcher needs, without `target/` and `.git/`.
 fn scratch_workspace() -> tempfile::TempDir {
@@ -34,7 +35,7 @@ fn scratch_workspace() -> tempfile::TempDir {
 fn run_launcher(root: &Path) -> Output {
     let mut command = Command::new(root.join("checks/d2"));
     command.env("CARGO_TARGET_DIR", target_dir());
-    command.output().unwrap()
+    run_building(&mut command)
 }
 
 fn stdout(output: &Output) -> String {
@@ -189,22 +190,22 @@ fn a_compile_error_in_the_check_makes_the_launcher_exit_2() {
 fn a_compile_error_in_the_check_makes_the_launcher_exit_2_under_sh_e() {
     // With -e, a cargo that exits 101 must not end the launcher before it prints its line.
     let dir = scratch_with_a_check_that_does_not_compile();
-    let output = Command::new("sh")
-        .arg("-e")
-        .arg(dir.path().join("checks/d2"))
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(
+        Command::new("sh")
+            .arg("-e")
+            .arg(dir.path().join("checks/d2"))
+            .env("CARGO_TARGET_DIR", target_dir()),
+    );
     assert_a_compile_error_is_unmeasured(&output);
 }
 
 #[test]
 fn the_launcher_runs_from_any_current_directory() {
-    let output = Command::new(repo().join("checks/d2"))
-        .current_dir(std::env::temp_dir())
-        .env("CARGO_TARGET_DIR", target_dir())
-        .output()
-        .unwrap();
+    let output = run_building(
+        Command::new(repo().join("checks/d2"))
+            .current_dir(std::env::temp_dir())
+            .env("CARGO_TARGET_DIR", target_dir()),
+    );
     assert_eq!(code(&output), 0, "{}{}", stdout(&output), stderr(&output));
     assert!(
         stdout(&output).contains("D2 passes: "),
