@@ -24,7 +24,8 @@
 //! - a test file that the manifest names with a `[[test]]` table, and the files that a test file
 //!   takes with `mod`, such as `common/mod.rs` and `launcher_support/mod.rs`;
 //! - a second command in a part that holds the lock with `building()` or names a `PATH` or a
-//!   toolchain: the whole part counts as covered;
+//!   toolchain: the whole part counts as covered, so a lock that the part takes and lets go before
+//!   its command, and a `PATH` that holds the real `cargo`, are not found;
 //! - whether each test of a file in `OTHER` takes the lock of its own file.
 //!
 //! The tests at the end take the sources, change one in memory in the way a fault would, and check
@@ -127,7 +128,15 @@ const STARTS_CARGO: [&str; 5] = [
 ];
 
 /// The words that show a function runs a command or builds the checker.
-const STARTS_COMMAND: [&str; 4] = [".output()", ".status()", ".spawn()", "build_cli("];
+const STARTS_COMMAND: [&str; 7] = [
+    ".output()",
+    ".status()",
+    ".spawn()",
+    "Command::output(",
+    "Command::status(",
+    "Command::spawn(",
+    "build_cli(",
+];
 
 /// The word that shows a function holds the lock for its whole body, as a guard.
 const GUARD: &str = "building()";
@@ -165,8 +174,35 @@ fn sources_in(dir: &Path) -> BTreeMap<String, String> {
 fn without_comments(text: &str) -> String {
     text.lines()
         .filter(|line| !line.trim_start().starts_with("//"))
+        .map(code_of)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A line without the comment that follows code on it: the line up to the first `//` that is
+/// outside a string.
+fn code_of(line: &str) -> &str {
+    let (mut in_string, mut escaped, mut slash) = (false, false, false);
+    for (index, c) in line.char_indices() {
+        if in_string {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+        } else if c == '"' {
+            in_string = true;
+        } else if c == '/' {
+            if slash {
+                return &line[..index - 1];
+            }
+            slash = true;
+            continue;
+        }
+        slash = false;
+    }
+    line
 }
 
 /// The parts of a file, each from a line that opens at the first column with a letter or `#` up to
@@ -421,12 +457,12 @@ fn a_function_declared_in_another_way_is_read() {
 fn a_method_in_an_impl_is_read() {
     let found = added_by(|sources| {
         sources.get_mut("launcher_d3.rs").unwrap().push_str(
-            "\nstruct Probe;\n\nimpl Probe {\n    fn run(&self) -> Output {\n        Command::new(repo().join(\"checks/d3\")).env(\"CARGO_TARGET_DIR\", target_dir()).output().unwrap()\n    }\n}\n",
+            "\nstruct FixtureStarter;\n\nimpl FixtureStarter {\n    fn run(&self) -> Output {\n        Command::new(repo().join(\"checks/d3\")).env(\"CARGO_TARGET_DIR\", target_dir()).output().unwrap()\n    }\n}\n",
         );
     });
     assert_eq!(
         found,
-        vec![format!("launcher_d3.rs: impl Probe {{ {UNLOCKED}")]
+        vec![format!("launcher_d3.rs: impl FixtureStarter {{ {UNLOCKED}")]
     );
 }
 
@@ -454,22 +490,28 @@ fn a_new_test_file_that_starts_cargo_with_no_lock_is_found() {
     // directory of the workspace.
     let found = added_by(|sources| {
         sources.insert(
-            "launcher_d8.rs".to_owned(),
+            "fixture_without_lock.rs".to_owned(),
             "mod common;\nuse common::repo;\n\nfn run_launcher() -> std::process::Output {\n    let mut command = Command::new(repo().join(\"checks/d8\"));\n    command.env(\"CARGO_TARGET_DIR\", repo().join(\"target\"));\n    command.output().unwrap()\n}\n".to_owned(),
         );
     });
-    assert_eq!(found, vec![format!("launcher_d8.rs {NEW_FILE_FAULT}")]);
+    assert_eq!(
+        found,
+        vec![format!("fixture_without_lock.rs {NEW_FILE_FAULT}")]
+    );
 }
 
 #[test]
 fn a_new_test_file_that_starts_cargo_in_a_longer_text_is_found() {
     let found = added_by(|sources| {
         sources.insert(
-            "launcher_d9.rs".to_owned(),
+            "fixture_longer_text.rs".to_owned(),
             "fn build() {\n    Command::new(\"sh\").arg(\"-c\").arg(\"cargo build -p aealp-check\").output().unwrap();\n}\n".to_owned(),
         );
     });
-    assert_eq!(found, vec![format!("launcher_d9.rs {NEW_FILE_FAULT}")]);
+    assert_eq!(
+        found,
+        vec![format!("fixture_longer_text.rs {NEW_FILE_FAULT}")]
+    );
 }
 
 #[test]
@@ -537,5 +579,26 @@ fn an_exemption_for_a_function_that_holds_the_lock_is_found() {
     assert_eq!(
         found,
         vec!["skill.rs: check_path is in EXEMPT and is not a function that starts a command with no lock"]
+    );
+}
+
+#[test]
+fn a_command_started_through_its_type_is_a_start() {
+    for start in ["output", "status", "spawn"] {
+        let code = format!("fn run() {{\n    Command::{start}(&mut command).unwrap()\n}}\n");
+        assert!(starts_without_a_lock(&code), "{start}");
+    }
+}
+
+#[test]
+fn a_word_in_a_comment_after_code_is_not_a_hold() {
+    let code = without_comments(
+        "fn run() {\n    command.output().unwrap() // building()\n    let url = \"http://example.test\"; // PATH\n}\n",
+    );
+    assert!(starts_without_a_lock(&code), "{code}");
+    assert!(code.contains("http://example.test"), "{code}");
+    assert!(
+        !code.contains("building()") && !code.contains("PATH"),
+        "{code}"
     );
 }
