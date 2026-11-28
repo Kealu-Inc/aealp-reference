@@ -18,8 +18,11 @@
 //!   `cargo` stops before it builds, or is in `EXEMPT` with the reason it needs none. `building()`
 //!   holds the lock for the whole part. `run_building(&mut command)` holds it for the one command
 //!   that it runs, so a part that runs one command through it and starts another with a word of
-//!   `STARTS_COMMAND` is a fault, whether or not the other command builds. Such a part takes
-//!   `building()`, or runs the other command through `run_building` too.
+//!   `STARTS_COMMAND` is a fault, whether or not the other command builds. Such a part runs the
+//!   other command through `run_building` too, or it takes `building()` and starts each of its
+//!   commands itself. A part that takes `building()` runs none through `run_building`: that
+//!   function takes the lock itself, so the part would wait for a lock that it holds, and its test
+//!   would not return.
 //! - A file in `OTHER` starts `cargo` and names the reason it needs no part in that lock, and where
 //!   the file has a lock of its own, a word of that lock is still in its source.
 //!
@@ -32,6 +35,8 @@
 //! - a second command in a part that holds the lock with `building()` or names a `PATH` or a
 //!   toolchain: the whole part counts as covered, so a lock that the part takes and lets go before
 //!   its command, and a `PATH` that holds the real `cargo`, are not found;
+//! - a part that takes `building()` and also runs a command through `run_building`: the part counts
+//!   as covered, and its test does not return;
 //! - whether each test of a file in `OTHER` takes the lock of its own file;
 //! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
 //!   `d6_install.rs`, `d7.rs`, `locks.rs` and `rust_version.rs` give none, so a second test of
@@ -50,6 +55,10 @@
 //! - `code_of` takes the `'"'` of a character literal, as in `trim_matches('"')` in
 //!   `second_crate.rs`, as the start of a string, so a comment after code on such a line stays in
 //!   the code.
+//! - `code_of` starts each line outside a string. On the line that closes a string over several
+//!   lines it takes the closing `"` as the start of a string, so a comment after code on that line
+//!   stays in the code, a hold word in that comment is a hold, and a start in that part can pass
+//!   unseen.
 //! - A line that continues a string over several lines is read as code, so a `//` in it, such as
 //!   one in a URL, cuts the line there, and a line of it that begins with `//` is dropped.
 //!
@@ -641,9 +650,10 @@ fn a_command_started_with_status_or_spawn_is_found() {
 }
 
 #[test]
-fn a_new_test_file_that_starts_cargo_by_its_variable_or_the_installer_is_found() {
+fn a_new_test_file_that_starts_cargo_by_its_variable_the_installer_or_the_library_is_found() {
     // Each file holds one word of `STARTS_CARGO` and no other: `"CARGO"` is the variable that cargo
-    // sets to its own path, and `"install.sh"` is the installer, which starts `cargo run`.
+    // sets to its own path, `"install.sh"` is the installer, which starts `cargo run`, and
+    // `build_cli(` is the function of the library that builds the checker.
     for (name, code) in [
         (
             "fixture_cargo_variable.rs",
@@ -652,6 +662,10 @@ fn a_new_test_file_that_starts_cargo_by_its_variable_or_the_installer_is_found()
         (
             "fixture_installer.rs",
             "fn install() {\n    Command::new(repo().join(\"install.sh\")).output().unwrap();\n}\n",
+        ),
+        (
+            "fixture_library_build.rs",
+            "fn build() {\n    let built = build_cli(&repo());\n}\n",
         ),
     ] {
         let found = added_by(|sources| {
