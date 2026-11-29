@@ -1,5 +1,14 @@
 //! What the test files of `aealp-check` share: the repository and its JSON files. A test file takes
 //! them with `mod common;`.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "this module is shared by three test files that allow different lints, and it reports a failure with the path and does not unwrap, so a planted unwrap or expect gives the same result through each of them"
+)]
+#![allow(
+    clippy::panic,
+    reason = "a file of the repository that cannot be read or parsed stops the test with its path"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
