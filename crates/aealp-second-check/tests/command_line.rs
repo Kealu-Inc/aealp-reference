@@ -1,6 +1,11 @@
 //! Tests of the command line of the built program: the usage errors, `--help`, and the files that cannot be
 //! judged. Every error must exit 2, print `error:` on standard error and print nothing on standard output.
 
+#![allow(
+    clippy::expect_used,
+    reason = "a test reports a failure by panicking at the failed expect or assertion"
+)]
+
 mod common;
 
 use std::ffi::OsString;
@@ -324,6 +329,7 @@ fn a_refusal_prints_nothing_on_standard_error() {
 }
 
 /// The standard stream that a run makes unwritable.
+#[derive(Clone, Copy)]
 enum Stream {
     Output,
     Error,

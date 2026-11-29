@@ -174,12 +174,12 @@ fn described_pointers(
     for (name, member) in &schema.properties {
         let pointer = format!("{prefix}/{name}");
         found.insert(pointer.clone());
-        described_pointers(registry, member, &pointer, found, depth + 1);
+        described_pointers(registry, member, &pointer, found, depth.saturating_add(1));
     }
     if let Some(items) = &schema.items {
         let pointer = format!("{prefix}/0");
         found.insert(pointer.clone());
-        described_pointers(registry, items, &pointer, found, depth + 1);
+        described_pointers(registry, items, &pointer, found, depth.saturating_add(1));
     }
     let target = schema
         .reference
@@ -193,7 +193,7 @@ fn described_pointers(
         same_place.extend(conditional.then.as_ref());
     }
     for next in same_place {
-        described_pointers(registry, next, prefix, found, depth + 1);
+        described_pointers(registry, next, prefix, found, depth.saturating_add(1));
     }
 }
 
@@ -211,10 +211,10 @@ fn every_field_that_a_schema_describes_has_a_name() {
     let registry = Registry::compile(&SCHEMA_SOURCES).expect("the built-in schemas compile");
     for exchange in [Exchange::A, Exchange::B, Exchange::C, Exchange::Ack] {
         let names = Names::load(exchange).expect("the built-in lists are valid");
-        let named: BTreeSet<&String> = names.pointers().collect();
+        let listed: BTreeSet<&String> = names.pointers().collect();
         for pointer in pointers_of_schema(&registry, exchange) {
             assert!(
-                named.contains(&pointer),
+                listed.contains(&pointer),
                 "exchange {exchange:?}: the field {pointer} has no name"
             );
         }
@@ -243,13 +243,11 @@ fn the_two_built_in_lists_never_name_one_pointer_twice() {
         for document in NAME_SOURCES {
             let parsed: Value = serde_json::from_str(document).expect("the list is JSON");
             // The list of the site may leave out the acknowledgement, which has no item that the site states.
-            let entries = match parsed["exchanges"].get(exchange.letter()) {
-                Some(list) => list.as_array().expect("the list has entries"),
-                None => {
-                    assert_eq!(exchange, Exchange::Ack, "{exchange:?} has no list");
-                    continue;
-                }
+            let Some(list) = parsed["exchanges"].get(exchange.letter()) else {
+                assert_eq!(exchange, Exchange::Ack, "{exchange:?} has no list");
+                continue;
             };
+            let entries = list.as_array().expect("the list has entries");
             for entry in entries {
                 let pointer = entry["pointer"]
                     .as_str()

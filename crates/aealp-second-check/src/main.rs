@@ -59,7 +59,10 @@ fn run(args: impl IntoIterator<Item = OsString>) -> Result<Finished, String> {
             exit_code: 0,
         },
         Verdict::Refused(lines) => Finished {
-            text: lines.iter().map(|line| format!("{line}\n")).collect(),
+            text: lines
+                .iter()
+                .flat_map(|line| [line.as_str(), "\n"])
+                .collect(),
             exit_code: 1,
         },
     })

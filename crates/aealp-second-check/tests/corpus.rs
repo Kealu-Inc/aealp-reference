@@ -3,6 +3,12 @@
 //!
 //! Each exchange is one test, and a test lists every case that differs, by name, before it fails.
 
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed expect or assertion"
+)]
+
 mod common;
 
 use std::fs;
@@ -48,7 +54,10 @@ fn records_in(directory: &Path) -> Vec<PathBuf> {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("");
-            name.ends_with(".json") && !name.ends_with(".expect.json")
+            Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension == "json")
+                && !name.ends_with(".expect.json")
         })
         .collect();
     records.sort();
@@ -131,7 +140,7 @@ fn case(
     arguments: &[&'static str],
     lines: Vec<String>,
 ) -> Case {
-    let exit_code = if lines == ["accepted"] { 0 } else { 1 };
+    let exit_code = i32::from(lines != ["accepted"]);
     Case {
         name: name_of(record),
         directory,
@@ -162,7 +171,11 @@ fn run_case(case: &Case) -> Option<String> {
         case.arguments.iter().map(std::ffi::OsStr::new).collect();
     arguments.push(case.file.as_os_str());
     let output = run(&arguments);
-    let expected_stdout: String = case.lines.iter().map(|line| format!("{line}\n")).collect();
+    let expected_stdout: String = case
+        .lines
+        .iter()
+        .flat_map(|line| [line.as_str(), "\n"])
+        .collect();
     let stdout = stdout_of(&output);
     let stderr = stderr_of(&output);
     let right = stdout == expected_stdout
@@ -201,7 +214,7 @@ fn check_group(label: &str, directories: &[&str], cases: &[Case]) {
     println!(
         "{label}: {} cases, {} matched, {} differ",
         cases.len(),
-        cases.len() - failures.len(),
+        cases.len().saturating_sub(failures.len()),
         failures.len()
     );
     assert!(

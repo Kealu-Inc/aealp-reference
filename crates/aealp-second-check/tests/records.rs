@@ -1,6 +1,11 @@
 //! Tests of records that are not what an exchange expects: values that are not objects, and objects with many
 //! faults at once.
 
+#![allow(
+    clippy::expect_used,
+    reason = "a test reports a failure by panicking at the failed expect or assertion"
+)]
+
 mod common;
 
 use std::fs;
@@ -138,7 +143,8 @@ fn an_acknowledgement_that_reports_execution_has_a_line_for_each_member_that_doe
     record["run_id"] = json!("run-1");
     record["attempt_id"] = json!("attempt-1");
     record["output_artifacts"] = json!([]);
-    record["timestamps"] = json!({"started_at": "2026-11-19T08:45:00Z", "completed_at": "2026-11-19T09:20:00Z"});
+    record["timestamps"] =
+        json!({"started_at": "2026-11-19T08:45:00Z", "completed_at": "2026-11-19T09:20:00Z"});
     let (stdout, code, stderr) = judge("execution-members-ack.json", &record, "ack");
     let expected = "\
 refused: invalid ACK execution: attempt ID: is a value that the schema forbids

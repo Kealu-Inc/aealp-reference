@@ -11,6 +11,10 @@ use crate::schema::TypeName;
 /// What the interpreter found: the pointer of each violation and its finding, in the order found.
 type Found = Vec<(String, Finding)>;
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the callers build both values in place with `json!`, and a reference would need a binding at each call"
+)]
 fn judge_many(schemas: Vec<Value>, instance: Value) -> Found {
     let sources: Vec<String> = schemas.iter().map(Value::to_string).collect();
     let texts: Vec<&str> = sources.iter().map(String::as_str).collect();
@@ -105,8 +109,8 @@ fn const_compares_numbers_by_value_and_structures_member_by_member() {
     assert_eq!(judge(json!({"const": {"a": 1}}), json!({"b": 1})).len(), 1);
     assert_eq!(
         judge(
-            json!({"const": 9007199254740993_u64}),
-            json!(9007199254740992_u64)
+            json!({"const": 9_007_199_254_740_993_u64}),
+            json!(9_007_199_254_740_992_u64)
         )
         .len(),
         1
@@ -186,7 +190,7 @@ fn format_date_time_accepts_a_date_time_and_names_the_format() {
         judge(schema.clone(), json!("2026-13-45T10:00:00Z")),
         vec![invalid("", Reason::NotValidFormat(Format::DateTime))]
     );
-    assert!(judge(schema, json!(20261119)).is_empty());
+    assert!(judge(schema, json!(20_261_119)).is_empty());
 }
 
 #[test]
@@ -452,8 +456,8 @@ fn the_violations_come_in_the_order_in_which_the_rules_are_applied() {
 
 #[test]
 fn a_reference_that_cannot_be_resolved_at_run_time_is_a_violation_and_not_a_crash() {
-    let registry = Registry::compile(&[r##"{"$id": "urn:test:x", "$defs": {"a": {}}}"##])
-        .expect("it compiles");
+    let registry =
+        Registry::compile(&[r#"{"$id": "urn:test:x", "$defs": {"a": {}}}"#]).expect("it compiles");
     let broken = crate::schema::Reference {
         resource: 0,
         target: "#/$defs/gone".to_string(),
