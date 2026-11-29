@@ -84,8 +84,10 @@ fn parse_time_and_offset(rest: &[u8]) -> Option<()> {
 
 /// Tells whether a local time falls on the last minute of a day in UTC, the only place where a leap second exists.
 fn ends_a_utc_day(hour: u32, minute: u32, offset_minutes: i32) -> Option<bool> {
-    let local_minutes = i32::try_from(hour * 60 + minute).ok()?;
-    let utc_minutes = (local_minutes - offset_minutes).rem_euclid(24 * 60);
+    let local_minutes = i32::try_from(hour.saturating_mul(60).saturating_add(minute)).ok()?;
+    let utc_minutes = local_minutes
+        .saturating_sub(offset_minutes)
+        .rem_euclid(24 * 60);
     Some(utc_minutes == 23 * 60 + 59)
 }
 
@@ -95,11 +97,11 @@ fn skip_fraction(bytes: &[u8], position: usize) -> Option<usize> {
         return Some(position);
     }
     let digits = bytes
-        .get(position + 1..)?
+        .get(position.saturating_add(1)..)?
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    (digits > 0).then_some(position + 1 + digits)
+    (digits > 0).then_some(position.saturating_add(1).saturating_add(digits))
 }
 
 /// Reads `Z`, `z` or a numeric offset and returns it in minutes east of UTC.
@@ -112,8 +114,12 @@ fn parse_offset(bytes: &[u8]) -> Option<i32> {
             if hours > 23 || minutes > 59 {
                 return None;
             }
-            let total = i32::try_from(hours * 60 + minutes).ok()?;
-            Some(if *sign == b'-' { -total } else { total })
+            let total = i32::try_from(hours.saturating_mul(60).saturating_add(minutes)).ok()?;
+            Some(if *sign == b'-' {
+                total.saturating_neg()
+            } else {
+                total
+            })
         }
         _ => None,
     }

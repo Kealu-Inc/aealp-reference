@@ -14,6 +14,20 @@ regex = "1"
 
 [workspace]
 
+# The lint table of the workspace, copied: this crate has a [workspace] table of its own, so it cannot
+# say `workspace = true`. The test lint_table.rs of aealp-checks holds this copy equal to the table in
+# the root Cargo.toml.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+
 [[bin]]
 name = "aealp-second-check"
 path = "src/main.rs"
