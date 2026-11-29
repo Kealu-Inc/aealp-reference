@@ -40,7 +40,7 @@ fn from_args(args: Vec<String>) -> Result<(PathBuf, Cli), String> {
             "--root" => {
                 root = Some(PathBuf::from(
                     args.next().ok_or("--root needs a directory")?,
-                ))
+                ));
             }
             "--bin" => bin = Some(PathBuf::from(args.next().ok_or("--bin needs a file")?)),
             other => {

@@ -37,7 +37,7 @@ fn main() -> ExitCode {
     for line in lines {
         println!("{line}");
     }
-    ExitCode::from(if agrees { 0 } else { 1 })
+    ExitCode::from(u8::from(!agrees))
 }
 
 fn from_args(args: Vec<String>) -> Result<(PathBuf, bool), String> {
@@ -49,7 +49,7 @@ fn from_args(args: Vec<String>) -> Result<(PathBuf, bool), String> {
             "--root" => {
                 root = Some(PathBuf::from(
                     args.next().ok_or("--root needs a directory")?,
-                ))
+                ));
             }
             "--classes" => classes = true,
             other => {

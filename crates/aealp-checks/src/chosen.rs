@@ -52,6 +52,12 @@ pub struct ChosenItem {
 pub type ChosenItems = BTreeMap<&'static str, Vec<ChosenItem>>;
 
 /// Reads the list from `root`. An error is the reason, ready for an `unmeasured:` line.
+///
+/// # Errors
+///
+/// Returns the reason, which starts with `cannot read` and the name of the file when the file cannot
+/// be read, and with the name of the file when its text is not valid JSON or is not a valid list as
+/// [`parse`] describes.
 pub fn read(root: &Path) -> Result<ChosenItems, String> {
     let text =
         fs::read_to_string(root.join(FILE)).map_err(|e| format!("cannot read {FILE}: {e}"))?;
@@ -61,6 +67,14 @@ pub fn read(root: &Path) -> Result<ChosenItems, String> {
 }
 
 /// Checks the shape of a parsed list and returns the fields that carry a flag.
+///
+/// # Errors
+///
+/// Returns the reason that the list is not valid: `exchanges` is absent or is not an object; an
+/// exchange is named by a key other than `A`, `B`, `C` or `ACK`; the value of an exchange is not a
+/// list; an entry has no `item` or no `pointer` that is a string with a character other than white
+/// space; a pointer does not start with `/`; or `A`, `B` or `C` has no entry; or the `required`
+/// flag of an entry is present and is not `true`.
 pub fn parse(doc: &Value) -> Result<ChosenItems, String> {
     let lists = parse_lists(doc, |entry| match entry.get("required") {
         None => Ok(false),

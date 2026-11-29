@@ -96,6 +96,7 @@ pub(crate) fn measure_reports(
 }
 
 /// Runs D4 on the repository at `root`, with the binary `cli`.
+#[must_use]
 pub fn run(root: &Path, cli: &Cli) -> Report {
     let mut found = Findings::default();
     let mut tally = Tally::default();
@@ -154,7 +155,7 @@ fn conclude(mut found: Findings, tally: &Tally, pair_run: bool) -> Report {
 fn pass_line(tally: &Tally) -> String {
     format!(
         "D4 passes: reports {} cases ({} accepted, {} refused), every required item of B has a refusal case, bare followed refused, 0 mismatches",
-        tally.accepted + tally.refused,
+        tally.accepted.saturating_add(tally.refused),
         tally.accepted,
         tally.refused
     )

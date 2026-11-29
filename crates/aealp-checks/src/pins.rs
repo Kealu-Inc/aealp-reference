@@ -68,6 +68,7 @@ impl Dir {
     const OF_AN_EXCHANGE: [Dir; 3] = [Dir::Accepted, Dir::Refused, Dir::Changed];
 
     /// The path of the directory below `examples/<exchange>/`.
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Dir::Accepted => "accepted",
@@ -91,6 +92,7 @@ impl Schema {
     const ALL: [Schema; 4] = [Schema::A, Schema::B, Schema::C, Schema::Ack];
 
     /// What a class id begins with: `A`, `B`, `C` or `ACK`.
+    #[must_use]
     pub fn letter(self) -> &'static str {
         match self {
             Schema::A => "A",
@@ -268,11 +270,10 @@ fn classes(docs: &[(Schema, Value)]) -> Vec<Class> {
 
 fn mutate(doc: &Value, class: &Class) -> Result<Value, String> {
     let mut doc = doc.clone();
-    let split = class
+    let (parent, key) = class
         .pointer
-        .rfind('/')
+        .rsplit_once('/')
         .ok_or("a keyword pointer has a /")?;
-    let (parent, key) = (&class.pointer[..split], &class.pointer[split + 1..]);
     let key = unescape(key);
     let parent = doc
         .pointer_mut(parent)
@@ -303,6 +304,10 @@ fn read_json(path: &Path) -> Result<Value, String> {
 
 /// The `<name>.json` files of a directory that exists, sorted (a name that ends in
 /// `.expect.json` is an expect file). `None` for a directory that does not exist.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "a case is a file whose name ends in `.json` in lower case, as the files of the repository are named, and a match that ignores case would read a name that ends in `.JSON` as a case"
+)]
 fn listed(path: &Path, rel: &str) -> Result<Option<Vec<String>>, String> {
     let entries = match fs::read_dir(path) {
         Ok(entries) => entries,
@@ -324,6 +329,11 @@ fn listed(path: &Path, rel: &str) -> Result<Option<Vec<String>>, String> {
 
 /// The cases under `examples/`: for each exchange, the `<name>.json` files of the directories that
 /// exist.
+///
+/// # Errors
+///
+/// Returns the reason when a directory of cases cannot be read, or when a case, or the expect file
+/// of a refused case, cannot be read or is not valid JSON.
 pub fn load_cases(root: &Path) -> Result<Vec<Case>, String> {
     let mut cases = Vec::new();
     for exchange in Exchange::ALL {
@@ -392,6 +402,13 @@ fn d2_fails_on(checker: &Checker, case: &Case) -> bool {
 
 /// Measures every class against every case. The schemas are read from `root/schemas`, and the
 /// names of the items are the ones that the validator embeds.
+///
+/// # Errors
+///
+/// Returns the reason when a schema cannot be read or is not valid JSON, when the embedded names
+/// cannot be read, when a case cannot be read ([`load_cases`]), when the schemas, or the schemas with
+/// the change of one class, do not compile as a checker, or when a class names a keyword that its
+/// schema does not hold.
 pub fn sweep(root: &Path) -> Result<Vec<Row>, String> {
     let mut texts = Vec::new();
     for schema in Schema::ALL {
@@ -422,11 +439,11 @@ pub fn sweep(root: &Path) -> Result<Vec<Row>, String> {
     let mut rows = Vec::new();
     for class in classes(&texts) {
         let mut mutant = texts.clone();
-        let at = mutant
-            .iter()
-            .position(|(schema, _)| *schema == class.schema)
+        let (_, doc) = mutant
+            .iter_mut()
+            .find(|(schema, _)| *schema == class.schema)
             .ok_or("the schema of a class is not read")?;
-        mutant[at].1 = mutate(&mutant[at].1, &class)?;
+        *doc = mutate(doc, &class)?;
         let checker = compile(&mutant).map_err(|e| format!("{}: {e}", class.id))?;
         let mut pinned_by = Vec::new();
         let mut d2_fails = false;
@@ -462,6 +479,11 @@ pub fn sweep(root: &Path) -> Result<Vec<Row>, String> {
 ///   }
 /// }
 /// ```
+///
+/// # Errors
+///
+/// Returns the reason when the file cannot be read or is not valid JSON, and the reason that begins
+/// with the name of the file when it is not a valid list of classes.
 pub fn read_declared(root: &Path) -> Result<BTreeMap<String, Declared>, String> {
     let doc = read_json(&root.join(FILE))?;
     parse_declared(&doc).map_err(|why| format!("{FILE} is not a valid list of classes: {why}"))
@@ -523,6 +545,7 @@ fn parse_declared(doc: &Value) -> Result<BTreeMap<String, Declared>, String> {
 
 /// What differs between the classes that were measured and the list: one line each. An empty list
 /// of lines means that the list is true.
+#[must_use]
 pub fn disagreements(rows: &[Row], declared: &BTreeMap<String, Declared>) -> Vec<String> {
     let mut lines = Vec::new();
     let measured: BTreeSet<&str> = rows.iter().map(|row| row.class.id.as_str()).collect();
@@ -566,6 +589,7 @@ pub fn disagreements(rows: &[Row], declared: &BTreeMap<String, Declared>) -> Vec
 /// `classes`, each class, whether it survives D2 and the cases that pin it; then each case with
 /// the classes that it pins; then the classes that none pins with the reason that the list gives;
 /// then each way in which the list differs.
+#[must_use]
 pub fn report(
     rows: &[Row],
     declared: &BTreeMap<String, Declared>,
@@ -585,7 +609,7 @@ pub fn report(
         "pins: {} classes, {} of them pinned by a case and {} by none; {} survive D2, and {} of those are pinned by a case",
         rows.len(),
         pinned,
-        rows.len() - pinned,
+        rows.len().saturating_sub(pinned),
         survive,
         survive_pinned
     )];

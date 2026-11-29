@@ -355,10 +355,10 @@ pub(crate) fn restore(refused: &Value, base: &Value, pointer: &str) -> Result<Va
         .pointer(pointer)
         .ok_or_else(|| format!("the base has no {pointer}"))?
         .clone();
-    let split = pointer
-        .rfind('/')
+    let (parent_pointer, last) = pointer
+        .rsplit_once('/')
         .ok_or_else(|| "the pointer does not start with /".to_owned())?;
-    let (parent_pointer, last) = (&pointer[..split], unescape(&pointer[split + 1..]));
+    let last = unescape(last);
     let mut doc = refused.clone();
     let parent = doc
         .pointer_mut(parent_pointer)
@@ -367,14 +367,14 @@ pub(crate) fn restore(refused: &Value, base: &Value, pointer: &str) -> Result<Va
         Value::Object(map) => {
             map.insert(last, item);
         }
-        Value::Array(list) => {
+        Value::Array(entries) => {
             let index: usize = last
                 .parse()
                 .map_err(|_| format!("{last} is not a list index"))?;
-            if index < list.len() {
-                list[index] = item;
-            } else if index == list.len() {
-                list.push(item);
+            if let Some(slot) = entries.get_mut(index) {
+                *slot = item;
+            } else if index == entries.len() {
+                entries.push(item);
             } else {
                 return Err(format!("index {index} is past the end of {parent_pointer}"));
             }
@@ -505,7 +505,7 @@ mod tests {
     fn an_exchange_directory_holds_its_three_directories_and_nothing_else() {
         for exchange in Exchange::ALL {
             let check = |root: &std::path::Path, found: &mut Findings| {
-                check_exchange_directory(root, exchange, found)
+                check_exchange_directory(root, exchange, found);
             };
             let below = exchange.example_dir();
             let found = stray_entries(
