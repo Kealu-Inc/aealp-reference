@@ -301,8 +301,16 @@ pub(crate) fn build_artifact(dir: &Path, args: &[&OsStr], name: &str) -> Result<
             .to_owned();
         return Err(format!("cargo build exited {status}: {first}"));
     }
+    executable_in(&String::from_utf8_lossy(&output.stdout), name)
+        .ok_or_else(|| format!("cargo build named no executable for {name}"))
+}
+
+/// The executable that the `compiler-artifact` messages of cargo in `stdout` name for the binary
+/// target `name`: the last such message that names one, or none. A line that is not JSON is
+/// skipped.
+fn executable_in(stdout: &str, name: &str) -> Option<PathBuf> {
     let mut found = None;
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
+    for line in stdout.lines() {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             continue;
         };
@@ -320,7 +328,7 @@ pub(crate) fn build_artifact(dir: &Path, args: &[&OsStr], name: &str) -> Result<
             found = Some(PathBuf::from(path));
         }
     }
-    found.ok_or_else(|| format!("cargo build named no executable for {name}"))
+    found
 }
 
 fn measure(
@@ -1031,7 +1039,8 @@ pub(crate) fn observe(binary: &Path, exchange: Exchange, file: &Path) -> std::io
 #[cfg(test)]
 mod tests {
     use super::{
-        changed_case, generic, later_entries, lists_at_third_entry, not_its_base, Expected, Later,
+        changed_case, executable_in, generic, later_entries, lists_at_third_entry, not_its_base,
+        Expected, Later,
     };
     use crate::corpus::{Change, Expect};
     use serde_json::{json, Value};
@@ -1042,11 +1051,7 @@ mod tests {
         BTreeMap::from([("base.json".to_owned(), json!({"a": {"b": "x"}, "c": [1]}))])
     }
 
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the callers build the value in place with `json!`, and a reference would need a binding at each call"
-    )]
-    fn expect(extra: Value) -> Value {
+    fn expect(extra: &Value) -> Value {
         let mut doc = json!({
             "base": "base.json", "pointer": "/a/b", "change": "replaced",
             "verdict": "invalid", "item": "I", "reason": "why"
@@ -1071,12 +1076,12 @@ mod tests {
         let record = json!({"a": {"b": 5}, "c": [1]});
         let line = |text: &str| (1, vec![text.to_owned()]);
         assert_eq!(
-            lines(changed_case(&expect(json!({})), &record, &accepted())),
+            lines(changed_case(&expect(&json!({})), &record, &accepted())),
             line("refused: invalid I: why")
         );
         assert_eq!(
             lines(changed_case(
-                &expect(json!({"verdict": "empty"})),
+                &expect(&json!({"verdict": "empty"})),
                 &record,
                 &accepted()
             )),
@@ -1084,7 +1089,7 @@ mod tests {
         );
         assert_eq!(
             lines(changed_case(
-                &expect(json!({"verdict": "missing"})),
+                &expect(&json!({"verdict": "missing"})),
                 &record,
                 &accepted()
             )),
@@ -1092,7 +1097,7 @@ mod tests {
         );
         assert_eq!(
             lines(changed_case(
-                &expect(json!({"verdict": "accepted", "item": null, "reason": null})),
+                &expect(&json!({"verdict": "accepted", "item": null, "reason": null})),
                 &record,
                 &accepted()
             )),
@@ -1101,12 +1106,12 @@ mod tests {
         // An item that is added, and the whole record.
         let added = json!({"a": {"b": "x"}, "c": [1], "d": 1});
         assert!(changed_case(
-            &expect(json!({"pointer": "/d", "change": "added"})),
+            &expect(&json!({"pointer": "/d", "change": "added"})),
             &added,
             &accepted()
         )
         .is_ok());
-        assert!(changed_case(&expect(json!({"pointer": ""})), &json!([]), &accepted()).is_ok());
+        assert!(changed_case(&expect(&json!({"pointer": ""})), &json!([]), &accepted()).is_ok());
     }
 
     #[test]
@@ -1116,90 +1121,90 @@ mod tests {
         let added = json!({"a": {"b": "x"}, "c": [1], "d": 1});
         let cases = [
             (
-                expect(json!({"base": "other.json"})),
+                expect(&json!({"base": "other.json"})),
                 record.clone(),
                 "base other.json is not an accepted example of the exchange",
             ),
             (
-                expect(json!({"change": "removed"})),
+                expect(&json!({"change": "removed"})),
                 record.clone(),
                 "change must be replaced or added, not removed",
             ),
             (
-                expect(json!({"verdict": "refused"})),
+                expect(&json!({"verdict": "refused"})),
                 record.clone(),
                 "verdict must be accepted, invalid, empty or missing, not refused",
             ),
             (
-                expect(json!({"reason": null})),
+                expect(&json!({"reason": null})),
                 record.clone(),
                 "reason must be a non-empty string",
             ),
             (
-                expect(json!({"item": null})),
+                expect(&json!({"item": null})),
                 record.clone(),
                 "item must be a non-empty string",
             ),
             (
-                expect(json!({"item": ""})),
+                expect(&json!({"item": ""})),
                 record.clone(),
                 "item must be a non-empty string",
             ),
             (
-                expect(json!({"pointer": "a/b"})),
+                expect(&json!({"pointer": "a/b"})),
                 record.clone(),
                 "pointer must be empty or a JSON pointer that starts with /",
             ),
             (
-                expect(json!({"pointer": "/a/none"})),
+                expect(&json!({"pointer": "/a/none"})),
                 record.clone(),
                 "the case has no /a/none",
             ),
             // The item is the same as in the base, or something else differs too.
             (
-                expect(json!({})),
+                expect(&json!({})),
                 json!({"a": {"b": "x"}, "c": [1]}),
                 "the case is the same as its base",
             ),
             (
-                expect(json!({})),
+                expect(&json!({})),
                 json!({"a": {"b": 5}, "c": [2]}),
                 "the case differs from its base in more than /a/b",
             ),
             (
-                expect(json!({})),
+                expect(&json!({})),
                 json!({"a": {"b": 5}}),
                 "the case differs from its base in more than /a/b",
             ),
             // Added where the base has the item, replaced where it has not, and added twice.
             (
-                expect(json!({"change": "added"})),
+                expect(&json!({"change": "added"})),
                 record.clone(),
                 "the base has /a/b, so it is not added",
             ),
             (
-                expect(json!({"pointer": "/d"})),
+                expect(&json!({"pointer": "/d"})),
                 added.clone(),
                 "the base has no /d",
             ),
             (
-                expect(json!({"pointer": "/d", "change": "added"})),
+                expect(&json!({"pointer": "/d", "change": "added"})),
                 json!({"a": {"b": "x"}, "c": [1], "d": 1, "e": 2}),
                 "the case differs from its base in more than /d",
             ),
             (
-                expect(json!({"pointer": "", "change": "added"})),
+                expect(&json!({"pointer": "", "change": "added"})),
                 json!([]),
                 "the whole record cannot be added",
             ),
             // The parent of an added item is a list: an entry is no member of an object.
             (
-                expect(json!({"pointer": "/c/1", "change": "added"})),
+                expect(&json!({"pointer": "/c/1", "change": "added"})),
                 json!({"a": {"b": "x"}, "c": [1, 2]}),
                 "/c/1 is not a member of an object",
             ),
             (
-                expect(json!({"pointer": ""})),
+                expect(&json!({"pointer": ""})),
                 json!({"a": {"b": "x"}, "c": [1]}),
                 "the case is the same as its base",
             ),
@@ -1367,5 +1372,66 @@ mod tests {
         assert_eq!(generic("/a/1b/0"), "/a/1b/0");
         assert_eq!(generic("/a/1/b/2"), "/a/0/b/0");
         assert_eq!(generic(""), "");
+    }
+
+    /// A `compiler-artifact` message of cargo for the target `name` of the kind `kind`, with the
+    /// executable `executable` (null for a target that has none).
+    fn artifact(name: &str, kind: &str, executable: &Value) -> String {
+        json!({
+            "reason": "compiler-artifact",
+            "target": {"name": name, "kind": [kind]},
+            "executable": executable
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn the_executable_is_read_from_the_artifact_message_of_the_binary_target() {
+        let stream = [
+            r#"{"reason":"compiler-message","message":{"rendered":"warning"}}"#.to_owned(),
+            "not json at all".to_owned(),
+            artifact("serde", "lib", &Value::Null),
+            artifact("aealp-check", "lib", &json!("/t/libaealp_check.rlib")),
+            artifact("aealp-check", "bin", &json!("/t/aealp-check")),
+            r#"{"reason":"build-finished","success":true}"#.to_owned(),
+        ]
+        .join("\n");
+        assert_eq!(
+            executable_in(&stream, "aealp-check"),
+            Some("/t/aealp-check".into())
+        );
+        // Another name, a library of the same name alone, and an empty stream name nothing.
+        assert_eq!(executable_in(&stream, "other"), None);
+        assert_eq!(
+            executable_in(
+                &artifact("aealp-check", "lib", &json!("/t/x")),
+                "aealp-check"
+            ),
+            None
+        );
+        assert_eq!(executable_in("", "aealp-check"), None);
+    }
+
+    #[test]
+    fn a_binary_artifact_without_an_executable_is_skipped_and_the_last_that_names_one_wins() {
+        let stream = [
+            artifact("aealp-check", "bin", &json!("/t/first")),
+            artifact("aealp-check", "bin", &Value::Null),
+            artifact("aealp-check", "bin", &json!("/t/last")),
+            artifact("aealp-check", "bin", &Value::Null),
+        ]
+        .join("\n");
+        assert_eq!(
+            executable_in(&stream, "aealp-check"),
+            Some("/t/last".into())
+        );
+        // A message that is not an artifact names no executable, whatever else it holds.
+        let other = json!({
+            "reason": "build-script-executed",
+            "target": {"name": "aealp-check", "kind": ["bin"]},
+            "executable": "/t/x"
+        })
+        .to_string();
+        assert_eq!(executable_in(&other, "aealp-check"), None);
     }
 }

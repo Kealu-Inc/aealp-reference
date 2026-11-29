@@ -273,9 +273,10 @@ fn pass_line(
     let acknowledgements = count(Some(tally_ack));
     format!(
         "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports {reports}, acknowledgements {acknowledgements}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
-        [tasks, handoffs, reports, acknowledgements]
-            .into_iter()
-            .fold(0usize, usize::saturating_add)
+        tasks
+            .saturating_add(handoffs)
+            .saturating_add(reports)
+            .saturating_add(acknowledgements)
     )
 }
 
