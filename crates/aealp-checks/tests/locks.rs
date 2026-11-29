@@ -6,12 +6,14 @@
 //!
 //! This test reads the sources of the test files of this crate, which are the files directly under
 //! `crates/aealp-checks/tests/` and the `main.rs` of each folder there, and finds a file that
-//! starts `cargo` by the words in `STARTS_CARGO`. A name that begins with a dot is not read, as
-//! cargo takes no such file as a test. The test also reads every `.rs` file under the `tests/`
-//! folder of each other crate of `crates/`, module files such as `common/mod.rs` too, for those
-//! words alone, and fails when one holds a word: a test of another crate that needs `cargo` moves
-//! to `crates/aealp-checks/tests/`, where the lists below cover it. It asks three things of the
-//! test files of this crate:
+//! starts `cargo` by the words in `STARTS_CARGO`. The test also reads every `.rs` file under the
+//! `tests/` folder of each other crate of `crates/`, module files such as `common/mod.rs` too, for
+//! those words alone, and fails when one holds a word, or when the `tests/` folder of a crate holds
+//! no `.rs` file: a test of another crate that needs `cargo` moves to `crates/aealp-checks/tests/`,
+//! where the lists below cover it. Both reads leave out a name that begins with a dot, as cargo
+//! takes no such file as a test. A path that cannot be looked up stops the test with its path. A
+//! folder named `main.rs` in a folder of this crate stops it too, because cargo takes it for a test
+//! file and stops at a directory. The test asks three things of the test files of this crate:
 //!
 //! - A file that starts `cargo` is in `LOCKED` or in `OTHER`. A new file that starts `cargo` and is
 //!   in neither list fails, whether or not it takes `launcher_support`.
@@ -19,12 +21,14 @@
 //!   build, a function or a type with its methods, holds the lock, gives the command a `PATH` of
 //!   its own that holds a stand-in `cargo` or none, names a toolchain that is not installed so that
 //!   `cargo` stops before it builds, or is in `EXEMPT` with the reason it needs none. `building()`
-//!   holds the lock for the whole part. `run_building(&mut command)` holds it for the one command
-//!   that it runs, so a part that runs one command through it and starts another with a word of
-//!   `STARTS_COMMAND` is a fault, whether or not the other command builds, unless the part passes
-//!   in one of the other ways above: a `PATH` of its own, a toolchain that is not installed, or
-//!   `EXEMPT`. Such a part runs the other command through `run_building` too, or it takes
-//!   `building()` and starts each of its commands itself. Two functions of `launcher_support` take
+//!   holds the lock for the whole part, and the word counts as the guard unless it ends a longer
+//!   name, so the name of a function such as `rebuilding()` is no guard.
+//!   `run_building(&mut command)` holds it for the one command that it runs, so a part that runs
+//!   one command through it and starts another with a word of `STARTS_COMMAND` is a fault, whether
+//!   or not the other command builds, unless the part passes in one of the other ways above: a
+//!   `PATH` of its own, a toolchain that is not installed, or `EXEMPT`. Such a part runs the other
+//!   command through `run_building` too, or it takes `building()` and starts each of its commands
+//!   itself. Two functions of `launcher_support` take
 //!   the lock themselves: `run_building` on each call, and `first_program` on its first call in a
 //!   test binary, when it builds the checker. A part that takes `building()` runs none through
 //!   `run_building`, and gets the copy of the checker before it takes the guard, as
@@ -94,6 +98,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 mod common;
@@ -214,18 +219,30 @@ fn sources() -> BTreeMap<String, String> {
     sources_in(&repo().join("crates/aealp-checks/tests"))
 }
 
+/// Whether `path` is a folder, or a link to one. A path that cannot be looked up stops the test with
+/// its path, where `Path::is_dir` reads it as no folder. A path that is not there, or a link to
+/// nothing, is no folder.
+fn is_folder(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        Err(error) => panic!("{} cannot be looked up: {error}", path.display()),
+    }
+}
+
 fn sources_in(dir: &Path) -> BTreeMap<String, String> {
     let mut sources = BTreeMap::new();
     for path in entries(dir) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let (name, file) = if path.is_dir() {
+        let (name, file) = if is_folder(&path) {
             // A folder with no `main.rs`, such as `common/`, is a module of the test files and not
-            // a test file.
+            // a test file. A `main.rs` that is a folder is read as a file and stops the test, as
+            // cargo takes it for a test file and stops at a directory.
             let main = path.join("main.rs");
             match main.try_exists() {
                 Ok(true) => {}
                 Ok(false) => continue,
-                Err(error) => panic!("{name}/main.rs cannot be looked up: {error}"),
+                Err(error) => panic!("{} cannot be looked up: {error}", main.display()),
             }
             (format!("{name}/main.rs"), main)
         } else if path.extension().is_some_and(|extension| extension == "rs") {
@@ -314,11 +331,18 @@ fn starts_command(part: &str) -> bool {
     STARTS_COMMAND.iter().any(|word| part.contains(word))
 }
 
+/// Whether a part takes the guard: it holds `GUARD` where the word does not end a longer name, so
+/// that the name of a function such as `rebuilding()` is not a guard.
+fn holds_the_guard(part: &str) -> bool {
+    part.match_indices(GUARD)
+        .any(|(at, _)| !part[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+}
+
 /// Whether a part starts a command or the build and holds no lock and keeps no cargo of the system
 /// from the command.
 fn starts_without_a_lock(part: &str) -> bool {
     starts_command(part)
-        && !part.contains(GUARD)
+        && !holds_the_guard(part)
         && !NO_BUILD.iter().any(|word| part.contains(word))
 }
 
@@ -405,7 +429,7 @@ fn source_mut<'a>(sources: &'a mut BTreeMap<String, String>, file: &str) -> &'a 
 }
 
 /// `file` taken out of `sources`, with the file named in the failure when the sources hold none.
-fn remove_file(sources: &mut BTreeMap<String, String>, file: &str) {
+fn take_out_file(sources: &mut BTreeMap<String, String>, file: &str) {
     let removed = sources.remove(file);
     assert!(
         removed.is_some(),
@@ -503,15 +527,35 @@ fn files_that_start_cargo(dir: &Path) -> (Vec<String>, usize) {
     (found, files.len())
 }
 
-/// The `tests/` folder of each crate under `crates/` other than this one, for the crates that have
-/// one.
-fn other_crates_tests() -> Vec<PathBuf> {
-    entries(&repo().join("crates"))
+/// The `tests/` folder of each crate in the folder `crates` other than this one, for the crates that
+/// have one, in the order of their names.
+fn other_crates_tests(crates: &Path) -> Vec<PathBuf> {
+    entries(crates)
         .into_iter()
-        .filter(|krate| krate.is_dir() && krate.file_name().unwrap() != "aealp-checks")
+        .filter(|krate| is_folder(krate) && krate.file_name().unwrap() != "aealp-checks")
         .map(|krate| krate.join("tests"))
-        .filter(|tests| tests.is_dir())
+        .filter(|tests| is_folder(tests))
         .collect()
+}
+
+/// What is wrong with the test files of the crates in the folder `crates` other than this one: a
+/// `.rs` file that holds a word of `STARTS_CARGO`, and a `tests/` folder that holds no `.rs` file,
+/// where nothing is read. The faults of a crate come in the order of the crates, and in a crate the
+/// folder with no file comes before its files.
+fn faults_of_other_crates(crates: &Path) -> Vec<String> {
+    let mut faults = Vec::new();
+    for folder in other_crates_tests(crates) {
+        let (found, count) = files_that_start_cargo(&folder);
+        if count == 0 {
+            faults.push(format!("{} holds no .rs file", folder.display()));
+        }
+        faults.extend(
+            found
+                .into_iter()
+                .map(|file| format!("{file} holds a word of STARTS_CARGO")),
+        );
+    }
+    faults
 }
 
 /// The entries of `dir` whose names do not begin with a dot, in order, with the folder named in the
@@ -535,7 +579,7 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
 fn rs_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for path in entries(dir) {
-        if path.is_dir() {
+        if is_folder(&path) {
             files.extend(rs_files(&path));
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
@@ -633,7 +677,7 @@ fn a_second_command_beside_run_building_is_found() {
 }
 
 #[test]
-fn a_part_that_holds_the_guard_above_a_locked_call_is_not_reported() {
+fn a_guard_above_a_locked_call_hides_the_part_and_the_same_part_without_it_is_a_fault() {
     // The head of the file says that the reader does not find a part that takes `building()` and
     // then calls a function that takes the lock itself, though its test hangs or panics. Each part
     // below does that, and each ends with a command that starts with `.output()`. This test holds
@@ -651,8 +695,6 @@ fn a_part_that_holds_the_guard_above_a_locked_call_is_not_reported() {
     };
     for (name, lines) in [
         (
-            // Not `through_run_building`: the reader takes `building()` in the name of the
-            // function, `through_run_building()`, as the guard.
             "through_the_locked_run",
             "    run_building(&mut command);\n    command.output().unwrap();\n",
         ),
@@ -775,7 +817,7 @@ fn a_test_file_that_takes_no_launcher_support_is_found() {
 #[test]
 fn a_file_in_locked_that_is_not_a_test_file_is_found() {
     let found = added_by(|sources| {
-        remove_file(sources, "launcher_d4.rs");
+        take_out_file(sources, "launcher_d4.rs");
     });
     assert_eq!(
         found,
@@ -786,7 +828,7 @@ fn a_file_in_locked_that_is_not_a_test_file_is_found() {
 #[test]
 fn a_file_in_other_that_is_not_a_test_file_is_found() {
     let found = added_by(|sources| {
-        remove_file(sources, "d3.rs");
+        take_out_file(sources, "d3.rs");
     });
     assert_eq!(found, vec!["d3.rs is in OTHER and is not a test file"]);
 }
@@ -1146,6 +1188,7 @@ fn the_line_that_closes_a_string_over_several_lines_is_read_from_a_wrong_start()
     assert_eq!(code_of(later), "end\"; let url = \"http:");
     let code = without_comments(&format!("fn run() {{\n    let text = \"one\n{later}\n}}\n"));
     assert!(!code.contains(".output()"), "{code}");
+    assert!(!starts_without_a_lock(&code), "{code}");
 }
 
 #[test]
@@ -1161,23 +1204,22 @@ fn a_line_that_continues_a_string_is_read_as_code() {
 #[test]
 fn the_test_files_of_the_other_crates_start_no_cargo() {
     // The head of the file and `docs/development.md` say that no `.rs` file under `tests/` of
-    // another crate holds a word of `STARTS_CARGO`. The crates are the folders of `crates/` that
-    // have a `tests/` folder. The same read of the tests of this crate finds some, and a file in a
-    // folder is read, as `a_test_file_in_a_folder_of_another_crate_is_read` holds, so an empty
-    // result is not a reader that sees nothing.
-    let folders = other_crates_tests();
-    assert!(!folders.is_empty(), "no other crate has a tests folder");
-    let mut read = 0;
-    for folder in &folders {
-        let (found, count) = files_that_start_cargo(folder);
-        assert_eq!(
-            found,
-            Vec::<String>::new(),
-            "a test file of another crate holds a word of STARTS_CARGO: move the test to crates/aealp-checks/tests, where LOCKED and OTHER cover it"
-        );
-        read += count;
-    }
-    assert!(read > 0, "no .rs file under {folders:?}");
+    // another crate holds a word of `STARTS_CARGO`, and that each `tests/` folder holds a file. The
+    // crates are the folders of `crates/` that have a `tests/` folder, and
+    // `each_other_crate_is_listed_and_read_one_by_one` holds that each is read. The same read of
+    // the tests of this crate finds some, and a file in a folder is read, as
+    // `a_test_file_in_a_folder_of_another_crate_is_read` holds, so an empty result is not a reader
+    // that sees nothing.
+    let crates = repo().join("crates");
+    assert!(
+        !other_crates_tests(&crates).is_empty(),
+        "no other crate has a tests folder"
+    );
+    assert_eq!(
+        faults_of_other_crates(&crates),
+        Vec::<String>::new(),
+        "a test file of another crate holds a word of STARTS_CARGO: move the test to crates/aealp-checks/tests, where LOCKED and OTHER cover it; a tests folder that holds no .rs file reads nothing"
+    );
     let (found, count) = files_that_start_cargo(&repo().join("crates/aealp-checks/tests"));
     assert!(count > 0, "no .rs file under crates/aealp-checks/tests");
     assert!(!found.is_empty(), "the control found no file in {count}");
@@ -1200,11 +1242,163 @@ fn a_test_file_in_a_folder_of_another_crate_is_read() {
 }
 
 #[test]
-#[should_panic(expected = "bad.rs cannot be read as text")]
-fn a_file_of_another_crate_that_cannot_be_read_is_named() {
+#[should_panic(expected = "sub/bad.rs cannot be read as text")]
+fn a_file_of_another_crate_that_cannot_be_read_is_named_by_its_path() {
+    // The file stands in a folder, so that its path and its name read differently: the test of the
+    // sources of this crate, `a_test_file_that_cannot_be_read_stops_the_test`, names `bad.rs` alone.
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("bad.rs"), [0xff, 0xfe, 0xfd]).unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+    fs::write(dir.path().join("sub/bad.rs"), [0xff, 0xfe, 0xfd]).unwrap();
     files_that_start_cargo(dir.path());
+}
+
+#[test]
+fn a_word_in_a_comment_line_of_a_file_of_another_crate_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("top.rs"), "// cargo build\nfn top() {}\n").unwrap();
+    let (found, read) = files_that_start_cargo(dir.path());
+    assert_eq!((found.len(), read), (0, 1), "{found:?}");
+}
+
+#[test]
+fn each_other_crate_is_listed_and_read_one_by_one() {
+    // The folder `crates` of a fixture: this crate, whose tests start cargo and are left out; `alpha`
+    // with a clean test; `beta` with an empty `tests/` folder; `gamma` with a word of `STARTS_CARGO`
+    // in a module file; `delta` with no `tests/` folder; a file; and a name that begins with a dot.
+    // A list that holds the first folder alone, or the crates that this repository has, fails the
+    // first assertion, and a read that asks `read > 0` of the sum over the crates instead of each
+    // crate fails the second.
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    };
+    write(
+        "aealp-checks/tests/own.rs",
+        "fn build() { let p = \"cargo\"; }\n",
+    );
+    write("alpha/tests/top.rs", "fn top() {}\n");
+    fs::create_dir_all(dir.path().join("beta/tests")).unwrap();
+    write(
+        "gamma/tests/common/mod.rs",
+        "fn build() { let p = \"cargo\"; }\n",
+    );
+    write("delta/src/lib.rs", "fn lib() {}\n");
+    write("notes.txt", "text\n");
+    write(".hidden/tests/x.rs", "fn build() { let p = \"cargo\"; }\n");
+    let at = |path: &str| dir.path().join(path);
+    assert_eq!(
+        other_crates_tests(dir.path()),
+        [at("alpha/tests"), at("beta/tests"), at("gamma/tests")]
+    );
+    assert_eq!(
+        faults_of_other_crates(dir.path()),
+        [
+            format!("{} holds no .rs file", at("beta/tests").display()),
+            format!(
+                "{} holds a word of STARTS_CARGO",
+                at("gamma/tests/common/mod.rs").display()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn entries_come_in_the_order_of_their_names() {
+    // Created in the reverse of their order, with more names than a listing is likely to give in
+    // order by itself. A copy that reverses the order, or leaves out the sort, fails.
+    let dir = tempfile::tempdir().unwrap();
+    for number in (0..16).rev() {
+        fs::write(dir.path().join(format!("f{number:02}.rs")), "fn f() {}\n").unwrap();
+    }
+    let names: Vec<String> = entries(dir.path())
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    let wanted: Vec<String> = (0..16).map(|number| format!("f{number:02}.rs")).collect();
+    assert_eq!(names, wanted);
+}
+
+#[test]
+#[should_panic(expected = "no_such_folder cannot be listed")]
+fn a_folder_that_cannot_be_listed_is_named_by_its_path() {
+    let dir = tempfile::tempdir().unwrap();
+    entries(&dir.path().join("no_such_folder"));
+}
+
+#[test]
+fn the_faults_that_the_base_has_are_not_added() {
+    // `before` is empty in each call that works on the real sources, so only a call with a fault in
+    // `before` reaches the filter.
+    let fault = |text: &str| text.to_owned();
+    assert_eq!(
+        new_faults(&[fault("a"), fault("c")], vec![fault("a"), fault("b")]),
+        [fault("b")]
+    );
+    assert!(new_faults(&[fault("a")], vec![fault("a")]).is_empty());
+    assert_eq!(new_faults(&[], vec![fault("a")]), [fault("a")]);
+}
+
+#[test]
+fn a_function_whose_name_ends_in_building_is_no_guard() {
+    // `fn rebuilding()` holds `building()`, as a word, and starts a command: the reader reports it.
+    // The guard in a body, and the guard by its path, are guards.
+    let base = sources();
+    let part = |head: &str, guard: &str| {
+        format!("\nfn {head} {{\n{guard}    command.output().unwrap();\n}}\n")
+    };
+    let rebuilding = added_to(&base, |sources| {
+        source_mut(sources, "launcher_d4.rs").push_str(&part("rebuilding()", ""));
+    });
+    assert_eq!(
+        rebuilding,
+        vec![format!("launcher_d4.rs: rebuilding {UNLOCKED}")]
+    );
+    for guard in [
+        "    let _building = building();\n",
+        "    let _building = launcher_support::building();\n",
+    ] {
+        let guarded = added_to(&base, |sources| {
+            source_mut(sources, "launcher_d4.rs").push_str(&part("guarded()", guard));
+        });
+        assert_eq!(guarded, Vec::<String>::new(), "{guard}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "extra/main.rs cannot be read as text")]
+fn a_folder_named_main_rs_stops_the_test() {
+    // Cargo takes `tests/extra/main.rs` as a test file whatever it is, and stops at a directory, so
+    // the test stops at it too.
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("extra/main.rs")).unwrap();
+    sources_in(dir.path());
+}
+
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "/extra/main.rs cannot be looked up")]
+fn a_main_rs_that_cannot_be_looked_up_is_named_by_its_path() {
+    // `extra` is a link to a folder whose `main.rs` is a link to itself, which no lookup resolves.
+    // The expectation starts with a slash, so a message that gives the name of the folder alone
+    // does not meet it: the message holds the whole path.
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("real")).unwrap();
+    std::os::unix::fs::symlink("main.rs", dir.path().join("real/main.rs")).unwrap();
+    std::os::unix::fs::symlink("real", dir.path().join("extra")).unwrap();
+    sources_in(dir.path());
+}
+
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "/loop cannot be looked up")]
+fn a_folder_that_cannot_be_looked_up_is_not_read_as_no_folder() {
+    // A link to itself has no target to look up. `Path::is_dir` says no for it, and the folder
+    // would be left out without a word.
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("loop", dir.path().join("loop")).unwrap();
+    rs_files(dir.path());
 }
 
 #[test]
@@ -1229,7 +1423,7 @@ fn a_name_that_begins_with_a_dot_is_not_read() {
 }
 
 #[test]
-fn code_of_reads_an_empty_line_a_lone_quote_and_a_lone_slash() {
+fn code_of_cuts_a_line_at_two_slashes_and_reads_the_shortest_lines_whole() {
     assert_eq!(code_of(""), "");
     assert_eq!(code_of("\""), "\"");
     assert_eq!(code_of("/"), "/");
@@ -1238,7 +1432,16 @@ fn code_of_reads_an_empty_line_a_lone_quote_and_a_lone_slash() {
 }
 
 #[test]
-#[should_panic(expected = "fixture_missing.rs is not a test file")]
+fn code_of_reads_a_quote_after_a_backslash_as_part_of_the_string() {
+    // The quote after the backslash does not end the string, so the two slashes after it are text
+    // and the comment is the one after the string. Without the arm for the backslash the string
+    // ends at that quote, and the line is cut at the slashes inside it.
+    let line = "let a = \"x\\\"y // z\"; // c";
+    assert_eq!(code_of(line), "let a = \"x\\\"y // z\"; ");
+}
+
+#[test]
+#[should_panic(expected = "fixture_missing.rs is not a test file, and this test changes it")]
 fn a_change_of_a_file_that_is_not_there_names_the_file() {
     replace_once(&mut sources(), "fixture_missing.rs", "a", "b");
 }
@@ -1246,7 +1449,7 @@ fn a_change_of_a_file_that_is_not_there_names_the_file() {
 #[test]
 #[should_panic(expected = "fixture_missing.rs is not a test file, and this test takes it out")]
 fn a_file_taken_out_that_is_not_there_names_the_file() {
-    remove_file(&mut sources(), "fixture_missing.rs");
+    take_out_file(&mut sources(), "fixture_missing.rs");
 }
 
 #[test]
