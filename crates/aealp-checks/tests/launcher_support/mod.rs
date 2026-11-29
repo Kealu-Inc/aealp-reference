@@ -33,9 +33,7 @@ use crate::common::repo;
 /// The target directory that the scratch copies build into: the one of this workspace, so that the
 /// registry crates are not built again.
 pub fn target_dir() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target"))
+    std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| repo().join("target"), PathBuf::from)
 }
 
 /// Held while a test runs the real `cargo`, which builds programs under `target/`.
@@ -44,7 +42,7 @@ static BUILDING: Mutex<()> = Mutex::new(());
 pub fn building() -> MutexGuard<'static, ()> {
     BUILDING
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Runs `command` to its end while holding the lock, and returns what it did.

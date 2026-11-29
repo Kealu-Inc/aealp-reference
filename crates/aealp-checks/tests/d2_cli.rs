@@ -3,6 +3,13 @@
 //! cannot start a measurement. The launcher `checks/d2` passes its arguments on, so what it takes
 //! is what this program takes.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -16,6 +23,10 @@ use common::{fill_scratch, repo};
 const D2: &str = env!("CARGO_BIN_EXE_d2");
 
 /// The seconds since 1970-01-01T00:00:00Z of a date and time in UTC.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "a test computes the seconds of a date from a year of at most four digits and parts of at most two, so no product comes near the limit of `i64`, and a wrong result fails an assertion"
+)]
 fn epoch_seconds(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
     // Days from the civil date, in the proleptic Gregorian calendar.
     let year = if month <= 2 { year - 1 } else { year };

@@ -6,6 +6,12 @@
 //! The tests of the library call `d7::run`, and the tests at the end start the program `d7` as a
 //! file of its own, so that no `cargo build` replaces it while a test runs.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -390,7 +396,9 @@ fn the_output_of_a_check_is_read_while_it_runs() {
 /// milliseconds until then, and once when `seconds` is 0. A process that is ended and not yet
 /// collected by its parent counts as running, which is why more than one look is made.
 fn ended_within(seconds: u64, pid: &str) -> bool {
-    let until = Instant::now() + Duration::from_secs(seconds);
+    let until = Instant::now()
+        .checked_add(Duration::from_secs(seconds))
+        .unwrap();
     loop {
         let running = Command::new("sh")
             .args(["-c", r#"kill -0 "$1" 2>/dev/null"#, "sh", pid])

@@ -2,6 +2,13 @@
 //! leave out the directories named `target`: the second crate of D5 is built where it stands, and
 //! its build output must not be copied with its sources.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::path::Path;
 
@@ -68,7 +75,7 @@ fn a_file_named_target_and_a_directory_that_only_contains_the_word_are_copied() 
     let to = tempfile::tempdir().unwrap();
     copy_tree(from.path(), &to.path().join("copy"));
     let mut expected: Vec<&str> = names.to_vec();
-    expected.sort();
+    expected.sort_unstable();
     assert_eq!(files_under(&to.path().join("copy")), expected);
 }
 

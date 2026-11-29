@@ -23,6 +23,14 @@
 //! program builds, hold a lock while it runs, as the tests of the launchers do: `cargo build`
 //! replaces the file of a program under `target/`, and the file is gone for a moment.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -43,7 +51,7 @@ static BUILDING: Mutex<()> = Mutex::new(());
 fn building() -> MutexGuard<'static, ()> {
     BUILDING
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The checker, built once from this workspace and copied to a file of its own. No `cargo build`
@@ -309,19 +317,19 @@ impl StandIn {
             } else if let Some(name) = line.strip_prefix("env: ") {
                 call.env.push(name.to_owned());
             } else if let Some(home) = line.strip_prefix("HOME=") {
-                call.home = home.to_owned();
+                home.clone_into(&mut call.home);
             } else if let Some(cwd) = line.strip_prefix("cwd: ") {
-                call.cwd = cwd.to_owned();
+                cwd.clone_into(&mut call.cwd);
             } else if let Some(found) = line.strip_prefix("aealp-check: ") {
-                call.aealp_check = found.to_owned();
+                found.clone_into(&mut call.aealp_check);
             } else if let Some(first) = line.strip_prefix("path-first: ") {
-                call.path_first = first.to_owned();
+                first.clone_into(&mut call.path_first);
             } else if let Some(path) = line.strip_prefix("path: ") {
-                call.path = path.to_owned();
+                path.clone_into(&mut call.path);
             } else if let Some(entry) = line.strip_prefix("  ") {
                 call.listing.push(entry.to_owned());
             } else if let Some(said) = line.strip_prefix("check: ") {
-                call.check = said.to_owned();
+                said.clone_into(&mut call.check);
             }
         }
         calls
@@ -430,7 +438,7 @@ impl Case {
     }
 
     fn run(&self) -> Run {
-        Run::of(self.command().output().unwrap())
+        Run::of(&self.command().output().unwrap())
     }
 
     /// The names of what the run left in its temporary directory.
@@ -481,7 +489,7 @@ struct Run {
 }
 
 impl Run {
-    fn of(output: Output) -> Run {
+    fn of(output: &Output) -> Run {
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         Run {
             code: output.status.code().expect("the program ended by a signal"),
@@ -511,7 +519,7 @@ impl Run {
 /// The four lines of the installer steps, as the stand-in `install.sh` makes them.
 fn assert_installer_lines(run: &Run) {
     for (i, line) in run.verdicts().iter().take(4).enumerate() {
-        let prefix = format!("D6 install step {} passes: ", i + 1);
+        let prefix = format!("D6 install step {} passes: ", i.saturating_add(1));
         assert!(line.starts_with(&prefix), "{}", run.report());
     }
 }
@@ -631,17 +639,17 @@ fn a_skill_of_another_name_in_the_configuration_directory_of_the_login_does_not_
 
 #[test]
 fn a_place_for_a_copy_of_the_skill_that_cannot_be_read_is_unmeasured_and_starts_no_trial() {
-    // A process that may read any directory reads this one too, and nothing is denied.
-    let root = Command::new("id").arg("-u").output().unwrap();
-    if root.stdout == b"0\n" {
-        eprintln!("skipped: the user is root, for whom mode 000 denies nothing");
-        return;
-    }
     struct Restore(PathBuf);
     impl Drop for Restore {
         fn drop(&mut self) {
             let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
         }
+    }
+    // A process that may read any directory reads this one too, and nothing is denied.
+    let root = Command::new("id").arg("-u").output().unwrap();
+    if root.stdout == b"0\n" {
+        eprintln!("skipped: the user is root, for whom mode 000 denies nothing");
+        return;
     }
     let case = Case::new();
     let skills = case.home.path().join(".claude/skills");
@@ -666,7 +674,7 @@ fn a_run_without_a_home_is_unmeasured_and_starts_no_trial() {
         } else {
             command.env("HOME", "");
         }
-        let run = Run::of(command.output().unwrap());
+        let run = Run::of(&command.output().unwrap());
         assert_stopped_before_the_trials(
             &case,
             &run,
@@ -1901,7 +1909,7 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
         .env("TMPDIR", tmp.path())
         .output()
         .unwrap();
-    let run = Run::of(output);
+    let run = Run::of(&output);
     assert_eq!(run.code, 0, "{}", run.report());
     assert_installer_lines(&run);
     assert_eq!(run.verdicts()[4..], PASS_LINES[..]);

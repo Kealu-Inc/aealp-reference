@@ -6,6 +6,13 @@
 //! `rust-version` that a package of either lock declares, read from the declarations: this test does
 //! not build with an older toolchain. The code needs `Option::is_none_or`, which is 1.82.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::process::Command;
 
 use serde_json::Value;

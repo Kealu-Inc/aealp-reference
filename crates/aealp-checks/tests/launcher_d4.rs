@@ -12,6 +12,13 @@
 //! first in the `PATH`: a script that prints what the case needs and exits with the status it
 //! needs.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -595,17 +602,21 @@ fn check_in_every_shell(cases: &[Mapping]) {
         wrong.is_empty(),
         "{} of {} runs went wrong:\n{}",
         wrong.len(),
-        cases.len() * ran.len(),
+        cases.len().saturating_mul(ran.len()),
         wrong.join("\n")
     );
 }
 
 /// What a shim body prints on standard output: its `echo 'text'` lines, in order.
 fn shim_body_stdout(body: &str) -> String {
+    use std::fmt::Write as _;
+
     body.lines()
         .filter_map(|line| line.strip_prefix("echo '")?.strip_suffix('\''))
-        .map(|text| format!("{text}\n"))
-        .collect()
+        .fold(String::new(), |mut out, text| {
+            writeln!(out, "{text}").unwrap();
+            out
+        })
 }
 
 #[test]

@@ -9,6 +9,14 @@
 //! program a stand-in that is built once (`--second-bin`); the tests that change what the second
 //! program does let D5 build the copy, as it does in the repository.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -48,13 +56,13 @@ static CHECKER: RwLock<()> = RwLock::new(());
 fn checker_in_use() -> RwLockReadGuard<'static, ()> {
     CHECKER
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn checker_being_built() -> RwLockWriteGuard<'static, ()> {
     CHECKER
         .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Writes the stand-in package into `dir`.
@@ -121,13 +129,18 @@ fn read(path: &Path) -> String {
 fn append(path: &Path, text: &str) -> usize {
     let before = read(path);
     fs::write(path, format!("{before}{text}")).unwrap();
-    before.matches('\n').count() + 1
+    before.matches('\n').count().saturating_add(1)
 }
 
 /// Replaces `from` with `to` in the file, which must hold `from` once.
 fn replace(path: &Path, from: &str, to: &str) {
     let text = read(path);
-    assert_eq!(text.matches(from).count(), 1, "{from:?} in {path:?}");
+    assert_eq!(
+        text.matches(from).count(),
+        1,
+        "{from:?} in {}",
+        path.display()
+    );
     fs::write(path, text.replace(from, to)).unwrap();
 }
 
@@ -260,7 +273,7 @@ fn pass_line_without(less: usize) -> String {
         let from = text
             .find(word)
             .unwrap_or_else(|| panic!("{word} in {text}"))
-            + word.len();
+            .saturating_add(word.len());
         let digits: String = text[from..]
             .chars()
             .take_while(char::is_ascii_digit)
@@ -268,7 +281,7 @@ fn pass_line_without(less: usize) -> String {
         digits.parse().unwrap()
     };
     let (tasks, handoffs) = (number(&d3, "tasks "), number(&d3, "handoffs "));
-    let reports = number(&d4, "reports ") - less;
+    let reports = number(&d4, "reports ").saturating_sub(less);
     // No launcher reads the acknowledgement but D5, so its cases are counted from the files: each
     // record of the three directories is a case, and an expect file is not.
     let acknowledgements: usize = ["accepted", "refused", "changed"]
@@ -286,7 +299,9 @@ fn pass_line_without(less: usize) -> String {
         .sum();
     format!(
         "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports {reports}, acknowledgements {acknowledgements}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
-        tasks + handoffs + reports + acknowledgements
+        [tasks, handoffs, reports, acknowledgements]
+            .into_iter()
+            .sum::<usize>()
     )
 }
 
@@ -342,9 +357,7 @@ fn make_unsearchable(path: &Path) -> Unreadable {
         path: path.to_path_buf(),
         mode,
     };
-    let listed = fs::read_dir(path)
-        .map(|entries| entries.count())
-        .unwrap_or(0);
+    let listed = fs::read_dir(path).map_or(0, Iterator::count);
     let searched = fs::read_dir(path)
         .ok()
         .and_then(|mut entries| entries.next())
@@ -852,13 +865,14 @@ fn assert_dependency(snippet: &str, key_line: usize, tail: &str) {
     let start = append(
         &second_file(dir.path(), "Cargo.toml"),
         &format!("\n{snippet}"),
-    ) + 1;
+    )
+    .saturating_add(1);
     let run = run_prebuilt(dir.path());
     assert_fails_with(
         &run,
         &format!(
             "D5 fails: the second manifest depends on the first crate: crates/aealp-second-check/Cargo.toml:{}: {tail}",
-            start + key_line
+            start.saturating_add(key_line)
         ),
     );
 }
@@ -1112,7 +1126,7 @@ fn scratch_in_workspace(workspace: &str, inheriting: &str) -> (tempfile::TempDir
     fs::write(dir.path().join("Cargo.toml"), workspace).unwrap();
     let manifest = second_file(dir.path(), "Cargo.toml");
     replace(&manifest, "[workspace]\n", "");
-    let start = append(&manifest, &format!("\n{inheriting}")) + 1;
+    let start = append(&manifest, &format!("\n{inheriting}")).saturating_add(1);
     (dir, start)
 }
 
@@ -1268,13 +1282,14 @@ fn assert_outside(snippet: &str, key_line: usize, tail: &str) {
     let start = append(
         &second_file(dir.path(), "Cargo.toml"),
         &format!("\n{snippet}"),
-    ) + 1;
+    )
+    .saturating_add(1);
     let run = run_prebuilt(dir.path());
     assert_fails_with(
         &run,
         &format!(
             "D5 fails: the second manifest depends on a crate outside its own directory: crates/aealp-second-check/Cargo.toml:{}: {tail}",
-            start + key_line
+            start.saturating_add(key_line)
         ),
     );
 }
@@ -2103,13 +2118,14 @@ fn assert_target(snippet: &str, key_line: usize, tail: &str) {
     let start = append(
         &second_file(dir.path(), "Cargo.toml"),
         &format!("\n{snippet}"),
-    ) + 1;
+    )
+    .saturating_add(1);
     let run = run_prebuilt(dir.path());
     assert_fails_with(
         &run,
         &format!(
             "D5 fails: the second program refers to the source of the first crate: crates/aealp-second-check/Cargo.toml:{}: {tail}",
-            start + key_line
+            start.saturating_add(key_line)
         ),
     );
 }
@@ -2634,8 +2650,8 @@ fn line_of_text(path: &Path, text: &str) -> usize {
     read(path)
         .lines()
         .position(|line| line == text)
-        .unwrap_or_else(|| panic!("{text:?} is not a line of {path:?}"))
-        + 1
+        .unwrap_or_else(|| panic!("{text:?} is not a line of {}", path.display()))
+        .saturating_add(1)
 }
 
 const NOT_SEPARATE: &str = "D5 fails: the second program is not a separate crate: ";
@@ -2666,13 +2682,14 @@ fn assert_first_manifest(snippet: &str, key_line: usize, tail: &str) {
     let start = append(
         &first_file(dir.path(), "Cargo.toml"),
         &format!("\n{snippet}"),
-    ) + 1;
+    )
+    .saturating_add(1);
     let run = run_prebuilt(dir.path());
     assert_fails_with(
         &run,
         &format!(
             "{NOT_SEPARATE}crates/aealp-check/Cargo.toml:{}: {tail}",
-            start + key_line
+            start.saturating_add(key_line)
         ),
     );
 }
@@ -3184,7 +3201,7 @@ fn what_a_program_prints_cannot_forge_a_line_of_d5() {
 /// reads. Those are the records of `refused/`, and the records of `changed/` whose expect file does
 /// not say `accepted`.
 fn refused_cases() -> usize {
-    refused_cases_of_d3_and_d4() + refused_cases_of_the_acknowledgement()
+    refused_cases_of_d3_and_d4().saturating_add(refused_cases_of_the_acknowledgement())
 }
 
 fn refused_cases_of_the_acknowledgement() -> usize {
@@ -3207,7 +3224,7 @@ fn refused_cases_of_the_acknowledgement() -> usize {
             expect["verdict"] != "accepted"
         })
         .count();
-    records("refused").len() + refusing_changes
+    records("refused").len().saturating_add(refusing_changes)
 }
 
 fn refused_cases_of_d3_and_d4() -> usize {
@@ -3563,7 +3580,7 @@ fn dependency_keys(manifest: &str) -> BTreeMap<String, BTreeSet<String>> {
         add(kind.to_owned(), sub(&doc, kind));
     }
     if let Some(targets) = sub(&doc, "target") {
-        for (cfg, value) in targets.iter() {
+        for (cfg, value) in &targets {
             let target = value.get_ref().as_table().cloned().unwrap();
             for kind in kinds {
                 add(
@@ -3579,7 +3596,7 @@ fn dependency_keys(manifest: &str) -> BTreeMap<String, BTreeSet<String>> {
         workspace.and_then(|workspace| sub(&workspace, "dependencies")),
     );
     if let Some(patches) = sub(&doc, "patch") {
-        for (source, value) in patches.iter() {
+        for (source, value) in &patches {
             add(
                 format!("patch.{}", source.get_ref()),
                 value.get_ref().as_table().cloned(),

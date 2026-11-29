@@ -4,6 +4,14 @@
 //!
 //! A stand-in is started as `--exchange b <file>`, so `$3` is the file.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -36,13 +44,13 @@ static CHECKER: RwLock<()> = RwLock::new(());
 fn checker_in_use() -> RwLockReadGuard<'static, ()> {
     CHECKER
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn checker_being_built() -> RwLockWriteGuard<'static, ()> {
     CHECKER
         .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A scratch copy of `schemas/` and `examples/`: what D4 reads. It holds no `checks/`.
@@ -101,21 +109,24 @@ fn count_cases(dir: &Path) -> usize {
     fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".json") && !name.ends_with(".expect.json"))
+        .filter(|name| {
+            Path::new(name).extension().is_some_and(|ext| ext == "json")
+                && !name.ends_with(".expect.json")
+        })
         .count()
 }
 
 /// How many of the verdicts of the expect files of a directory are `accepted`, and how many are
 /// not.
 fn verdicts(dir: &Path) -> (usize, usize) {
-    let (mut accepted, mut refused) = (0, 0);
+    let (mut accepted, mut refused) = (0_usize, 0_usize);
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.to_string_lossy().ends_with(".expect.json") {
             if read_json(&path)["verdict"] == "accepted" {
-                accepted += 1;
+                accepted = accepted.saturating_add(1);
             } else {
-                refused += 1;
+                refused = refused.saturating_add(1);
             }
         }
     }
@@ -127,15 +138,15 @@ fn verdicts(dir: &Path) -> (usize, usize) {
 fn counts() -> (usize, usize) {
     let root = repo();
     let (changed_accepted, changed_refused) = verdicts(&case_dir(&root, "changed"));
-    let accepted = count_cases(&case_dir(&root, "accepted")) + changed_accepted;
-    let refused = count_cases(&case_dir(&root, "refused")) + changed_refused;
+    let accepted = count_cases(&case_dir(&root, "accepted")).saturating_add(changed_accepted);
+    let refused = count_cases(&case_dir(&root, "refused")).saturating_add(changed_refused);
     (accepted, refused)
 }
 
 fn pass_line_of(accepted: usize, refused: usize) -> String {
     format!(
         "D4 passes: reports {} cases ({accepted} accepted, {refused} refused), every required item of B has a refusal case, bare followed refused, 0 mismatches",
-        accepted + refused
+        accepted.saturating_add(refused)
     )
 }
 
@@ -159,7 +170,7 @@ fn the_repository_passes_and_counts_every_case() {
 /// case, and one for the run of the bare-followed pair.
 fn every_case_and_the_pair() -> usize {
     let (accepted, refused) = counts();
-    accepted + refused + 1
+    accepted.saturating_add(refused).saturating_add(1)
 }
 
 #[test]
@@ -506,7 +517,9 @@ fn copy_edited(root: &Path, dir: &Path, side: &Path, edit: &dyn Fn(&mut Value)) 
             continue;
         }
         let name = path.to_string_lossy().into_owned();
-        if !name.ends_with(".json") || name.ends_with(".expect.json") {
+        if Path::new(&name).extension().is_none_or(|ext| ext != "json")
+            || name.ends_with(".expect.json")
+        {
             continue;
         }
         let mut report = read_json(&path);
@@ -784,7 +797,7 @@ fn the_schema_is_measured_against_the_lists_by_d2_and_not_by_d4() {
 
 /// Replaces the refusal pair `stem` with the case file of `copy_of`, and an expect file that is
 /// `expect` laid over the expect file of `stem`.
-fn forge_case(dir: &Path, stem: &str, copy_of: &str, expect: Value) {
+fn forge_case(dir: &Path, stem: &str, copy_of: &str, expect: &Value) {
     let refused = case_dir(dir, "refused");
     fs::copy(
         refused.join(format!("{copy_of}.json")),
@@ -807,7 +820,7 @@ fn a_copy_of_another_refusal_case_relabelled_under_another_pointer_fails() {
         dir.path(),
         "missing-task-id",
         "missing-record-id",
-        json!({"item": "B1 record ID"}),
+        &json!({"item": "B1 record ID"}),
     );
     let expect = read_json(&case_dir(dir.path(), "refused").join("missing-task-id.expect.json"));
     assert_eq!(expect["pointer"], "/task_id");
@@ -835,7 +848,7 @@ fn the_forged_fixture_fails_for_a_member_of_a_status_too() {
         dir.path(),
         "missing-requirement-statuses-0-basis",
         "missing-requirement-statuses-0-assigned-by",
-        json!({"item": "B5 status for each requirement: assigned by"}),
+        &json!({"item": "B5 status for each requirement: assigned by"}),
     );
     let report = run_real(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));
@@ -876,7 +889,7 @@ fn an_emptying_case_is_held_to_its_base_as_a_removing_case_is() {
         dir.path(),
         "empty-method",
         "empty-requirement-statuses",
-        json!({"item": "B5 status for each requirement"}),
+        &json!({"item": "B5 status for each requirement"}),
     );
     let report = run_real(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));
