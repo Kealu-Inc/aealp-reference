@@ -1100,16 +1100,14 @@ impl Run<'_> {
         }
         let with = self.with_accepted;
         self.say(format!("with the skill: {with} of {TRIALS} accepted"));
-        let mut without = 0;
-        let mut refused_without = 0;
+        let mut without = 0usize;
+        let mut refused_without = 0usize;
         for (n, prompt) in (1..=TRIALS).zip(&prompts) {
             let folder = Scratch::new()?;
             let verdict = self.trial(Arm::Without, n, prompt, folder.path(), &tools, &wrote)?;
-            without = usize::saturating_add(without, usize::from(verdict == Verdict::Accepted));
-            refused_without = usize::saturating_add(
-                refused_without,
-                usize::from(matches!(verdict, Verdict::Refused(_))),
-            );
+            without = without.saturating_add(usize::from(verdict == Verdict::Accepted));
+            refused_without =
+                refused_without.saturating_add(usize::from(matches!(verdict, Verdict::Refused(_))));
             self.report_trial(Arm::Without, n, &verdict);
         }
         self.say(format!("without the skill: {without} of {TRIALS} accepted"));

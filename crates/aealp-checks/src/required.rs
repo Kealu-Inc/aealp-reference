@@ -166,10 +166,10 @@ impl Found {
 ///
 /// Returns [`Error::Unfollowed`] for a keyword that the walk does not follow and that carries a
 /// `required`, or for a `$dynamicRef` or `$recursiveRef`, and [`Error::Other`] when a schema file
-/// cannot be read or is not valid JSON, when a `$ref` cannot be resolved, leads back to a `$ref`
-/// being resolved or stands more than [`MAX_DEPTH`] references deep, when a `$id` stands below the
-/// root, when the fragment of a `$ref` has a `%`, or when a schema nests more than [`MAX_DEPTH`]
-/// levels deep.
+/// cannot be read, is not valid JSON or has no `$id`, when a `$ref` cannot be resolved, leads back
+/// to a `$ref` being resolved or stands more than [`MAX_DEPTH`] references deep, when a `$id`
+/// stands below the root, when the fragment of a `$ref` has a `%`, or when a schema nests more than
+/// [`MAX_DEPTH`] levels deep.
 pub fn required_pointers(schemas: &Path, exchange: Exchange) -> Result<BTreeSet<String>, Error> {
     let mut docs = BTreeMap::new();
     let mut exchanges = BTreeMap::new();
@@ -667,11 +667,7 @@ mod tests {
     }
 
     /// A schema with an object property `p`, which holds `keyword` with `value`.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the callers build the value in place with `json!`, and a reference would need a binding at each call"
-    )]
-    fn with_keyword_at_p(keyword: &str, value: Value) -> BTreeMap<String, Value> {
+    fn with_keyword_at_p(keyword: &str, value: &Value) -> BTreeMap<String, Value> {
         docs(vec![json!({
             "$id": "urn:a",
             "properties": {"p": {"properties": {"q": {}}, keyword: value}}
@@ -711,7 +707,7 @@ mod tests {
             ("dependencies", json!({"q": {"required": ["r"]}})),
         ];
         for (keyword, value) in cases {
-            let docs = with_keyword_at_p(keyword, value.clone());
+            let docs = with_keyword_at_p(keyword, &value);
             assert_eq!(
                 unfollowed(&docs),
                 [message(keyword, "/p")],
@@ -724,7 +720,7 @@ mod tests {
     fn the_required_may_sit_at_any_depth_below_the_keyword() {
         let docs = with_keyword_at_p(
             "oneOf",
-            json!([{"properties": {"x": {"items": {"allOf": [{"required": ["y"]}]}}}}]),
+            &json!([{"properties": {"x": {"items": {"allOf": [{"required": ["y"]}]}}}}]),
         );
         assert_eq!(unfollowed(&docs), [message("oneOf", "/p")]);
     }
@@ -764,7 +760,7 @@ mod tests {
 
     #[test]
     fn a_required_through_allof_is_followed_where_the_others_are_not() {
-        let followed = with_keyword_at_p("allOf", json!([{"required": ["q"]}]));
+        let followed = with_keyword_at_p("allOf", &json!([{"required": ["q"]}]));
         assert_eq!(pointers(&followed, "urn:a"), ["/p/q"].map(String::from));
     }
 
@@ -782,7 +778,7 @@ mod tests {
             ("additionalProperties", json!(false)),
         ];
         for (keyword, value) in cases {
-            let docs = with_keyword_at_p(keyword, value.clone());
+            let docs = with_keyword_at_p(keyword, &value);
             assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
         }
     }
@@ -791,7 +787,7 @@ mod tests {
     fn two_or_more_alternatives_of_anyof_are_allowed_at_any_depth() {
         let docs = with_keyword_at_p(
             "anyOf",
-            json!([
+            &json!([
                 {"properties": {"x": {"required": ["y"]}}},
                 {"required": ["q"]},
             ]),
@@ -848,18 +844,14 @@ mod tests {
             ("oneOf", json!([{"properties": {"dependentRequired": {}}}])),
         ];
         for (keyword, value) in cases {
-            let docs = with_keyword_at_p(keyword, value.clone());
+            let docs = with_keyword_at_p(keyword, &value);
             assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
         }
     }
 
     /// A schema with an object property `p` that holds `keyword` with `value`, and the definitions
     /// `needs` (requires `q`), `hop` (refers to `needs`) and `plain` (requires nothing).
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the callers build the value in place with `json!`, and a reference would need a binding at each call"
-    )]
-    fn with_defs(keyword: &str, value: Value) -> BTreeMap<String, Value> {
+    fn with_defs(keyword: &str, value: &Value) -> BTreeMap<String, Value> {
         docs(vec![json!({
             "$id": "urn:a",
             "properties": {"p": {"properties": {"q": {}}, keyword: value}},
@@ -897,7 +889,7 @@ mod tests {
             ),
         ];
         for (keyword, value) in cases {
-            let docs = with_defs(keyword, value.clone());
+            let docs = with_defs(keyword, &value);
             assert_eq!(
                 unfollowed(&docs),
                 [message(keyword, "/p")],
@@ -946,7 +938,7 @@ mod tests {
             ("oneOf", json!([{"allOf": [plain(), plain()]}])),
         ];
         for (keyword, value) in cases {
-            let docs = with_defs(keyword, value.clone());
+            let docs = with_defs(keyword, &value);
             assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
         }
     }
@@ -960,25 +952,25 @@ mod tests {
             ("if", needs()),
         ];
         for (keyword, value) in cases {
-            let docs = with_defs(keyword, value.clone());
+            let docs = with_defs(keyword, &value);
             assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
         }
     }
 
     #[test]
     fn a_ref_below_the_condition_of_if_is_not_resolved_and_one_in_then_is_followed() {
-        let docs = with_defs("if", reference("#/$defs/none"));
+        let docs = with_defs("if", &reference("#/$defs/none"));
         assert!(pointers(&docs, "urn:a").is_empty());
-        let docs = with_defs("anyOf", json!([reference("#/$defs/none"), {}]));
+        let docs = with_defs("anyOf", &json!([reference("#/$defs/none"), {}]));
         assert!(pointers(&docs, "urn:a").is_empty());
-        let docs = with_defs("then", reference("#/$defs/needs"));
+        let docs = with_defs("then", &reference("#/$defs/needs"));
         assert_eq!(pointers(&docs, "urn:a"), ["/p/q"].map(String::from));
     }
 
     #[test]
     fn a_ref_that_cannot_be_resolved_below_a_keyword_that_is_not_followed_is_an_error() {
         for target in ["#/$defs/none", "urn:nowhere", "#anchor"] {
-            let docs = with_defs("oneOf", json!([reference(target)]));
+            let docs = with_defs("oneOf", &json!([reference(target)]));
             assert!(
                 matches!(required_in(&docs, "urn:a"), Err(Error::Other(_))),
                 "{target}"
@@ -995,7 +987,7 @@ mod tests {
 
     #[test]
     fn a_loop_of_refs_below_a_keyword_that_is_not_followed_is_an_error() {
-        let mut docs = with_defs("oneOf", json!([reference("#/$defs/ring")]));
+        let mut docs = with_defs("oneOf", &json!([reference("#/$defs/ring")]));
         docs.get_mut("urn:a").unwrap()["$defs"]["ring"] = reference("#/$defs/ring");
         assert!(
             error_text(&docs).contains("leads back to itself"),
@@ -1003,7 +995,7 @@ mod tests {
             error_text(&docs)
         );
 
-        let mut docs = with_defs("not", json!({"not": reference("#/$defs/one")}));
+        let mut docs = with_defs("not", &json!({"not": reference("#/$defs/one")}));
         docs.get_mut("urn:a").unwrap()["$defs"]["one"] =
             json!({"properties": {"x": reference("#/$defs/two")}});
         docs.get_mut("urn:a").unwrap()["$defs"]["two"] = json!({"items": reference("#/$defs/one")});
@@ -1014,7 +1006,7 @@ mod tests {
         );
 
         // The reference to the schema itself is a loop too.
-        let docs = with_defs("oneOf", json!([reference("#")]));
+        let docs = with_defs("oneOf", &json!([reference("#")]));
         assert!(
             error_text(&docs).contains("leads back to itself"),
             "{}",
@@ -1024,7 +1016,7 @@ mod tests {
 
     #[test]
     fn a_loop_of_refs_below_the_condition_of_if_is_not_searched() {
-        let mut docs = with_defs("if", reference("#/$defs/ring"));
+        let mut docs = with_defs("if", &reference("#/$defs/ring"));
         docs.get_mut("urn:a").unwrap()["$defs"]["ring"] = reference("#/$defs/ring");
         assert!(pointers(&docs, "urn:a").is_empty());
     }
@@ -1033,7 +1025,7 @@ mod tests {
     fn a_target_that_two_refs_reach_is_not_a_loop() {
         let mut docs = with_defs(
             "oneOf",
-            json!([{"allOf": [reference("#/$defs/shared"), reference("#/$defs/shared")]}]),
+            &json!([{"allOf": [reference("#/$defs/shared"), reference("#/$defs/shared")]}]),
         );
         docs.get_mut("urn:a").unwrap()["$defs"]["shared"] =
             json!({"items": reference("#/$defs/plain")});
@@ -1043,7 +1035,7 @@ mod tests {
     /// `h0` refers to `h1`, and so on, and `h<last>` requires `q`: `refs` references from `oneOf`
     /// to the end.
     fn with_chain(refs: usize) -> BTreeMap<String, Value> {
-        let mut docs = with_defs("oneOf", json!([reference("#/$defs/h0")]));
+        let mut docs = with_defs("oneOf", &json!([reference("#/$defs/h0")]));
         let defs = &mut docs.get_mut("urn:a").unwrap()["$defs"];
         let last = refs.saturating_sub(1);
         for hop in 0..last {
@@ -1176,7 +1168,7 @@ mod tests {
     fn a_dynamic_ref_below_a_keyword_with_a_required_is_reported_with_that_keyword() {
         let docs = with_defs(
             "oneOf",
-            json!([{"$dynamicRef": "#anchor"}, reference("#/$defs/needs")]),
+            &json!([{"$dynamicRef": "#anchor"}, reference("#/$defs/needs")]),
         );
         assert_eq!(
             unfollowed(&docs),
@@ -1186,7 +1178,7 @@ mod tests {
             ]
         );
         // The reference stays unmeasured though the other keyword is a pass.
-        let mut docs = with_defs("oneOf", json!([reference("urn:b")]));
+        let mut docs = with_defs("oneOf", &json!([reference("urn:b")]));
         docs.insert(
             "urn:b".to_owned(),
             json!({"$id": "urn:b", "$dynamicRef": "#anchor"}),
@@ -1215,7 +1207,7 @@ mod tests {
             ("description", json!("$dynamicRef")),
         ];
         for (keyword, value) in cases {
-            let docs = with_defs(keyword, value.clone());
+            let docs = with_defs(keyword, &value);
             assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
         }
     }
@@ -1233,11 +1225,7 @@ mod tests {
     /// A schema with an object property `p`, which holds `keyword` with `value`, and the
     /// definitions `a%41` (requires nothing) and `aA` (requires `q`): the validator reads
     /// `#/$defs/a%41` as the second.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the callers build the value in place with `json!`, and a reference would need a binding at each call"
-    )]
-    fn with_percent_defs(keyword: &str, value: Value) -> BTreeMap<String, Value> {
+    fn with_percent_defs(keyword: &str, value: &Value) -> BTreeMap<String, Value> {
         docs(vec![json!({
             "$id": "urn:a",
             "properties": {"p": {"properties": {"q": {}}, keyword: value}},
@@ -1275,7 +1263,7 @@ mod tests {
                 ("additionalProperties", to(reference)),
             ];
             for (keyword, value) in cases {
-                let docs = with_percent_defs(keyword, value.clone());
+                let docs = with_percent_defs(keyword, &value);
                 assert_eq!(
                     error_text(&docs),
                     percent_message(reference),
@@ -1299,7 +1287,7 @@ mod tests {
             ("definitions", json!({"d": reference_to("#/$defs/a%41")})),
         ];
         for (keyword, value) in cases {
-            let docs = with_percent_defs(keyword, value.clone());
+            let docs = with_percent_defs(keyword, &value);
             assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
         }
     }
@@ -1307,7 +1295,7 @@ mod tests {
     #[test]
     fn a_percent_sign_outside_the_fragment_is_not_the_percent_error() {
         // The part before the `#` is looked up by its text, and no schema has that `$id`.
-        let docs = with_defs("oneOf", json!([reference("urn:a%41#/$defs/plain")]));
+        let docs = with_defs("oneOf", &json!([reference("urn:a%41#/$defs/plain")]));
         let text = error_text(&docs);
         assert!(
             text.contains("names no schema of this repository"),
@@ -1453,7 +1441,7 @@ mod tests {
                 json!([{"properties": {"$id": {"type": "string"}}}]),
             ),
         ] {
-            let docs = with_keyword_at_p(keyword, value.clone());
+            let docs = with_keyword_at_p(keyword, &value);
             assert!(pointers(&docs, "urn:a").is_empty(), "{keyword}: {value}");
         }
     }

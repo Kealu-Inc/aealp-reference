@@ -126,9 +126,10 @@ fn escape(text: &str, backslash: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{escape_controls, escape_name, show_path, utf8_arguments};
+    use super::{after, escape_controls, escape_name, show_path, utf8_arguments};
     use std::ffi::OsString;
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn arguments_that_are_text_are_returned_in_order() {
@@ -193,5 +194,29 @@ mod tests {
     #[test]
     fn a_composed_line_keeps_its_backslashes() {
         assert_eq!(escape_controls("a\\d\nb\u{1}"), "a\\d\\nb\\x01");
+    }
+
+    #[test]
+    fn a_wait_that_the_clock_cannot_add_to_the_time_now_is_no_wait() {
+        let before = Instant::now();
+        let time = after(Duration::MAX);
+        let then = Instant::now();
+        assert!(
+            before <= time && time <= then,
+            "the time is not the time now"
+        );
+    }
+
+    #[test]
+    fn a_wait_that_the_clock_can_add_ends_that_long_from_now() {
+        let before = Instant::now();
+        let wait = Duration::from_secs(30);
+        let earliest = before.checked_add(wait).unwrap();
+        let time = after(wait);
+        assert!(time >= earliest, "the wait ends too soon");
+        assert!(
+            time <= Instant::now().checked_add(wait).unwrap(),
+            "the wait ends too late"
+        );
     }
 }

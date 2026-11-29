@@ -590,6 +590,8 @@ fn step3(setup: &Setup, installed: &Installed) -> Result<String, Outcome> {
         ],
     )?;
     let claude = read_snapshot("the Claude skill path", &setup.claude)?;
+    // `file_to_edit` names a key of `setup.source`, so this `else` cannot be reached; the line stays
+    // so that a change of either one does not turn into a panic here.
     let Some(source_entry) = setup.source.get(&setup.edit) else {
         return unmeasured(format!(
             "the source holds no entry for the edited file {}",
