@@ -3,8 +3,10 @@
 //! the workspace and cannot inherit it, so its manifest holds a copy under `[lints]`: this test holds the
 //! copy equal to the table, entry by entry and in the same order.
 #![allow(
+    clippy::unwrap_used,
     clippy::expect_used,
-    reason = "a test reports a failure by panicking at the failed expect or assertion"
+    clippy::panic,
+    reason = "a test, and the helpers in tests/common that it shares, report a failure by panicking at the failed unwrap, expect or assertion"
 )]
 
 use std::fs;
