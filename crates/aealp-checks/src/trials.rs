@@ -69,7 +69,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -77,7 +77,7 @@ use serde_json::Value;
 
 use crate::d3::build_cli;
 use crate::d6::{self, Report, STEPS};
-use crate::{escape_controls, sha256, show_path};
+use crate::{after, escape_controls, sha256, show_path};
 
 /// The number of prompts, and of trials with the skill and without it.
 pub const TRIALS: usize = 3;
@@ -136,6 +136,12 @@ pub struct Options {
 /// The repository root and the options of the arguments: `--root <dir>`, `--claude <path>`,
 /// `--checker <file>` and `--time-limit <seconds>`. A path that has a slash is read from the current
 /// directory, because a trial starts `claude` in a directory of its own.
+///
+/// # Errors
+///
+/// Returns the reason when an option has no value after it, when `--time-limit` is not a whole
+/// number of seconds of 1 or more, when an argument is not valid UTF-8 or is not one of the options,
+/// or when a path needs the current directory and it cannot be read.
 pub fn arguments(args: Vec<OsString>) -> Result<(PathBuf, Options), String> {
     let mut root = None;
     let mut claude = None;
@@ -201,6 +207,7 @@ pub fn arguments(args: Vec<OsString>) -> Result<(PathBuf, Options), String> {
 }
 
 /// Whether a `claude` process of the run does not inherit the variable `name`.
+#[must_use]
 pub fn is_removed(name: &OsStr) -> bool {
     let bytes = name.as_bytes();
     REMOVED_VARIABLES
@@ -224,6 +231,7 @@ fn claude_command(program: &OsStr) -> Command {
 }
 
 /// The number of times `bytes` holds the prefix of a token.
+#[must_use]
 pub fn count_token_prefixes(bytes: &[u8]) -> usize {
     bytes
         .windows(TOKEN_PREFIX.len())
@@ -234,14 +242,14 @@ pub fn count_token_prefixes(bytes: &[u8]) -> usize {
 /// The number of times the files below `dir` hold the prefix of a token. Only regular files are read,
 /// so a symbolic link is not followed.
 fn count_tokens_in_tree(dir: &Path) -> io::Result<usize> {
-    let mut count = 0;
+    let mut count = 0usize;
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         let meta = fs::symlink_metadata(&path)?;
         if meta.is_dir() {
-            count += count_tokens_in_tree(&path)?;
+            count = count.saturating_add(count_tokens_in_tree(&path)?);
         } else if meta.is_file() {
-            count += count_token_prefixes(&fs::read(&path)?);
+            count = count.saturating_add(count_token_prefixes(&fs::read(&path)?));
         }
     }
     Ok(count)
@@ -270,9 +278,8 @@ fn program_file_in(program: &OsStr, path: &OsStr) -> OsString {
             continue;
         }
         let candidate = dir.join(program);
-        let is_program = fs::metadata(&candidate)
-            .map(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
-            .unwrap_or(false);
+        let is_program =
+            fs::metadata(&candidate).is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0);
         if is_program {
             return std::path::absolute(&candidate)
                 .unwrap_or(candidate)
@@ -404,9 +411,7 @@ struct Reader {
 }
 
 fn lock(buffer: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
-    buffer
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    buffer.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn read_pipe(mut pipe: impl Read + Send + 'static) -> Reader {
@@ -417,7 +422,7 @@ fn read_pipe(mut pipe: impl Read + Send + 'static) -> Reader {
         loop {
             match pipe.read(&mut chunk) {
                 Ok(0) => return Reading::Ended,
-                Ok(n) => lock(&sink).extend_from_slice(&chunk[..n]),
+                Ok(n) => lock(&sink).extend_from_slice(chunk.get(..n).unwrap_or_default()),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => return Reading::Failed,
             }
@@ -431,7 +436,7 @@ impl Reader {
     /// `GRACE` has passed. A process that was started by the one that ended can hold the pipe open: the
     /// thread is then left to end by itself, and the reading is `Open`.
     fn finish(self) -> (Vec<u8>, Reading) {
-        let end = Instant::now() + GRACE;
+        let end = after(GRACE);
         while !self.thread.is_finished() && Instant::now() < end {
             thread::sleep(POLL);
         }
@@ -728,6 +733,7 @@ const WITHHELD_LINE: &str = "a line that holds a token prefix is not printed";
 /// The line that the program prints for an argument it does not take, before any run exists:
 /// `unmeasured: <reason>`, or [`WITHHELD_LINE`] when the reason, which quotes the argument, holds the
 /// prefix of a token. Nothing is counted, because nothing was started.
+#[must_use]
 pub fn argument_error_line(reason: &str) -> String {
     let line = escape_controls(&format!("unmeasured: {reason}"));
     if count_token_prefixes(line.as_bytes()) == 0 {
@@ -759,7 +765,7 @@ impl Run<'_> {
         if found == 0 {
             self.lines.push(line);
         } else {
-            self.tokens += found;
+            self.tokens = self.tokens.saturating_add(found);
             self.lines.push(WITHHELD_LINE.to_owned());
         }
     }
@@ -773,7 +779,10 @@ impl Run<'_> {
     /// that the run does not report a count of 0 for it.
     fn spawn(&mut self, command: &mut Command, limit: Duration) -> io::Result<Ran> {
         let ran = run_limited(command, limit)?;
-        self.tokens += count_token_prefixes(&ran.stdout) + count_token_prefixes(&ran.stderr);
+        self.tokens = self
+            .tokens
+            .saturating_add(count_token_prefixes(&ran.stdout))
+            .saturating_add(count_token_prefixes(&ran.stderr));
         if self.unread.is_none() {
             self.unread = ran
                 .stdout_read
@@ -818,7 +827,7 @@ impl Run<'_> {
     /// A trial without the skill runs under the configuration directory of the login, which is where
     /// `install.sh` puts the skill. A copy there is a skill that the trial was meant to leave out, so
     /// the contrast is not measured. Only the existence of the directory is read.
-    fn personal_skill(&mut self) -> Result<(), Stop> {
+    fn personal_skill() -> Result<(), Stop> {
         let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
             return unmeasured(
                 "HOME is not set, so the configuration directory of the login cannot be searched for a copy of the skill",
@@ -866,7 +875,7 @@ impl Run<'_> {
 
     /// Reads `install.sh`'s skill: the files that it writes under a configuration directory that is
     /// new.
-    fn skill(&mut self, root: &Path) -> Result<Vec<SkillFile>, Stop> {
+    fn skill(root: &Path) -> Result<Vec<SkillFile>, Stop> {
         let launcher = root.join("install.sh");
         let scratch = Scratch::new()?;
         let home = scratch.path().join("home");
@@ -918,7 +927,7 @@ impl Run<'_> {
         Ok(files)
     }
 
-    fn prompts(&mut self, root: &Path) -> Result<Vec<String>, Stop> {
+    fn prompts(root: &Path) -> Result<Vec<String>, Stop> {
         let dir = root.join(PROMPTS);
         let cannot = |e: io::Error| Stop::Unmeasured(format!("cannot read {PROMPTS}: {e}"));
         let mut files = Vec::new();
@@ -981,12 +990,11 @@ impl Run<'_> {
             Ok(path) => command.env("PATH", path),
             Err(e) => return unmeasured(e),
         };
-        let ran = match self.spawn(&mut command, self.options.time_limit) {
-            Ok(ran) => ran,
-            Err(_) => return Err(did_not_complete(arm, n, "could not start")),
+        let Ok(ran) = self.spawn(&mut command, self.options.time_limit) else {
+            return Err(did_not_complete(arm, n, "could not start"));
         };
         match count_tokens_in_tree(folder) {
-            Ok(found) => self.tokens += found,
+            Ok(found) => self.tokens = self.tokens.saturating_add(found),
             Err(e) => {
                 return unmeasured(format!(
                     "cannot read the files of the folder of {}: {e}",
@@ -1070,8 +1078,8 @@ impl Run<'_> {
     /// The trials. Returns the numbers that the checker accepted with the skill, and accepted and
     /// refused without it.
     fn trials(&mut self, root: &Path) -> Result<Counts, Stop> {
-        let wrote = self.skill(root)?;
-        let prompts = self.prompts(root)?;
+        let wrote = Self::skill(root)?;
+        let prompts = Self::prompts(root)?;
         let tools = self.tools(root)?;
         let mut folders = Vec::new();
         for n in 1..=TRIALS {
@@ -1082,23 +1090,26 @@ impl Run<'_> {
         self.say(format!(
             "skill file sha256: equal in {TRIALS} of {TRIALS} folders"
         ));
-        for (i, folder) in folders.into_iter().enumerate() {
-            let n = i + 1;
-            let verdict = self.trial(Arm::With, n, &prompts[i], folder.path(), &tools, &wrote)?;
-            self.with_completed += 1;
-            self.with_accepted += usize::from(verdict == Verdict::Accepted);
+        for (n, (folder, prompt)) in (1..=TRIALS).zip(folders.into_iter().zip(&prompts)) {
+            let verdict = self.trial(Arm::With, n, prompt, folder.path(), &tools, &wrote)?;
+            self.with_completed = self.with_completed.saturating_add(1);
+            self.with_accepted = self
+                .with_accepted
+                .saturating_add(usize::from(verdict == Verdict::Accepted));
             self.report_trial(Arm::With, n, &verdict);
         }
         let with = self.with_accepted;
         self.say(format!("with the skill: {with} of {TRIALS} accepted"));
         let mut without = 0;
         let mut refused_without = 0;
-        for (i, prompt) in prompts.iter().enumerate() {
-            let n = i + 1;
+        for (n, prompt) in (1..=TRIALS).zip(&prompts) {
             let folder = Scratch::new()?;
             let verdict = self.trial(Arm::Without, n, prompt, folder.path(), &tools, &wrote)?;
-            without += usize::from(verdict == Verdict::Accepted);
-            refused_without += usize::from(matches!(verdict, Verdict::Refused(_)));
+            without = usize::saturating_add(without, usize::from(verdict == Verdict::Accepted));
+            refused_without = usize::saturating_add(
+                refused_without,
+                usize::from(matches!(verdict, Verdict::Refused(_))),
+            );
             self.report_trial(Arm::Without, n, &verdict);
         }
         self.say(format!("without the skill: {without} of {TRIALS} accepted"));
@@ -1119,7 +1130,7 @@ impl Run<'_> {
         let done = self
             .install_steps(root)
             .and_then(|()| self.login())
-            .and_then(|()| self.personal_skill())
+            .and_then(|()| Self::personal_skill())
             .and_then(|()| self.trials(root));
         match done {
             Err(stop) => {
@@ -1201,6 +1212,7 @@ impl Run<'_> {
 }
 
 /// Runs D6 trials on the repository at `root`.
+#[must_use]
 pub fn run(root: &Path, options: &Options) -> Report {
     let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
     let mut run = Run::new(options);

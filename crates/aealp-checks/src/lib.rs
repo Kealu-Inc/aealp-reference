@@ -32,9 +32,17 @@ pub mod trials;
 use std::ffi::OsString;
 use std::fmt::Write;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
+
+/// The time `wait` from now. A wait that the clock cannot add to the time now is no wait, so the
+/// time is now.
+pub(crate) fn after(wait: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(wait).unwrap_or(now)
+}
 
 /// The current time in UTC as an RFC 3339 string with whole seconds, for the date line that every
 /// check prints first.

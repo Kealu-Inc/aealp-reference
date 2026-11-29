@@ -207,6 +207,7 @@ impl Tree {
 }
 
 /// Runs D5 on the repository at `root`.
+#[must_use]
 pub fn run(root: &Path, options: &Options) -> Report {
     let mut found = Findings::default();
     let second_dir = root.join(&options.second);
@@ -265,14 +266,16 @@ fn pass_line(
     tally_b: &Tally,
     tally_ack: &Tally,
 ) -> String {
-    let count = |tally: Option<&Tally>| tally.map_or(0, |t| t.accepted + t.refused);
+    let count = |tally: Option<&Tally>| tally.map_or(0, |t| t.accepted.saturating_add(t.refused));
     let tasks = count(tallies_ac.get("A"));
     let handoffs = count(tallies_ac.get("C"));
     let reports = count(Some(tally_b));
     let acknowledgements = count(Some(tally_ack));
     format!(
         "D5 passes: {} cases (tasks {tasks}, handoffs {handoffs}, reports {reports}, acknowledgements {acknowledgements}), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes",
-        tasks + handoffs + reports + acknowledgements
+        [tasks, handoffs, reports, acknowledgements]
+            .into_iter()
+            .fold(0usize, usize::saturating_add)
     )
 }
 
@@ -485,13 +488,13 @@ fn add_named_sources(
         let path = manifest.dir.join(text);
         let is_rust = path.extension().is_some_and(|extension| extension == "rs");
         let real = resolve(&path);
-        let read = |held: &PathBuf| resolve(held) == real;
+        let same = |held: &PathBuf| resolve(held) == real;
         if is_rust
             && !real.starts_with(&second)
             && holding(protected, &path).is_none()
-            && !tree.sources.iter().any(read)
-            && !tree.named.iter().any(read)
-            && !tree.unlooked.iter().any(read)
+            && !tree.sources.iter().any(same)
+            && !tree.named.iter().any(same)
+            && !tree.unlooked.iter().any(same)
         {
             match fs::metadata(&path) {
                 Ok(meta) if meta.is_file() => tree.named.push(path),
@@ -572,7 +575,7 @@ fn under(root: &Path, path: &Path) -> String {
 fn line_of(text: &str, offset: usize) -> usize {
     text.get(..offset)
         .map_or(0, |before| before.matches('\n').count())
-        + 1
+        .saturating_add(1)
 }
 
 fn text_of<'x>(key: &'x Spanned<DeString<'_>>) -> &'x str {
@@ -912,7 +915,7 @@ fn dependency_tables<'m, 'a>(doc: &'m DeTable<'a>) -> Vec<DependencyTable<'m, 'a
         add(key.to_owned(), sub_table(doc, key), false);
     }
     if let Some(targets) = sub_table(doc, "target") {
-        for (cfg, value) in targets.iter() {
+        for (cfg, value) in targets {
             let Some(target) = value.get_ref().as_table() else {
                 continue;
             };
@@ -929,7 +932,7 @@ fn dependency_tables<'m, 'a>(doc: &'m DeTable<'a>) -> Vec<DependencyTable<'m, 'a
         false,
     );
     if let Some(patches) = sub_table(doc, "patch") {
-        for (source, value) in patches.iter() {
+        for (source, value) in patches {
             let label = format!("patch.{}", header_key(text_of(source)));
             add(label, value.get_ref().as_table(), false);
         }
@@ -1012,7 +1015,7 @@ fn dependency_hits(
         replace,
     } in dependency_tables(&manifest.doc)
     {
-        for (key, value) in table.iter() {
+        for (key, value) in table {
             let entry = Entry {
                 label: &label,
                 key,
@@ -1053,21 +1056,20 @@ fn workspace_manifest(
     let explicit = sub_table(&manifest.doc, "package")
         .and_then(|package| package.get("workspace"))
         .and_then(string_of);
-    let candidates: Vec<PathBuf> = match explicit {
+    let candidates: Vec<PathBuf> = if let Some(text) = explicit {
         // The directory that `workspace` names, with its `..` folded by the text of the key and no
         // look at the disk: the line of a failure then names the file as the key spells it.
-        Some(text) => vec![lexical(&dir.join(text)).join("Cargo.toml")],
-        None => {
-            let top = resolve(root);
-            let mut list = Vec::new();
-            for ancestor in dir.ancestors().skip(1) {
-                list.push(ancestor.join("Cargo.toml"));
-                if resolve(ancestor) == top {
-                    break;
-                }
+        vec![lexical(&dir.join(text)).join("Cargo.toml")]
+    } else {
+        let top = resolve(root);
+        let mut list = Vec::new();
+        for ancestor in dir.ancestors().skip(1) {
+            list.push(ancestor.join("Cargo.toml"));
+            if resolve(ancestor) == top {
+                break;
             }
-            list
         }
+        list
     };
     for path in candidates {
         match fs::read_to_string(&path) {
@@ -1126,7 +1128,7 @@ fn workspace_hits(
     };
     let mut hits = Vec::new();
     for (label, key) in inheriting {
-        for (entry_key, value) in table.iter() {
+        for (entry_key, value) in table {
             if text_of(entry_key) != text_of(key) {
                 continue;
             }
@@ -1421,8 +1423,8 @@ fn first_word<'w>(text: &str, words: &'w [String]) -> Option<(usize, &'w str)> {
     for word in words {
         let mut from = 0;
         while let Some(at) = text.get(from..).and_then(|rest| rest.find(word.as_str())) {
-            let start = from + at;
-            let end = start + word.len();
+            let start = from.saturating_add(at);
+            let end = start.saturating_add(word.len());
             let before = text.get(..start).and_then(|head| head.chars().next_back());
             let after = text.get(end..).and_then(|tail| tail.chars().next());
             let whole = !before.is_some_and(in_word) && !after.is_some_and(in_word);
@@ -1432,7 +1434,7 @@ fn first_word<'w>(text: &str, words: &'w [String]) -> Option<(usize, &'w str)> {
                 }
                 break;
             }
-            from = start + 1;
+            from = start.saturating_add(1);
         }
     }
     first
@@ -1478,12 +1480,12 @@ fn includes(text: &str) -> Vec<Include> {
             if !is_macro && !text[..offset].trim_end().ends_with(['[', ',', '(']) {
                 continue;
             }
-            let mut at = skip_space(text, offset + name.len());
+            let mut at = skip_space(text, offset.saturating_add(name.len()));
             let (literals, joined) = if is_macro {
                 if bytes.get(at) != Some(&b'!') {
                     continue;
                 }
-                at = skip_space(text, at + 1);
+                at = skip_space(text, at.saturating_add(1));
                 if !matches!(bytes.get(at), Some(b'(' | b'[' | b'{')) {
                     continue;
                 }
@@ -1502,7 +1504,7 @@ fn includes(text: &str) -> Vec<Include> {
                 if bytes.get(at) != Some(&b'=') {
                     continue;
                 }
-                at = skip_space(text, at + 1);
+                at = skip_space(text, at.saturating_add(1));
                 let literals = string_literal(text, at)
                     .map(|(literal, _)| literal)
                     .into_iter()
@@ -1524,7 +1526,7 @@ fn includes(text: &str) -> Vec<Include> {
 
 fn skip_space(text: &str, from: usize) -> usize {
     let rest = text.get(from..).unwrap_or_default();
-    from + rest.len() - rest.trim_start().len()
+    from.saturating_add(rest.len().saturating_sub(rest.trim_start().len()))
 }
 
 /// The string literals inside the group that opens at `open`, up to its closing delimiter, each
@@ -1536,7 +1538,7 @@ fn group_literals(text: &str, open: usize) -> Vec<(String, bool)> {
     let mut at = open;
     while let Some(byte) = bytes.get(at) {
         match byte {
-            b'(' | b'[' | b'{' => depth += 1,
+            b'(' | b'[' | b'{' => depth = depth.saturating_add(1),
             b')' | b']' | b'}' => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
@@ -1552,7 +1554,7 @@ fn group_literals(text: &str, open: usize) -> Vec<(String, bool)> {
             }
             _ => {}
         }
-        at += 1;
+        at = at.saturating_add(1);
     }
     literals
 }
@@ -1583,7 +1585,7 @@ fn string_literal(text: &str, start: usize) -> Option<(String, usize)> {
         let mut chars = body.char_indices();
         while let Some((index, c)) = chars.next() {
             match c {
-                '"' => return Some((literal, start + 1 + index + 1)),
+                '"' => return Some((literal, start.saturating_add(index).saturating_add(2))),
                 '\\' => match chars.next() {
                     Some((_, escaped @ ('"' | '\\'))) => literal.push(escaped),
                     Some((_, other)) => {
@@ -1598,12 +1600,15 @@ fn string_literal(text: &str, start: usize) -> Option<(String, usize)> {
         return None;
     }
     let raw = rest.strip_prefix('r')?;
-    let hashes = raw.len() - raw.trim_start_matches('#').len();
+    let hashes = raw.len().saturating_sub(raw.trim_start_matches('#').len());
     let body = raw.get(hashes..)?.strip_prefix('"')?;
     let end = format!("\"{}", "#".repeat(hashes));
     let length = body.find(&end)?;
-    let consumed = 1 + hashes + 1 + length + end.len();
-    Some((body[..length].to_owned(), start + consumed))
+    let consumed = hashes
+        .saturating_add(length)
+        .saturating_add(end.len())
+        .saturating_add(2);
+    Some((body[..length].to_owned(), start.saturating_add(consumed)))
 }
 
 #[cfg(test)]

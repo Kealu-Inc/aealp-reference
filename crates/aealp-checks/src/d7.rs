@@ -50,12 +50,12 @@ use std::io::{ErrorKind, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 pub use crate::corpus::Report;
-use crate::escape_controls;
+use crate::{after, escape_controls};
 
 /// The checks that D7 runs, in the order that it runs them. Each is the launcher `checks/<name>`.
 pub const CHECKS: [&str; 4] = ["d3", "d4", "d5", "d6"];
@@ -115,31 +115,33 @@ enum Verdict {
 }
 
 /// Runs `checks/d3` to `checks/d6` of the repository `root` and reports what each did.
+#[must_use]
 pub fn run(root: &Path, options: &Options) -> Report {
     let root = match std::path::absolute(root) {
         Ok(root) => root,
         Err(e) => {
             return unmeasured(
                 lines_with_rest(Vec::new(), 0),
-                format!("cannot make the repository root absolute: {e}"),
+                &format!("cannot make the repository root absolute: {e}"),
             )
         }
     };
     let root = root.as_path();
     for name in CHECKS {
         if let Err(reason) = executable(root, name) {
-            return unmeasured(lines_with_rest(Vec::new(), 0), reason);
+            return unmeasured(lines_with_rest(Vec::new(), 0), &reason);
         }
     }
     let mut lines = Vec::new();
     let mut codes = Vec::new();
     for (index, name) in CHECKS.into_iter().enumerate() {
+        let rest = index.saturating_add(1);
         let ran = match start(root, name, options) {
             Ok(ran) => ran,
             Err(unended) => {
                 push_output(&mut lines, name, &unended.stdout, &unended.stderr);
                 lines.push(format!("{name} no status"));
-                return unmeasured(lines_with_rest(lines, index + 1), unended.reason);
+                return unmeasured(lines_with_rest(lines, rest), &unended.reason);
             }
         };
         push_output(&mut lines, name, &ran.stdout, &ran.stderr);
@@ -147,7 +149,7 @@ pub fn run(root: &Path, options: &Options) -> Report {
         match judge(name, &ran) {
             Verdict::Passes => codes.push(format!("{name} {}", ran.code)),
             Verdict::Fails => {
-                lines = lines_with_rest(lines, index + 1);
+                lines = lines_with_rest(lines, rest);
                 lines.push(format!("D7 fails: checks/{name} exited {}", ran.code));
                 return Report {
                     lines,
@@ -155,7 +157,7 @@ pub fn run(root: &Path, options: &Options) -> Report {
                 };
             }
             Verdict::Unmeasured(reason) => {
-                return unmeasured(lines_with_rest(lines, index + 1), reason)
+                return unmeasured(lines_with_rest(lines, rest), &reason)
             }
         }
     }
@@ -180,14 +182,14 @@ fn push_output(lines: &mut Vec<String>, name: &str, stdout: &str, stderr: &str) 
 /// `lines` with `d<n> not run` added for each check from position `from` on, so that the output
 /// names every check, whether it ran or not.
 fn lines_with_rest(mut lines: Vec<String>, from: usize) -> Vec<String> {
-    for name in &CHECKS[from.min(CHECKS.len())..] {
+    for name in CHECKS.get(from..).unwrap_or_default() {
         lines.push(format!("{name} not run"));
     }
     lines
 }
 
-fn unmeasured(mut lines: Vec<String>, reason: String) -> Report {
-    lines.push(format!("unmeasured: {}", escape_controls(&reason)));
+fn unmeasured(mut lines: Vec<String>, reason: &str) -> Report {
+    lines.push(format!("unmeasured: {}", escape_controls(reason)));
     Report {
         lines,
         exit_code: 2,
@@ -227,13 +229,12 @@ impl Reader {
                     Ok(0) => break,
                     Ok(n) => sink
                         .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .extend_from_slice(&buffer[..n]),
-                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend_from_slice(buffer.get(..n).unwrap_or_default()),
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
                     Err(e) => {
-                        *failed
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(e.to_string());
+                        *failed.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(e.to_string());
                         break;
                     }
                 }
@@ -255,12 +256,12 @@ impl Reader {
         let bytes = self
             .bytes
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let failure = self
             .failure
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(PoisonError::into_inner)
             .clone();
         (String::from_utf8_lossy(&bytes).into_owned(), failure)
     }
@@ -310,7 +311,7 @@ fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
             Ok(None) => thread::sleep(POLL),
         }
     };
-    let grace = Instant::now() + GRACE;
+    let grace = after(GRACE);
     let ((stdout, out_failure), (stderr, err_failure)) =
         (stdout.finish(grace), stderr.finish(grace));
     let with_output = |reason: String| Unended {
@@ -350,7 +351,7 @@ fn end(child: &mut Child) -> String {
     let mut all = vec![root];
     all.extend(&below);
     let mut signals = signal("TERM", &all).err();
-    let grace = Instant::now() + GRACE;
+    let grace = after(GRACE);
     let mut ended = false;
     while Instant::now() < grace {
         ended = ended || matches!(child.try_wait(), Ok(Some(_)));
@@ -381,21 +382,21 @@ fn end(child: &mut Child) -> String {
 /// What the reason of a check that was ended says about the end: that the processes below it
 /// could not be listed, that a signal could not be sent, and how many are still running.
 fn notes(listing: Option<&str>, signals: Option<&str>, left: usize) -> String {
-    let mut text = String::new();
+    let mut parts = Vec::new();
     if let Some(e) = listing {
-        text.push_str(&format!(
+        parts.push(format!(
             "; the processes below the check could not be listed, so only the check itself was ended ({e})"
         ));
     }
     if let Some(e) = signals {
-        text.push_str(&format!("; a signal could not be sent ({e})"));
+        parts.push(format!("; a signal could not be sent ({e})"));
     }
     if left > 0 {
-        text.push_str(&format!(
+        parts.push(format!(
             "; {left} of the processes below the check are still running"
         ));
     }
-    text
+    parts.concat()
 }
 
 /// The numbers of the processes that `root` started and that are still running: its children,
@@ -608,7 +609,7 @@ mod tests {
     }
 
     fn read_all(script: Vec<std::io::Result<Vec<u8>>>) -> (String, Option<String>) {
-        Reader::new(Scripted(script)).finish(Instant::now() + Duration::from_secs(30))
+        Reader::new(Scripted(script)).finish(after(Duration::from_secs(30)))
     }
 
     #[test]
