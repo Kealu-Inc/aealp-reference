@@ -3,9 +3,10 @@
 //! `workspace = true`, and nothing else under `[lints]`: a test here reads the manifest of each member
 //! and fails when the two lines are missing or another lint stands beside them. The second crate of D5
 //! is outside the workspace and cannot inherit it, so its manifest holds a copy under `[lints.rust]` and
-//! `[lints.clippy]`: a test here holds the copy to the table, with the same tables, and in each of them
-//! the same entries in the same order, and the same value as the two files parse to, so that a lint in a
-//! table of its own is held too.
+//! `[lints.clippy]`: a test here holds the copy to the table, with the same tables, in `rust` and in
+//! `clippy` the same entries in the same order, and as a whole the same value as the two files parse to,
+//! so that a lint in a table of its own, and the entries of any other table, are held too. The order of
+//! the entries of such another table is not held: cargo gives the same levels for both orders.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -89,11 +90,15 @@ fn lint_tables(manifest: &str, of_the_root: bool) -> Vec<String> {
 }
 
 /// Whether two parsed values are the same value wherever they stand in the file. The keys of a table
-/// may come in any order, the items of an array in the same order, and a number is compared by its text.
+/// may come in any order, the items of an array in the same order, and a number is compared by its
+/// text, an integer by its radix too: `0x10` is not `10`. Two spellings of one number, such as `0x10`
+/// and `16`, are not the same value here, which is the safe side.
 fn same_value(one: &DeValue<'_>, other: &DeValue<'_>) -> bool {
     match (one, other) {
         (DeValue::String(one), DeValue::String(other)) => one == other,
-        (DeValue::Integer(one), DeValue::Integer(other)) => one.as_str() == other.as_str(),
+        (DeValue::Integer(one), DeValue::Integer(other)) => {
+            one.radix() == other.radix() && one.as_str() == other.as_str()
+        }
         (DeValue::Float(one), DeValue::Float(other)) => one.as_str() == other.as_str(),
         (DeValue::Boolean(one), DeValue::Boolean(other)) => one == other,
         (DeValue::Datetime(one), DeValue::Datetime(other)) => one.to_string() == other.to_string(),
@@ -133,9 +138,9 @@ fn same_lints(root: &str, second: &str) -> bool {
 }
 
 /// What is wrong with the copy of the table in the manifest `second`, against the root manifest `root`,
-/// one line for each fault; nothing when the copy holds the same tables and, in each, the same entries
-/// in the same order, each table of the root has at least the entries that it is known to have, and the
-/// two are the same value as parsed. The last is read when the lines read the same, because after a
+/// one line for each fault; nothing when the copy holds the same tables and, in `rust` and in `clippy`,
+/// the same entries in the same order, each of those two tables of the root has at least the entries
+/// that it is known to have, and the two are the same value as parsed. The last is read when the lines read the same, because after a
 /// fault of the lines it would name the same fault again; it finds what the lines do not read: a lint
 /// in a table of its own (`[lints.clippy.todo]`), and the entries of a table that is not `rust` or
 /// `clippy`.
@@ -366,6 +371,22 @@ fn a_lint_in_a_table_of_its_own_is_a_fault() {
         faults_of_the_copy(&in_the_root, &second),
         [NOT_THE_SAME_AS_PARSED]
     );
+    // A table of one lint under `rust` is read as a table under `clippy` is.
+    let under_rust = "\n[lints.rust.unused_variables]\nlevel = \"allow\"\n";
+    assert_eq!(
+        faults_of_the_copy(&root, &format!("{second}{under_rust}")),
+        [NOT_THE_SAME_AS_PARSED]
+    );
+    assert_eq!(
+        faults_of_the_copy(
+            &format!(
+                "{root}{}",
+                under_rust.replace("[lints.", "[workspace.lints.")
+            ),
+            &second
+        ),
+        [NOT_THE_SAME_AS_PARSED]
+    );
     // The same table in both is no fault.
     let in_both = (
         format!("{root}\n[workspace.lints.clippy.print_stdout]\nlevel = \"warn\"\n"),
@@ -375,6 +396,27 @@ fn a_lint_in_a_table_of_its_own_is_a_fault() {
         faults_of_the_copy(&in_both.0, &in_both.1),
         Vec::<String>::new()
     );
+    // A priority that is written in two radixes is not the same value: `0x10` is 16, and it is not 10.
+    // Clippy reads the first as 16, so the two manifests give a lint two levels when a lint stands
+    // between the two numbers.
+    let with_priority = |manifest: &str, header: &str, priority: &str| {
+        format!("{manifest}\n{header}\nlevel = \"warn\"\npriority = {priority}\n")
+    };
+    let in_the_root = with_priority(&root, "[workspace.lints.clippy.print_stderr]", "0x10");
+    for (priority, wanted) in [
+        ("0x10", Vec::new()),
+        ("10", vec![NOT_THE_SAME_AS_PARSED.to_owned()]),
+        ("11", vec![NOT_THE_SAME_AS_PARSED.to_owned()]),
+    ] {
+        assert_eq!(
+            faults_of_the_copy(
+                &in_the_root,
+                &with_priority(&second, "[lints.clippy.print_stderr]", priority)
+            ),
+            wanted,
+            "{priority}"
+        );
+    }
 }
 
 #[test]
@@ -413,6 +455,10 @@ fn the_values_of_two_tables_are_the_same_whatever_the_order_of_their_keys() {
         let (one, other) = (one.get("v").expect("v"), other.get("v").expect("v"));
         same_value(one.get_ref(), other.get_ref())
     };
+    // With the features of `toml` that this crate asks for (`parse` and `std`) a table is a map sorted
+    // by key, so the two tables below reach `same_value` with their keys in one order, and this
+    // assertion cannot tell a lookup by key from a comparison in order. The lookup stays right if
+    // `preserve_order` is ever turned on.
     assert!(same(
         "v = { a = \"x\", b = [1, 2] }",
         "v = { b = [1, 2], a = \"x\" }"
@@ -425,13 +471,34 @@ fn the_values_of_two_tables_are_the_same_whatever_the_order_of_their_keys() {
     assert!(!same("v = [1, 2]", "v = [1, 2, 3]"));
     assert!(!same("v = \"1\"", "v = 1"));
     assert!(!same("v = true", "v = false"));
+    assert!(same("v = true", "v = true"));
     assert!(same("v = \"a\"", "v = \"a\""));
     assert!(!same("v = \"a\"", "v = \"b\""));
-    // A float and a date are compared too, and a number by its text.
+    // A float and a date are compared too, and a number by its text, an integer by its radix too.
     assert!(same("v = 1.5", "v = 1.5"));
     assert!(!same("v = 1.5", "v = 2.5"));
+    assert!(!same("v = 1.50", "v = 1.5"));
+    assert!(same("v = 0x10", "v = 0x10"));
+    assert!(!same("v = 0x10", "v = 10"));
+    assert!(!same("v = 0o10", "v = 10"));
+    assert!(!same("v = 0b10", "v = 10"));
+    assert!(!same("v = 0x10", "v = 16"));
     assert!(same("v = 2026-11-29", "v = 2026-11-29"));
     assert!(!same("v = 2026-11-29", "v = 2026-11-30"));
+}
+
+#[test]
+fn the_lints_of_two_manifests_are_the_same_when_both_hold_the_same_or_neither_holds_any() {
+    // `same_lints` is read when the lines gave no fault, so a root with its two tables and a copy with
+    // tables of the same names reach its first arm; the second arm is called here with the manifests
+    // that the repository does not have.
+    let root = "[workspace.lints.rust]\nunsafe_code = \"forbid\"\n";
+    let copy = "[lints.rust]\nunsafe_code = \"forbid\"\n";
+    let none = "[package]\nname = \"made-up\"\n";
+    assert!(same_lints(root, copy));
+    assert!(!same_lints(root, none));
+    assert!(!same_lints(none, copy));
+    assert!(same_lints(none, none));
 }
 
 #[test]
