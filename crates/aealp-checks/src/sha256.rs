@@ -1,6 +1,6 @@
 //! SHA-256 of a byte string, by the `sha2` crate, so that the check D6 can hash the files under the
-//! skill paths. The test vectors below hold the digests of the published examples and of the lengths
-//! around a block boundary.
+//! skill paths. The test vectors below hold the digests of the published examples, of the lengths
+//! around a block boundary, and of messages of a million bytes and more.
 
 use sha2::{Digest, Sha256};
 
@@ -53,6 +53,10 @@ mod tests {
                 "f13b2d724659eb3bf47f2dd6af1accc87b81f09f59f2b75e5c0bed6589dfe8c6",
             ),
             (
+                58,
+                "d5c039b748aa64665782974ec3dc3025c042edf54dcdc2b5de31385b094cb678",
+            ),
+            (
                 63,
                 "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
             ),
@@ -79,6 +83,28 @@ mod tests {
             (
                 128,
                 "6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e",
+            ),
+        ] {
+            assert_eq!(hex(&vec![b'a'; length]), digest, "{length} bytes");
+        }
+    }
+
+    #[test]
+    fn the_lengths_around_and_above_a_million_bytes() {
+        // The published vector of a million `a` is in the first test. These are the lengths above
+        // it, from another implementation: one byte more, two more, and two million.
+        for (length, digest) in [
+            (
+                1_000_001,
+                "9710f0882e9694259bf237c37b53b170f63b30b2addce6d498107ab6e4f9c3a5",
+            ),
+            (
+                1_000_002,
+                "55c53bb8b39fef80b70a80e5098bd7d2dfdbee80f083c0bb2bb77648b3623f45",
+            ),
+            (
+                2_000_000,
+                "bcf7f9d1b4311c3352e60502255ce09a6744df84e8f2c89f79c4b5d74933a95a",
             ),
         ] {
             assert_eq!(hex(&vec![b'a'; length]), digest, "{length} bytes");
