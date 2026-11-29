@@ -540,8 +540,9 @@ fn other_crates_tests(crates: &Path) -> Vec<PathBuf> {
 
 /// What is wrong with the test files of the crates in the folder `crates` other than this one: a
 /// `.rs` file that holds a word of `STARTS_CARGO`, and a `tests/` folder that holds no `.rs` file,
-/// where nothing is read. The faults of a crate come in the order of the crates, and in a crate the
-/// folder with no file comes before its files.
+/// where nothing is read. The faults come in the order of the crates. A folder with no `.rs` file
+/// has no file that holds a word, so a crate gives the fault of its folder or the faults of its
+/// files, and never both.
 fn faults_of_other_crates(crates: &Path) -> Vec<String> {
     let mut faults = Vec::new();
     for folder in other_crates_tests(crates) {
@@ -1307,7 +1308,9 @@ fn each_other_crate_is_listed_and_read_one_by_one() {
 #[test]
 fn entries_come_in_the_order_of_their_names() {
     // Created in the reverse of their order, with more names than a listing is likely to give in
-    // order by itself. A copy that reverses the order, or leaves out the sort, fails.
+    // order by itself. A copy that reverses the order fails. A copy that leaves out the sort fails
+    // only where the file system lists these names out of order, which this test does not make it
+    // do.
     let dir = tempfile::tempdir().unwrap();
     for number in (0..16).rev() {
         fs::write(dir.path().join(format!("f{number:02}.rs")), "fn f() {}\n").unwrap();
@@ -1321,10 +1324,17 @@ fn entries_come_in_the_order_of_their_names() {
 }
 
 #[test]
-#[should_panic(expected = "no_such_folder cannot be listed")]
 fn a_folder_that_cannot_be_listed_is_named_by_its_path() {
+    // The message starts with the whole path of the folder, so a message that gives the last part
+    // of the path alone, or the last two, does not meet it.
     let dir = tempfile::tempdir().unwrap();
-    entries(&dir.path().join("no_such_folder"));
+    let missing = dir.path().join("no_such_folder");
+    let panic = std::panic::catch_unwind(|| entries(&missing)).unwrap_err();
+    let message = panic.downcast_ref::<String>().unwrap();
+    assert!(
+        message.starts_with(&format!("{} cannot be listed", missing.display())),
+        "{message}"
+    );
 }
 
 #[test]
@@ -1344,17 +1354,23 @@ fn the_faults_that_the_base_has_are_not_added() {
 fn a_function_whose_name_ends_in_building_is_no_guard() {
     // `fn rebuilding()` holds `building()`, as a word, and starts a command: the reader reports it.
     // The guard in a body, and the guard by its path, are guards.
+    // The word follows a letter in `rebuilding`, an underscore in `through_run_building` and a
+    // digit in `phase2building`. A reader that leaves out the underscore, or the digit, takes the
+    // second or the third for a guard.
     let base = sources();
     let part = |head: &str, guard: &str| {
         format!("\nfn {head} {{\n{guard}    command.output().unwrap();\n}}\n")
     };
-    let rebuilding = added_to(&base, |sources| {
-        source_mut(sources, "launcher_d4.rs").push_str(&part("rebuilding()", ""));
-    });
-    assert_eq!(
-        rebuilding,
-        vec![format!("launcher_d4.rs: rebuilding {UNLOCKED}")]
-    );
+    for name in ["rebuilding", "through_run_building", "phase2building"] {
+        let longer = added_to(&base, |sources| {
+            source_mut(sources, "launcher_d4.rs").push_str(&part(&format!("{name}()"), ""));
+        });
+        assert_eq!(
+            longer,
+            vec![format!("launcher_d4.rs: {name} {UNLOCKED}")],
+            "{name}"
+        );
+    }
     for guard in [
         "    let _building = building();\n",
         "    let _building = launcher_support::building();\n",
