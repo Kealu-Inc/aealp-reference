@@ -1,8 +1,8 @@
 //! D6 install: the four steps of the installer of the AEALP skill, run by `install.sh` under an empty
-//! HOME and an empty CLAUDE_CONFIG_DIR.
+//! `HOME` and an empty `CLAUDE_CONFIG_DIR`.
 //!
-//! The check creates three temporary directories, for HOME, CLAUDE_CONFIG_DIR and XDG_DATA_HOME, and
-//! starts `<root>/install.sh` with those three set. It touches no real home, and removes the
+//! The check creates three temporary directories, for `HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME`,
+//! and starts `<root>/install.sh` with those three set. It touches no real home, and removes the
 //! directories when it ends. The steps run in this order, and the run stops at the first that fails:
 //!
 //! 1. The first run prints `installed` for the Claude path and for the Cursor path, in that order;
@@ -51,6 +51,12 @@ pub struct Report {
 
 /// The repository root: the directory given with `--root`, or the current directory. The launcher
 /// that the trials card adds starts the program in the repository root.
+///
+/// # Errors
+///
+/// Returns the reason, ready for an `unmeasured:` line, when `--root` has no directory after it,
+/// when an argument is not valid UTF-8 or is not `--root`, or when no `--root` is given and the
+/// current directory cannot be read.
 pub fn root_from_args(args: Vec<OsString>) -> Result<PathBuf, String> {
     let mut root = None;
     let mut args = args.into_iter();
@@ -289,6 +295,7 @@ fn unmeasured<T>(reason: impl Into<String>) -> Result<T, Outcome> {
 /// was installed under: `CARGO_HOME` and `RUSTUP_HOME` of the check's own environment, or the
 /// directories below the real HOME that they default to. A variable that the check's environment
 /// sets is left as it is, and a real HOME that is missing or empty gives none.
+#[must_use]
 pub fn toolchain_env(
     real_home: Option<&OsStr>,
     cargo_home: Option<&OsStr>,
@@ -583,7 +590,12 @@ fn step3(setup: &Setup, installed: &Installed) -> Result<String, Outcome> {
         ],
     )?;
     let claude = read_snapshot("the Claude skill path", &setup.claude)?;
-    let source_entry = &setup.source[&setup.edit];
+    let Some(source_entry) = setup.source.get(&setup.edit) else {
+        return unmeasured(format!(
+            "the source holds no entry for the edited file {}",
+            show_path(&setup.edit)
+        ));
+    };
     if claude.get(&setup.edit).map(|e| &e.sha256) != Some(&source_entry.sha256) {
         return fail(format!(
             "the edited file {} is not back to the source bytes",
@@ -731,6 +743,7 @@ fn measure(root: &Path, lines: &mut Vec<String>) -> u8 {
 }
 
 /// Runs D6 install on the repository at `root`.
+#[must_use]
 pub fn run(root: &Path) -> Report {
     let mut lines = Vec::new();
     let exit_code = measure(root, &mut lines);

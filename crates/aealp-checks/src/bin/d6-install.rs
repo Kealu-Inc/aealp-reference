@@ -1,5 +1,5 @@
 //! D6 install: runs the four installer steps of D6 through `install.sh` under an empty HOME and an
-//! empty CLAUDE_CONFIG_DIR.
+//! empty `CLAUDE_CONFIG_DIR`.
 //!
 //! Exit 0: all four steps pass. Exit 1: a step fails: it ran and did not hold. Exit 2: unmeasured:
 //! the installer cannot be started, the source cannot be read or a temporary directory cannot be

@@ -42,7 +42,7 @@ fn from_args(args: Vec<String>) -> Result<(PathBuf, Options), String> {
             "--root" => {
                 root = Some(PathBuf::from(
                     args.next().ok_or("--root needs a directory")?,
-                ))
+                ));
             }
             "--time-limit" => {
                 let seconds = args.next().ok_or("--time-limit needs a number of seconds")?;

@@ -38,6 +38,7 @@ use time::OffsetDateTime;
 
 /// The current time in UTC as an RFC 3339 string with whole seconds, for the date line that every
 /// check prints first.
+#[must_use]
 pub fn utc_now_rfc3339() -> String {
     let now = OffsetDateTime::now_utc();
     let now = now.replace_nanosecond(0).unwrap_or(now);
@@ -48,10 +49,18 @@ pub fn utc_now_rfc3339() -> String {
 /// The arguments of the running program after its name, each as text, for a check that takes
 /// `--root` and its other options. An argument that is not valid UTF-8 is an error that names it,
 /// and the check prints it as `unmeasured:` and exits 2 instead of panicking.
+///
+/// # Errors
+///
+/// Returns `an argument is not valid UTF-8: ` and the first such argument as `Debug` writes it.
 pub fn arguments() -> Result<Vec<String>, String> {
     utf8_arguments(std::env::args_os().skip(1))
 }
 
+#[expect(
+    clippy::unnecessary_debug_formatting,
+    reason = "the error text shows the bytes of an argument that is not UTF-8 as Debug escapes them, which Display of the lossy text would replace with U+FFFD"
+)]
 fn utf8_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, String> {
     args.into_iter()
         .map(|arg| {
@@ -68,11 +77,13 @@ fn utf8_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String
 /// splits lines splits them too, so they are written `\u{2028}` and `\u{2029}`. The doubled
 /// backslash keeps the output unambiguous: a name that holds the two characters `\n` is written
 /// `\\n`.
+#[must_use]
 pub fn escape_name(text: &str) -> String {
     escape(text, true)
 }
 
 /// A path as a check prints it: [`escape_name`] of its lossy text.
+#[must_use]
 pub fn show_path(path: &Path) -> String {
     escape_name(&path.display().to_string())
 }
@@ -80,6 +91,7 @@ pub fn show_path(path: &Path) -> String {
 /// `text` with every control character written out as [`escape_name`] does and the backslashes
 /// left as they are. It is for a line that is already composed, where a backslash may be the
 /// message's own.
+#[must_use]
 pub fn escape_controls(text: &str) -> String {
     escape(text, false)
 }

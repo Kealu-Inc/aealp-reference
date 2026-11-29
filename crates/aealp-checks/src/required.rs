@@ -161,6 +161,15 @@ impl Found {
 /// The JSON pointers of every item the schema of `exchange` requires, read from the schema files
 /// in `schemas`. An error means the schemas could not be read or walked, or that a keyword the
 /// walk does not follow carries a `required`.
+///
+/// # Errors
+///
+/// Returns [`Error::Unfollowed`] for a keyword that the walk does not follow and that carries a
+/// `required`, or for a `$dynamicRef` or `$recursiveRef`, and [`Error::Other`] when a schema file
+/// cannot be read or is not valid JSON, when a `$ref` cannot be resolved, leads back to a `$ref`
+/// being resolved or stands more than [`MAX_DEPTH`] references deep, when a `$id` stands below the
+/// root, when the fragment of a `$ref` has a `%`, or when a schema nests more than [`MAX_DEPTH`]
+/// levels deep.
 pub fn required_pointers(schemas: &Path, exchange: Exchange) -> Result<BTreeSet<String>, Error> {
     let mut docs = BTreeMap::new();
     let mut exchanges = BTreeMap::new();
@@ -223,6 +232,7 @@ fn walk(
             "the schema nests deeper than {MAX_DEPTH} levels at {prefix:?}"
         ));
     }
+    let deeper = depth.saturating_add(1);
     let Some(object) = node.as_object() else {
         return Ok(());
     };
@@ -231,7 +241,7 @@ fn walk(
     }
     if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
         let (target_id, target) = resolve(docs, id, reference, prefix)?;
-        walk(docs, target_id, target, prefix, depth + 1, found)?;
+        walk(docs, target_id, target, prefix, deeper, found)?;
     }
     if let Some(required) = object.get("required").and_then(Value::as_array) {
         for name in required.iter().filter_map(Value::as_str) {
@@ -241,19 +251,19 @@ fn walk(
     if let Some(properties) = object.get("properties").and_then(Value::as_object) {
         for (name, child) in properties {
             let at = format!("{prefix}/{}", escape(name));
-            walk(docs, id, child, &at, depth + 1, found)?;
+            walk(docs, id, child, &at, deeper, found)?;
         }
     }
     if let Some(items) = object.get("items") {
-        walk(docs, id, items, &format!("{prefix}/0"), depth + 1, found)?;
+        walk(docs, id, items, &format!("{prefix}/0"), deeper, found)?;
     }
     if let Some(all) = object.get("allOf").and_then(Value::as_array) {
         for part in all {
-            walk(docs, id, part, prefix, depth + 1, found)?;
+            walk(docs, id, part, prefix, deeper, found)?;
         }
     }
     if let Some(then) = object.get("then") {
-        walk(docs, id, then, prefix, depth + 1, found)?;
+        walk(docs, id, then, prefix, deeper, found)?;
     }
     for (keyword, value) in object {
         let how = reading(keyword, value);
@@ -657,6 +667,10 @@ mod tests {
     }
 
     /// A schema with an object property `p`, which holds `keyword` with `value`.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the callers build the value in place with `json!`, and a reference would need a binding at each call"
+    )]
     fn with_keyword_at_p(keyword: &str, value: Value) -> BTreeMap<String, Value> {
         docs(vec![json!({
             "$id": "urn:a",
@@ -841,6 +855,10 @@ mod tests {
 
     /// A schema with an object property `p` that holds `keyword` with `value`, and the definitions
     /// `needs` (requires `q`), `hop` (refers to `needs`) and `plain` (requires nothing).
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the callers build the value in place with `json!`, and a reference would need a binding at each call"
+    )]
     fn with_defs(keyword: &str, value: Value) -> BTreeMap<String, Value> {
         docs(vec![json!({
             "$id": "urn:a",
@@ -1027,10 +1045,11 @@ mod tests {
     fn with_chain(refs: usize) -> BTreeMap<String, Value> {
         let mut docs = with_defs("oneOf", json!([reference("#/$defs/h0")]));
         let defs = &mut docs.get_mut("urn:a").unwrap()["$defs"];
-        for hop in 0..refs - 1 {
-            defs[format!("h{hop}")] = reference(&format!("#/$defs/h{}", hop + 1));
+        let last = refs.saturating_sub(1);
+        for hop in 0..last {
+            defs[format!("h{hop}")] = reference(&format!("#/$defs/h{}", hop.saturating_add(1)));
         }
-        defs[format!("h{}", refs - 1)] = json!({"required": ["q"]});
+        defs[format!("h{last}")] = json!({"required": ["q"]});
         docs
     }
 
@@ -1214,6 +1233,10 @@ mod tests {
     /// A schema with an object property `p`, which holds `keyword` with `value`, and the
     /// definitions `a%41` (requires nothing) and `aA` (requires `q`): the validator reads
     /// `#/$defs/a%41` as the second.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the callers build the value in place with `json!`, and a reference would need a binding at each call"
+    )]
     fn with_percent_defs(keyword: &str, value: Value) -> BTreeMap<String, Value> {
         docs(vec![json!({
             "$id": "urn:a",

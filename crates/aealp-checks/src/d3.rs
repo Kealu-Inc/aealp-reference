@@ -111,7 +111,7 @@ impl Observed {
             .map_or_else(|| "no exit code".to_owned(), |code| format!("exit {code}"));
         let mut message = format!("{code} and output {}", quote(&self.stdout));
         if !self.stderr.is_empty() {
-            message.push_str(&format!(" and error output {}", quote(&self.stderr)));
+            message = format!("{message} and error output {}", quote(&self.stderr));
         }
         message
     }
@@ -146,7 +146,10 @@ impl Expected {
 
     /// What the binary prints: each line, ended by a newline.
     fn stdout(&self) -> String {
-        self.lines.iter().map(|line| format!("{line}\n")).collect()
+        self.lines
+            .iter()
+            .flat_map(|line| [line.as_str(), "\n"])
+            .collect()
     }
 
     /// The exit code and the output as a line says them, in the form of [`Observed::describe`].
@@ -208,6 +211,7 @@ pub(crate) struct Measured {
 }
 
 /// Runs D3 on the repository at `root`, with the binary `cli`.
+#[must_use]
 pub fn run(root: &Path, cli: &Cli) -> Report {
     let mut found = Findings::default();
     let mut tallies: BTreeMap<&'static str, Tally> = BTreeMap::new();
@@ -237,7 +241,7 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
                 let (accepted, refused) = tally.map_or((0, 0), |t| (t.accepted, t.refused));
                 format!(
                     "{word} {} cases ({accepted} accepted, {refused} refused)",
-                    accepted + refused
+                    accepted.saturating_add(refused)
                 )
             })
             .collect();
@@ -255,6 +259,12 @@ pub fn run(root: &Path, cli: &Cli) -> Report {
 /// it, wherever the target directory is. The `Cargo.toml` that is built is the one in `workspace`
 /// itself: without `--manifest-path` cargo takes the nearest one in a parent directory, so a
 /// directory with no manifest that lies inside another clone would build that clone's command.
+///
+/// # Errors
+///
+/// Returns the reason when cargo cannot be run, when `cargo build` fails (the reason holds its exit
+/// code, or says it was ended by a signal, and the first line of its error output), or when it
+/// names no executable for `aealp-check`.
 pub fn build_cli(workspace: &Path) -> Result<PathBuf, String> {
     let args = [
         "-p",
@@ -296,12 +306,17 @@ pub(crate) fn build_artifact(dir: &Path, args: &[&OsStr], name: &str) -> Result<
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let is_wanted = message["reason"] == "compiler-artifact"
-            && message["target"]["name"] == name
-            && message["target"]["kind"]
-                .as_array()
+        let is_wanted = message
+            .get("reason")
+            .is_some_and(|reason| reason == "compiler-artifact")
+            && message
+                .pointer("/target/name")
+                .is_some_and(|target| target == name)
+            && message
+                .pointer("/target/kind")
+                .and_then(Value::as_array)
                 .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"));
-        if let (true, Some(path)) = (is_wanted, message["executable"].as_str()) {
+        if let (true, Some(path)) = (is_wanted, message.get("executable").and_then(Value::as_str)) {
             found = Some(PathBuf::from(path));
         }
     }
@@ -491,9 +506,9 @@ impl Reading<'_> {
     /// file, what a line says of it, and what is expected.
     fn push_case(&mut self, file: &Path, here: String, expected: Expected) {
         if expected.code == 0 {
-            self.tally.accepted += 1;
+            self.tally.accepted = self.tally.accepted.saturating_add(1);
         } else {
-            self.tally.refused += 1;
+            self.tally.refused = self.tally.refused.saturating_add(1);
         }
         self.cases.push(Case {
             exchange: self.corpus.exchange,
@@ -546,7 +561,7 @@ impl Reading<'_> {
                 self.refused_expected(&expect_doc, &case)
             };
             if let Some(expected) = expected {
-                self.refused_cases += usize::from(!is_changed);
+                self.refused_cases = self.refused_cases.saturating_add(usize::from(!is_changed));
                 self.push_case(&path, here, expected);
             }
         }
@@ -896,27 +911,29 @@ fn changed_case(
             Err("the whole record cannot be added".to_owned())
         };
     }
-    let at_base = base_doc.pointer(pointer);
-    let at_case = record
+    let base_item = base_doc.pointer(pointer);
+    let case_item = record
         .pointer(pointer)
         .ok_or_else(|| format!("the case has no {pointer}"))?;
     // The case with the change undone: the item put back from the base, or the added item removed.
     let undone = if change == "replaced" {
-        let before = at_base.ok_or_else(|| format!("the base has no {pointer}"))?;
-        if at_case == before {
+        let before = base_item.ok_or_else(|| format!("the base has no {pointer}"))?;
+        if case_item == before {
             return Err(format!("{pointer} is the same as in the base"));
         }
         restore(record, base_doc, pointer)
             .map_err(|why| format!("cannot restore {pointer} from the base: {why}"))?
     } else {
-        if at_base.is_some() {
+        if base_item.is_some() {
             return Err(format!("the base has {pointer}, so it is not added"));
         }
-        let split = pointer.rfind('/').unwrap_or(0);
-        let key = crate::pointer::unescape(&pointer[split + 1..]);
+        let (parent_pointer, last) = pointer
+            .rsplit_once('/')
+            .ok_or_else(|| format!("{pointer} does not start with /"))?;
+        let key = crate::pointer::unescape(last);
         let mut undone = record.clone();
         let parent = undone
-            .pointer_mut(&pointer[..split])
+            .pointer_mut(parent_pointer)
             .and_then(Value::as_object_mut)
             .ok_or_else(|| format!("{pointer} is not a member of an object"))?;
         parent.remove(&key);
@@ -1014,7 +1031,7 @@ pub(crate) fn observe(binary: &Path, exchange: Exchange, file: &Path) -> std::io
 #[cfg(test)]
 mod tests {
     use super::{
-        changed_case, generic, later_entries, lists_at_third_entry, not_its_base, Expected,
+        changed_case, generic, later_entries, lists_at_third_entry, not_its_base, Expected, Later,
     };
     use crate::corpus::{Change, Expect};
     use serde_json::{json, Value};
@@ -1025,6 +1042,10 @@ mod tests {
         BTreeMap::from([("base.json".to_owned(), json!({"a": {"b": "x"}, "c": [1]}))])
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the callers build the value in place with `json!`, and a reference would need a binding at each call"
+    )]
     fn expect(extra: Value) -> Value {
         let mut doc = json!({
             "base": "base.json", "pointer": "/a/b", "change": "replaced",
@@ -1296,7 +1317,7 @@ mod tests {
         // No item stands in a list entry: nothing is asked of the later entries.
         assert_eq!(
             later_entries(&set(&["/task_id", "/requirements"])),
-            Default::default()
+            Later::default()
         );
     }
 

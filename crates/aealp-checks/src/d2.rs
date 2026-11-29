@@ -86,6 +86,7 @@ struct Counts {
 }
 
 /// Runs D2 on the repository at `root`.
+#[must_use]
 pub fn run(root: &Path) -> Report {
     let mut findings = Findings::default();
     let mut counts = Counts::default();
@@ -171,6 +172,10 @@ struct Lists<'a> {
     chosen: Option<&'a ChosenItems>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the function is one pass over the files of an exchange that records into one set of findings and counts, and a split of it is a change of its own"
+)]
 fn measure_exchange(
     root: &Path,
     checker: &Checker,
@@ -346,7 +351,7 @@ fn measure_exchange(
         let Some(base) = base else {
             continue;
         };
-        counts.control_total += 1;
+        counts.control_total = counts.control_total.saturating_add(1);
         match restore(&refused, base, &expect.pointer) {
             Err(why) => found.unmeasured.push(format!(
                 "control cannot restore {} in {here}: {why}",
@@ -354,7 +359,7 @@ fn measure_exchange(
             )),
             Ok(restored) => match checker.validate(exchange, &restored) {
                 Ok(()) => {
-                    counts.control_ok += 1;
+                    counts.control_ok = counts.control_ok.saturating_add(1);
                     if restored != *base {
                         found.failures.push(format!(
                             "refused example {here} differs from its base {base_name} in more than {} ({})",
@@ -465,8 +470,7 @@ fn summary(violations: &[Violation]) -> String {
         .map(|v| {
             v.refusal_line()
                 .strip_prefix("refused: ")
-                .map(str::to_owned)
-                .unwrap_or_else(|| v.refusal_line())
+                .map_or_else(|| v.refusal_line(), str::to_owned)
         })
         .collect::<Vec<_>>()
         .join("; ")
