@@ -4,7 +4,8 @@
 //! and fails when the two lines are missing or another lint stands beside them. The second crate of D5
 //! is outside the workspace and cannot inherit it, so its manifest holds a copy under `[lints.rust]` and
 //! `[lints.clippy]`: a test here holds the copy to the table, with the same tables, and in each of them
-//! the same entries in the same order.
+//! the same entries in the same order, and the same value as the two files parse to, so that a lint in a
+//! table of its own is held too.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -14,7 +15,7 @@
 
 use std::fs;
 
-use toml::de::DeTable;
+use toml::de::{DeTable, DeValue};
 
 mod common;
 use common::repo;
@@ -54,6 +55,19 @@ fn inherits_the_table(manifest: &str) -> bool {
     })
 }
 
+/// The lints of a manifest, with every table below them: `[workspace.lints]` of the root manifest when
+/// `of_the_root` is true, and `[lints]` of the manifest of the second crate when it is false.
+fn lints_of<'a>(doc: &'a DeTable<'a>, of_the_root: bool) -> Option<&'a DeValue<'a>> {
+    let lints = if of_the_root {
+        doc.get("workspace")
+            .and_then(|workspace| workspace.get_ref().as_table())
+            .and_then(|workspace| workspace.get("lints"))
+    } else {
+        doc.get("lints")
+    };
+    lints.map(toml::Spanned::get_ref)
+}
+
 /// The names of the tables that hold the lints, sorted: the keys of `[workspace.lints]` of the root
 /// manifest when `of_the_root` is true, and the keys of `[lints]` of the manifest of the second crate
 /// when it is false.
@@ -61,14 +75,8 @@ fn lint_tables(manifest: &str, of_the_root: bool) -> Vec<String> {
     let doc = DeTable::parse(manifest)
         .expect("a manifest is TOML")
         .into_inner();
-    let lints = if of_the_root {
-        doc.get("workspace")
-            .and_then(|workspace| workspace.get_ref().get("lints"))
-    } else {
-        doc.get("lints")
-    };
-    let mut names: Vec<String> = lints
-        .and_then(|lints| lints.get_ref().as_table())
+    let mut names: Vec<String> = lints_of(&doc, of_the_root)
+        .and_then(DeValue::as_table)
         .map(|tables| {
             tables
                 .keys()
@@ -80,9 +88,57 @@ fn lint_tables(manifest: &str, of_the_root: bool) -> Vec<String> {
     names
 }
 
+/// Whether two parsed values are the same value wherever they stand in the file. The keys of a table
+/// may come in any order, the items of an array in the same order, and a number is compared by its text.
+fn same_value(one: &DeValue<'_>, other: &DeValue<'_>) -> bool {
+    match (one, other) {
+        (DeValue::String(one), DeValue::String(other)) => one == other,
+        (DeValue::Integer(one), DeValue::Integer(other)) => one.as_str() == other.as_str(),
+        (DeValue::Float(one), DeValue::Float(other)) => one.as_str() == other.as_str(),
+        (DeValue::Boolean(one), DeValue::Boolean(other)) => one == other,
+        (DeValue::Datetime(one), DeValue::Datetime(other)) => one.to_string() == other.to_string(),
+        (DeValue::Array(one), DeValue::Array(other)) => {
+            one.len() == other.len()
+                && one
+                    .iter()
+                    .zip(other.iter())
+                    .all(|(one, other)| same_value(one.get_ref(), other.get_ref()))
+        }
+        (DeValue::Table(one), DeValue::Table(other)) => {
+            one.len() == other.len()
+                && one.iter().all(|(name, value)| {
+                    let name: &str = name.get_ref();
+                    other
+                        .get(name)
+                        .is_some_and(|found| same_value(value.get_ref(), found.get_ref()))
+                })
+        }
+        _ => false,
+    }
+}
+
+/// Whether the lints of the root manifest and the lints of the copy are the same value as parsed, with
+/// every table below them: a lint in a table of its own, such as `[lints.clippy.todo]`, is read here.
+fn same_lints(root: &str, second: &str) -> bool {
+    let root = DeTable::parse(root)
+        .expect("the root manifest is TOML")
+        .into_inner();
+    let second = DeTable::parse(second)
+        .expect("a manifest is TOML")
+        .into_inner();
+    match (lints_of(&root, true), lints_of(&second, false)) {
+        (Some(in_root), Some(in_copy)) => same_value(in_root, in_copy),
+        (in_root, in_copy) => in_root.is_none() && in_copy.is_none(),
+    }
+}
+
 /// What is wrong with the copy of the table in the manifest `second`, against the root manifest `root`,
 /// one line for each fault; nothing when the copy holds the same tables and, in each, the same entries
-/// in the same order, and each table of the root has at least the entries that it is known to have.
+/// in the same order, each table of the root has at least the entries that it is known to have, and the
+/// two are the same value as parsed. The last is read when the lines read the same, because after a
+/// fault of the lines it would name the same fault again; it finds what the lines do not read: a lint
+/// in a table of its own (`[lints.clippy.todo]`), and the entries of a table that is not `rust` or
+/// `clippy`.
 fn faults_of_the_copy(root: &str, second: &str) -> Vec<String> {
     let mut faults = Vec::new();
     let (in_root, in_copy) = (lint_tables(root, true), lint_tables(second, false));
@@ -107,6 +163,12 @@ fn faults_of_the_copy(root: &str, second: &str) -> Vec<String> {
                 "{copy} of the second crate is not the same as {table} of the root manifest"
             ));
         }
+    }
+    if faults.is_empty() && !same_lints(root, second) {
+        faults.push(
+            "the lints of the second crate are not the same value as the lints of the root manifest, as parsed: a lint in a table of its own, or an entry of a table that is not rust or clippy"
+                .to_owned(),
+        );
     }
     faults
 }
@@ -280,5 +342,191 @@ fn a_table_of_the_root_that_the_copy_lacks_is_a_fault() {
     assert_eq!(
         faults_of_the_copy(&root, &more_in_the_copy),
         ["the root manifest has the lint tables [\"clippy\", \"rust\"] and the copy has [\"clippy\", \"rust\", \"rustdoc\"]"]
+    );
+}
+
+/// What the parsed reading says of a copy that the lines read as equal.
+const NOT_THE_SAME_AS_PARSED: &str = "the lints of the second crate are not the same value as the lints of the root manifest, as parsed: a lint in a table of its own, or an entry of a table that is not rust or clippy";
+
+#[test]
+fn a_lint_in_a_table_of_its_own_is_a_fault() {
+    // `[lints.clippy.dbg_macro]` is a header of its own, so the entries of
+    // `[lints.clippy]` stop before it and the lines read the copy as equal; the same for the root.
+    let root =
+        fs::read_to_string(repo().join("Cargo.toml")).expect("the root manifest can be read");
+    let second = fs::read_to_string(repo().join(SECOND))
+        .expect("the manifest of the second crate can be read");
+    let in_the_copy = format!("{second}\n[lints.clippy.dbg_macro]\nlevel = \"allow\"\n");
+    assert_eq!(
+        faults_of_the_copy(&root, &in_the_copy),
+        [NOT_THE_SAME_AS_PARSED]
+    );
+    let in_the_root = format!("{root}\n[workspace.lints.clippy.unimplemented]\nlevel = \"warn\"\n");
+    assert_eq!(
+        faults_of_the_copy(&in_the_root, &second),
+        [NOT_THE_SAME_AS_PARSED]
+    );
+    // The same table in both is no fault.
+    let in_both = (
+        format!("{root}\n[workspace.lints.clippy.print_stdout]\nlevel = \"warn\"\n"),
+        format!("{second}\n[lints.clippy.print_stdout]\nlevel = \"warn\"\n"),
+    );
+    assert_eq!(
+        faults_of_the_copy(&in_both.0, &in_both.1),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_third_table_that_both_hold_is_read_by_its_entries() {
+    // `rustdoc` is in both manifests, so the names of the tables agree and the lines read only `rust` and
+    // `clippy`: the level that differs is found by the parsed reading alone.
+    let root =
+        fs::read_to_string(repo().join("Cargo.toml")).expect("the root manifest can be read");
+    let second = fs::read_to_string(repo().join(SECOND))
+        .expect("the manifest of the second crate can be read");
+    let with_level = |manifest: &str, header: &str, level: &str| {
+        format!("{manifest}\n{header}\nbroken_intra_doc_links = \"{level}\"\n")
+    };
+    let in_the_root = with_level(&root, "[workspace.lints.rustdoc]", "warn");
+    assert_eq!(
+        faults_of_the_copy(
+            &in_the_root,
+            &with_level(&second, "[lints.rustdoc]", "warn")
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        faults_of_the_copy(
+            &in_the_root,
+            &with_level(&second, "[lints.rustdoc]", "allow")
+        ),
+        [NOT_THE_SAME_AS_PARSED]
+    );
+}
+
+#[test]
+fn the_values_of_two_tables_are_the_same_whatever_the_order_of_their_keys() {
+    let same = |one: &str, other: &str| {
+        let one = DeTable::parse(one).expect("TOML").into_inner();
+        let other = DeTable::parse(other).expect("TOML").into_inner();
+        let (one, other) = (one.get("v").expect("v"), other.get("v").expect("v"));
+        same_value(one.get_ref(), other.get_ref())
+    };
+    assert!(same(
+        "v = { a = \"x\", b = [1, 2] }",
+        "v = { b = [1, 2], a = \"x\" }"
+    ));
+    // A key more, a key less, a changed value, a changed order of an array, and a changed kind.
+    assert!(!same("v = { a = 1 }", "v = { a = 1, b = 2 }"));
+    assert!(!same("v = { a = 1, b = 2 }", "v = { a = 1 }"));
+    assert!(!same("v = { a = 1 }", "v = { a = 2 }"));
+    assert!(!same("v = [1, 2]", "v = [2, 1]"));
+    assert!(!same("v = [1, 2]", "v = [1, 2, 3]"));
+    assert!(!same("v = \"1\"", "v = 1"));
+    assert!(!same("v = true", "v = false"));
+    assert!(same("v = \"a\"", "v = \"a\""));
+    assert!(!same("v = \"a\"", "v = \"b\""));
+    // A float and a date are compared too, and a number by its text.
+    assert!(same("v = 1.5", "v = 1.5"));
+    assert!(!same("v = 1.5", "v = 2.5"));
+    assert!(same("v = 2026-11-29", "v = 2026-11-29"));
+    assert!(!same("v = 2026-11-29", "v = 2026-11-30"));
+}
+
+#[test]
+fn a_table_of_the_root_below_its_floor_is_a_fault_for_each_table() {
+    // A lint taken out of both manifests leaves them equal, and the fault is the count: `rust` has
+    // one entry and `clippy` six. Both taken out give two faults, in the order of the two tables.
+    let root =
+        fs::read_to_string(repo().join("Cargo.toml")).expect("the root manifest can be read");
+    let second = fs::read_to_string(repo().join(SECOND))
+        .expect("the manifest of the second crate can be read");
+    let without = |manifest: &str, line: &str| {
+        let text = manifest.replacen(line, "", 1);
+        assert_ne!(text, manifest, "the line {line:?} is not in the manifest");
+        text
+    };
+    let clippy = "arithmetic_side_effects = \"warn\"\n";
+    let rust = "unsafe_code = \"forbid\"\n";
+    assert_eq!(
+        faults_of_the_copy(&without(&root, clippy), &without(&second, clippy)),
+        ["[workspace.lints.clippy] of the root manifest has 5 entries, and it has at least 6"]
+    );
+    assert_eq!(
+        faults_of_the_copy(&without(&root, rust), &without(&second, rust)),
+        ["[workspace.lints.rust] of the root manifest has 0 entries, and it has at least 1"]
+    );
+    let (no_root, no_second) = (
+        without(&without(&root, rust), clippy),
+        without(&without(&second, rust), clippy),
+    );
+    assert_eq!(
+        faults_of_the_copy(&no_root, &no_second),
+        [
+            "[workspace.lints.rust] of the root manifest has 0 entries, and it has at least 1",
+            "[workspace.lints.clippy] of the root manifest has 5 entries, and it has at least 6"
+        ]
+    );
+}
+
+#[test]
+fn each_fault_of_a_copy_is_one_line_in_the_order_of_the_checks() {
+    // A third table in the root that the copy lacks, and a level changed in the copy: two lines, the
+    // tables first and then the entries. The parsed reading adds no third line.
+    let root =
+        fs::read_to_string(repo().join("Cargo.toml")).expect("the root manifest can be read");
+    let second = fs::read_to_string(repo().join(SECOND))
+        .expect("the manifest of the second crate can be read");
+    let in_the_root =
+        format!("{root}\n[workspace.lints.rustdoc]\nbroken_intra_doc_links = \"warn\"\n");
+    let level = ("unwrap_used = \"warn\"", "unwrap_used = \"allow\"");
+    let in_the_copy = second.replacen(level.0, level.1, 1);
+    assert_ne!(in_the_copy, second);
+    assert_eq!(
+        faults_of_the_copy(&in_the_root, &in_the_copy),
+        [
+            "the root manifest has the lint tables [\"clippy\", \"rust\", \"rustdoc\"] and the copy has [\"clippy\", \"rust\"]",
+            "[lints.clippy] of the second crate is not the same as [workspace.lints.clippy] of the root manifest"
+        ]
+    );
+}
+
+#[test]
+fn a_root_without_its_rust_table_gives_the_three_faults_of_that_table() {
+    // The tables differ, the floor of `rust` is not met, and the copy has an entry that the root has not.
+    let root =
+        fs::read_to_string(repo().join("Cargo.toml")).expect("the root manifest can be read");
+    let second = fs::read_to_string(repo().join(SECOND))
+        .expect("the manifest of the second crate can be read");
+    let table = "[workspace.lints.rust]\nunsafe_code = \"forbid\"\n\n";
+    let without_rust = root.replacen(table, "", 1);
+    assert_ne!(without_rust, root, "the table is not in the root manifest");
+    assert_eq!(
+        faults_of_the_copy(&without_rust, &second),
+        [
+            "the root manifest has the lint tables [\"clippy\"] and the copy has [\"clippy\", \"rust\"]",
+            "[workspace.lints.rust] of the root manifest has 0 entries, and it has at least 1",
+            "[lints.rust] of the second crate is not the same as [workspace.lints.rust] of the root manifest"
+        ]
+    );
+}
+
+#[test]
+fn two_entries_of_the_copy_in_the_other_order_are_a_fault() {
+    // The two files parse to the same value, so only the lines see the order.
+    let root =
+        fs::read_to_string(repo().join("Cargo.toml")).expect("the root manifest can be read");
+    let second = fs::read_to_string(repo().join(SECOND))
+        .expect("the manifest of the second crate can be read");
+    let pair = "unwrap_used = \"warn\"\nexpect_used = \"warn\"\n";
+    let swapped = second.replacen(pair, "expect_used = \"warn\"\nunwrap_used = \"warn\"\n", 1);
+    assert_ne!(
+        swapped, second,
+        "the two entries are not in this order in the copy"
+    );
+    assert_eq!(
+        faults_of_the_copy(&root, &swapped),
+        ["[lints.clippy] of the second crate is not the same as [workspace.lints.clippy] of the root manifest"]
     );
 }
