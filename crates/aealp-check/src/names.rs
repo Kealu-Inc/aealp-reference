@@ -36,6 +36,16 @@ pub struct Names {
 
 impl Names {
     /// Reads the two lists from their JSON text. The error is the reason, ready for `error:`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason, which starts with the name of the file (`checks/site-items.json` or
+    /// `checks/chosen-items.json`), for the first list, the site list before the chosen one, that
+    /// has one of these faults: the text is not valid JSON; `exchanges` is absent or is not an
+    /// object; an exchange is named by a key other than `A`, `B`, `C` or `ACK`; the value of an
+    /// exchange is not a list; an entry has no `item` or no `pointer` that is a string with a
+    /// character other than white space; a pointer does not start with `/`; or a pointer is named
+    /// twice for one exchange, in one list or in both.
     pub fn from_sources(site: &str, chosen: &str) -> Result<Names, String> {
         let mut names = Names {
             by_exchange: [
@@ -57,6 +67,12 @@ impl Names {
     }
 
     /// The names embedded from `checks/site-items.json` and `checks/chosen-items.json`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`Names::from_sources`] for the embedded lists, which is the same on
+    /// every call: the lists are read once. It is returned only by a build whose embedded lists are
+    /// not valid.
     pub fn embedded() -> Result<&'static Names, String> {
         static EMBEDDED: OnceLock<Result<Names, String>> = OnceLock::new();
         EMBEDDED
@@ -96,7 +112,8 @@ impl Names {
                         "entry {index} of exchange {letter}: pointer must start with /"
                     ));
                 }
-                if self.by_exchange[exchange.index()]
+                if exchange
+                    .pick_mut(&mut self.by_exchange)
                     .insert(pointer.to_owned(), item.to_owned())
                     .is_some()
                 {
@@ -112,7 +129,8 @@ impl Names {
     /// The name of the item at `pointer` in a record of `exchange`, or `None`. A list index in the
     /// pointer is read as `0`.
     pub fn lookup(&self, exchange: Exchange, pointer: &str) -> Option<&str> {
-        self.by_exchange[exchange.index()]
+        exchange
+            .pick(&self.by_exchange)
             .get(&generic(pointer))
             .map(String::as_str)
     }

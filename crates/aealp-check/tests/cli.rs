@@ -1,5 +1,11 @@
 //! The command line of `aealp-check`: what it prints on each stream and the exit code, for a task
 //! (exchange A), a handoff (exchange C), a report (exchange B) and an acknowledgement.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

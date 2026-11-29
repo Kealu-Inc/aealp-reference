@@ -46,6 +46,7 @@ impl Exchange {
     /// The letter of the exchange, upper case: `A`, `B` or `C`, and `ACK` for the acknowledgement.
     /// It is the key under which `checks/site-items.json` and `checks/chosen-items.json` keep the
     /// items of the exchange.
+    #[must_use]
     pub fn letter(self) -> &'static str {
         match self {
             Exchange::A => "A",
@@ -56,6 +57,7 @@ impl Exchange {
     }
 
     /// Parses `a`, `b`, `c` or `ack`, in either case.
+    #[must_use]
     pub fn parse(text: &str) -> Option<Exchange> {
         match text {
             "a" | "A" => Some(Exchange::A),
@@ -67,6 +69,7 @@ impl Exchange {
     }
 
     /// The file name of the schema under `schemas/`.
+    #[must_use]
     pub fn schema_file(self) -> &'static str {
         match self {
             Exchange::A => "exchange-a-task.schema.json",
@@ -77,6 +80,7 @@ impl Exchange {
     }
 
     /// The directory name under `examples/`.
+    #[must_use]
     pub fn example_dir(self) -> &'static str {
         match self {
             Exchange::A => "exchange-a",
@@ -86,12 +90,26 @@ impl Exchange {
         }
     }
 
-    fn index(self) -> usize {
+    /// The entry of `items` that belongs to this kind of record. `items` holds one entry for each
+    /// kind, in the order of [`Exchange::ALL`].
+    fn pick<T>(self, items: &[T; 4]) -> &T {
+        let [a, b, c, ack] = items;
         match self {
-            Exchange::A => 0,
-            Exchange::B => 1,
-            Exchange::C => 2,
-            Exchange::Ack => 3,
+            Exchange::A => a,
+            Exchange::B => b,
+            Exchange::C => c,
+            Exchange::Ack => ack,
+        }
+    }
+
+    /// The entry of `items` that belongs to this kind of record, to change.
+    fn pick_mut<T>(self, items: &mut [T; 4]) -> &mut T {
+        let [a, b, c, ack] = items;
+        match self {
+            Exchange::A => a,
+            Exchange::B => b,
+            Exchange::C => c,
+            Exchange::Ack => ack,
         }
     }
 }
@@ -128,6 +146,7 @@ pub struct Violation {
 impl Violation {
     /// The line that names the item by its JSON pointer, as D2 prints it in its own lines. The
     /// `aealp-check` binary prints [`Violation::item_line`] instead.
+    #[must_use]
     pub fn refusal_line(&self) -> String {
         let at = if self.pointer.is_empty() {
             "(record)"
@@ -145,6 +164,7 @@ impl Violation {
     /// The line the `aealp-check` binary prints for this violation of a record of `exchange`: the
     /// item is named as `names` names it, and a value that is present and wrong is
     /// `refused: invalid <item>: <reason>`.
+    #[must_use]
     pub fn item_line(&self, exchange: Exchange, names: &Names) -> String {
         let item = names.item(exchange, &self.pointer);
         match self.kind {
@@ -169,6 +189,14 @@ pub struct Checker {
 
 impl Checker {
     /// Compiles the four schemas from their JSON text, in the order A, B, C, acknowledgement.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason, as text, when a schema is not valid JSON (`exchange A schema is not
+    /// valid JSON: ...`, and alike for B, C and the acknowledgement, checked in that order), when
+    /// the exchange A schema has no `$id` string, when the registry that lets exchange C refer to
+    /// exchange A cannot take or prepare the exchange A schema, or when a schema does not compile
+    /// (`<schema> does not compile: ...`, checked in the order A, B, C, acknowledgement).
     pub fn from_sources(a: &str, b: &str, c: &str, ack: &str) -> Result<Checker, String> {
         let a_doc = parse(a, "exchange A schema")?;
         let b_doc = parse(b, "exchange B schema")?;
@@ -204,6 +232,12 @@ impl Checker {
     }
 
     /// Reads the four schema files from `dir` and compiles them.
+    ///
+    /// # Errors
+    ///
+    /// Returns `cannot read <path>: <reason>` for the first of the four schema files, in the order
+    /// A, B, C, acknowledgement, that cannot be read, and otherwise the errors of
+    /// [`Checker::from_sources`] for the text that was read.
     pub fn from_dir(dir: &Path) -> Result<Checker, String> {
         Checker::from_sources(
             &read_schema(dir, Exchange::A.schema_file())?,
@@ -214,6 +248,12 @@ impl Checker {
     }
 
     /// The schemas embedded at build time from `schemas/`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`Checker::from_sources`] for the embedded text, which is the same on
+    /// every call: the schemas are compiled once. It is returned only by a build whose embedded
+    /// schemas are not valid.
     pub fn embedded() -> Result<&'static Checker, String> {
         static EMBEDDED: OnceLock<Result<Checker, String>> = OnceLock::new();
         EMBEDDED
@@ -222,14 +262,21 @@ impl Checker {
             .map_err(Clone::clone)
     }
 
-    /// Validates a record of `exchange`. On refusal, returns every violation, one per item,
-    /// ordered by pointer. A member that is missing from an object that is itself reported missing
-    /// is not returned. The rule compares pointers and does not read the schema; `docs/checker.md`
-    /// says what that means for a schema with alternative required members.
+    /// Validates a record of `exchange`.
+    ///
+    /// # Errors
+    ///
+    /// Returns every violation, one per item and ordered by pointer, when the record is refused: it
+    /// does not satisfy the schema of `exchange`. A member that is missing from an object that is
+    /// itself reported missing is not returned. The rule compares pointers and does not read the
+    /// schema; `docs/checker.md` says what that means for a schema with alternative required
+    /// members.
     pub fn validate(&self, exchange: Exchange, instance: &Value) -> Result<(), Vec<Violation>> {
-        let validator = &self.validators[exchange.index()];
-        let mut violations: Vec<Violation> =
-            validator.iter_errors(instance).map(violation).collect();
+        let validator = exchange.pick(&self.validators);
+        let mut violations: Vec<Violation> = validator
+            .iter_errors(instance)
+            .map(|error| violation(&error))
+            .collect();
         if violations.is_empty() {
             return Ok(());
         }
@@ -266,7 +313,12 @@ impl Checker {
 
 /// Validates a record of `exchange` against the schemas embedded from `schemas/`.
 ///
-/// On refusal, the violations name the missing or wrong items by JSON pointer.
+/// # Errors
+///
+/// Returns the violations, which name the missing or wrong items by JSON pointer, when the record
+/// is refused, as [`Checker::validate`] does. When the embedded schemas do not compile, no record
+/// can be judged, and the result is the one violation of kind [`ViolationKind::Schema`], with an
+/// empty pointer and the compile error as its message.
 pub fn validate(exchange: Exchange, instance: &Value) -> Result<(), Vec<Violation>> {
     match Checker::embedded() {
         Ok(checker) => checker.validate(exchange, instance),
@@ -301,7 +353,7 @@ fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
 }
 
-fn violation(error: ValidationError<'_>) -> Violation {
+fn violation(error: &ValidationError<'_>) -> Violation {
     let at = error.instance_path().to_string();
     let message = error.to_string();
     let (pointer, kind) = match error.kind() {
@@ -317,7 +369,7 @@ fn violation(error: ValidationError<'_>) -> Violation {
         }
         _ => (at, ViolationKind::Invalid),
     };
-    let reason = reason(&error, kind).unwrap_or_else(|| message.clone());
+    let reason = reason(error, kind).unwrap_or_else(|| message.clone());
     Violation {
         pointer,
         kind,

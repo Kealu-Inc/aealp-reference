@@ -1,4 +1,10 @@
 //! Unit tests for `validate`, on the examples under `examples/` and on records changed in memory.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
 
 use aealp_check::{validate, Checker, Exchange, ViolationKind};
 use serde_json::{json, Value};
