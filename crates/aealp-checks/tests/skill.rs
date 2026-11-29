@@ -4,6 +4,13 @@
 //! copies the bytes of the skill and loads nothing, so these tests are all that holds the shape of
 //! the file and what it says of the checker.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -87,11 +94,12 @@ fn section<'a>(text: &'a str, heading: &str) -> &'a str {
     let start = text
         .find(&format!("\n{heading}\n"))
         .unwrap_or_else(|| panic!("no heading {heading:?}"))
-        + 1;
-    let rest = &text[start + heading.len()..];
+        .saturating_add(1);
+    let body = start.saturating_add(heading.len());
+    let rest = &text[body..];
     let end = rest
         .find("\n## ")
-        .map_or(text.len(), |at| start + heading.len() + at);
+        .map_or(text.len(), |at| body.saturating_add(at));
     &text[start..end]
 }
 

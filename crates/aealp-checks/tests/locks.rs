@@ -84,7 +84,15 @@
 //! tests hold what the reader does today with the texts it reads wrongly and with the parts it does
 //! not report, so that a change of the reader fails one of them and the text above changes with it.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -256,7 +264,7 @@ fn code_of(line: &str) -> &str {
             in_string = true;
         } else if c == '/' {
             if slash {
-                return &line[..index - 1];
+                return &line[..index.saturating_sub(1)];
             }
             slash = true;
             continue;
@@ -1028,8 +1036,11 @@ fn each_word_of_starts_command_alone_in_a_part_is_a_start() {
             );
         }
         let found = added_to(&base, |sources| {
-            source_mut(sources, "launcher_d4.rs")
-                .push_str(&format!("\nfn fixture_start() {{\n    {code}\n}}\n"));
+            write!(
+                source_mut(sources, "launcher_d4.rs"),
+                "\nfn fixture_start() {{\n    {code}\n}}\n"
+            )
+            .unwrap();
         });
         assert_eq!(
             found,

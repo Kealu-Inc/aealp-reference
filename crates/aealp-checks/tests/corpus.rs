@@ -7,6 +7,14 @@
 //! `checks/chosen-items.json` marks as required, which D2 reads: the site items and those
 //! fields are together every item that a schema requires.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::collections::BTreeSet;
 use std::fs;
 

@@ -1,5 +1,13 @@
 //! D2 on the real repository and on scratch copies of it that are broken in one way each.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
@@ -1364,7 +1372,7 @@ fn add_definition(dir: &Path, name: &str, definition: Value) {
 
 /// Adds the definition `required_description`, which requires the `description` of
 /// `delegated_scope`. `extra` holds more keywords of the definition.
-fn add_definition_that_requires_description(dir: &Path, extra: Value) {
+fn add_definition_that_requires_description(dir: &Path, extra: &Value) {
     let mut definition = json!({"required": ["description"]});
     for (key, value) in extra.as_object().unwrap() {
         definition[key] = value.clone();
@@ -1389,7 +1397,7 @@ fn a_required_reached_through_a_ref_below_a_keyword_that_is_not_followed_is_unme
     ];
     for (keyword, value) in cases {
         let dir = scratch();
-        add_definition_that_requires_description(dir.path(), json!({}));
+        add_definition_that_requires_description(dir.path(), &json!({}));
         set_delegated_scope_keyword(dir.path(), keyword, value);
         let report = run(dir.path());
         let out = text(&report);
@@ -1409,7 +1417,7 @@ fn a_dynamic_ref_is_unmeasured_whatever_its_target_holds() {
     let dir = scratch();
     add_definition_that_requires_description(
         dir.path(),
-        json!({"$dynamicAnchor": "required_description"}),
+        &json!({"$dynamicAnchor": "required_description"}),
     );
     set_delegated_scope_keyword(dir.path(), "$dynamicRef", json!("#required_description"));
     let report = run(dir.path());
@@ -1441,7 +1449,7 @@ fn a_dynamic_ref_below_a_keyword_that_is_not_followed_is_unmeasured() {
     let dir = scratch();
     add_definition_that_requires_description(
         dir.path(),
-        json!({"$dynamicAnchor": "required_description"}),
+        &json!({"$dynamicAnchor": "required_description"}),
     );
     set_delegated_scope_keyword(
         dir.path(),
@@ -1481,7 +1489,7 @@ fn a_ref_below_a_keyword_that_is_not_followed_to_a_target_without_a_required_is_
 #[test]
 fn alternatives_of_anyof_and_the_condition_of_if_stay_so_through_a_ref() {
     let dir = scratch();
-    add_definition_that_requires_description(dir.path(), json!({}));
+    add_definition_that_requires_description(dir.path(), &json!({}));
     set_delegated_scope_keyword(
         dir.path(),
         "anyOf",
@@ -1495,7 +1503,7 @@ fn alternatives_of_anyof_and_the_condition_of_if_stay_so_through_a_ref() {
 #[test]
 fn a_ref_in_then_is_followed_where_the_one_below_other_keywords_is_not() {
     let dir = scratch();
-    add_definition_that_requires_description(dir.path(), json!({}));
+    add_definition_that_requires_description(dir.path(), &json!({}));
     set_delegated_scope_keyword(dir.path(), "then", to_required_description());
     let report = run(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));
@@ -1728,7 +1736,9 @@ fn count_ids(value: &Value) -> usize {
     match value {
         Value::Object(map) => map
             .iter()
-            .map(|(key, entry)| usize::from(key == "$id" && entry.is_string()) + count_ids(entry))
+            .map(|(key, entry)| {
+                usize::from(key == "$id" && entry.is_string()).saturating_add(count_ids(entry))
+            })
             .sum(),
         Value::Array(list) => list.iter().map(count_ids).sum(),
         _ => 0,
@@ -2118,7 +2128,7 @@ fn an_entry_of_refused_that_is_not_an_example_or_an_expect_file_fails() {
         (
             "link.expect.json",
             Box::new(|dir| {
-                symlink("missing-task-id.expect.json", dir.join("link.expect.json")).unwrap()
+                symlink("missing-task-id.expect.json", dir.join("link.expect.json")).unwrap();
             }),
         ),
         (

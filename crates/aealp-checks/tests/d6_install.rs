@@ -6,6 +6,13 @@
 //! a shell script that installs the skill the way the installer does, with the one fault that
 //! `STUB_FAULT` names. A fault must fail the step that measures it, and no other.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -17,9 +24,7 @@ use common::repo;
 const D6: &str = env!("CARGO_BIN_EXE_d6-install");
 
 fn target_dir() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target"))
+    std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| repo().join("target"), PathBuf::from)
 }
 
 /// The stand-in for `install.sh`.

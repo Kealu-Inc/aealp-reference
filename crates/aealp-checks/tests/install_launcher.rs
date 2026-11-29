@@ -3,11 +3,17 @@
 //! wherever it is started, refuses a symbolic link to itself, and passes arguments and the exit
 //! status through. The installer itself is tested in `crates/aealp-install/tests`.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 /// Each run of the launcher starts `cargo run`, and two of them at once can end one another: cargo
 /// links the binary again at the start of a run, and a system that checks the signature of a binary
@@ -21,7 +27,7 @@ trait OneAtATime {
 
 impl OneAtATime for Command {
     fn serial_output(&mut self) -> std::io::Result<Output> {
-        let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         self.output()
     }
 }
@@ -31,9 +37,7 @@ fn repo() -> PathBuf {
 }
 
 fn target_dir() -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo().join("target"))
+    std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| repo().join("target"), PathBuf::from)
 }
 
 fn launcher() -> PathBuf {

@@ -6,7 +6,15 @@
 //! the test that runs `cargo test` for the second crate, and the test of the module, which builds
 //! the checker. The lock orders those two tests, and it belongs to this test file alone.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::process::Command;
 
@@ -121,13 +129,13 @@ fn locked_versions(lock: &str) -> BTreeMap<String, BTreeSet<String>> {
 /// hold. A package with two versions in `root` may have either of them, or both, in `second`.
 fn shared_and_differing(root: &str, second: &str) -> (usize, Vec<String>) {
     let (root, second) = (locked_versions(root), locked_versions(second));
-    let mut shared = 0;
+    let mut shared = 0_usize;
     let mut differ = Vec::new();
     for (name, versions) in &second {
         let Some(held) = root.get(name) else {
             continue;
         };
-        shared += 1;
+        shared = shared.saturating_add(1);
         let other: Vec<&String> = versions.difference(held).collect();
         if !other.is_empty() {
             differ.push(format!(
@@ -144,10 +152,14 @@ fn shared_and_differing_counts_the_packages_that_both_locks_hold_and_lists_the_v
     let lock = |packages: &[(&str, &str)]| {
         packages
             .iter()
-            .map(|(name, version)| {
-                format!("[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n\n")
+            .fold(String::new(), |mut out, (name, version)| {
+                write!(
+                    out,
+                    "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n\n"
+                )
+                .unwrap();
+                out
             })
-            .collect::<String>()
     };
     let root = lock(&[
         ("a", "1.0.0"),

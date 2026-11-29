@@ -2,6 +2,13 @@
 //! program `pins` checks, `checks/constraint-pins.json`, is true, and it stops being true when a
 //! case is removed, a class is added or a class is listed wrongly.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::process::Command;
@@ -309,7 +316,7 @@ fn survives_d2_is_what_a_run_of_d2_on_the_changed_schema_says() {
         let report = d2_without_the_keyword_of_a(pointer);
         assert_eq!(
             report.exit_code,
-            if survives { 0 } else { 1 },
+            u8::from(!survives),
             "{id}: {:?}",
             report.lines
         );

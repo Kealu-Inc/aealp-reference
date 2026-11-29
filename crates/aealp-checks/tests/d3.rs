@@ -1,6 +1,14 @@
 //! D3 on the real repository and on scratch copies of it that are broken in one way each, and
 //! with stand-ins for the command line checker that print what a broken checker would.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -32,13 +40,13 @@ static CHECKER: RwLock<()> = RwLock::new(());
 fn checker_in_use() -> RwLockReadGuard<'static, ()> {
     CHECKER
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn checker_being_built() -> RwLockWriteGuard<'static, ()> {
     CHECKER
         .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A scratch copy of `schemas/` and `examples/`: what D3 reads.
@@ -90,7 +98,10 @@ fn count_cases(dir: &Path) -> usize {
     fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".json") && !name.ends_with(".expect.json"))
+        .filter(|name| {
+            Path::new(name).extension().is_some_and(|ext| ext == "json")
+                && !name.ends_with(".expect.json")
+        })
         .count()
 }
 
@@ -105,9 +116,9 @@ fn counts(exchange: &str) -> (usize, usize) {
         let path = entry.unwrap().path();
         if path.to_string_lossy().ends_with(".expect.json") {
             if read_json(&path)["verdict"] == "accepted" {
-                accepted += 1;
+                accepted = accepted.saturating_add(1);
             } else {
-                refused += 1;
+                refused = refused.saturating_add(1);
             }
         }
     }
@@ -119,7 +130,7 @@ fn counts(exchange: &str) -> (usize, usize) {
 fn every_case() -> usize {
     let (ta, tr) = counts("exchange-a");
     let (ha, hr) = counts("exchange-c");
-    ta + tr + ha + hr
+    [ta, tr, ha, hr].into_iter().sum()
 }
 
 fn pass_line() -> String {
@@ -127,8 +138,8 @@ fn pass_line() -> String {
     let (ha, hr) = counts("exchange-c");
     format!(
         "D3 passes: tasks {} cases ({ta} accepted, {tr} refused), handoffs {} cases ({ha} accepted, {hr} refused), every required item of A and C has a refusal case, 0 mismatches",
-        ta + tr,
-        ha + hr
+        ta.saturating_add(tr),
+        ha.saturating_add(hr)
     )
 }
 
@@ -299,7 +310,7 @@ fn refused_dir(dir: &Path, exchange: &str) -> PathBuf {
 
 /// Replaces the refusal pair `stem` of `exchange` with the case file of `copy_of`, and an expect
 /// file that is `expect` laid over the expect file of `stem`.
-fn forge_case(dir: &Path, exchange: &str, stem: &str, copy_of: &str, expect: Value) {
+fn forge_case(dir: &Path, exchange: &str, stem: &str, copy_of: &str, expect: &Value) {
     let refused = refused_dir(dir, exchange);
     fs::copy(
         refused.join(format!("{copy_of}.json")),
@@ -323,7 +334,7 @@ fn a_copy_of_another_refusal_case_with_an_expect_file_that_claims_another_item_f
         "exchange-a",
         "missing-task-id",
         "missing-record-id",
-        json!({"item": "A1 record ID"}),
+        &json!({"item": "A1 record ID"}),
     );
     let expect =
         read_json(&refused_dir(dir.path(), "exchange-a").join("missing-task-id.expect.json"));
@@ -355,7 +366,7 @@ fn the_forged_fixture_fails_for_a_handoff_too() {
         "exchange-c",
         "missing-requirements-0-origin-policy-id",
         "missing-requirements-0-origin",
-        json!({"item": "C origin of an inherited requirement"}),
+        &json!({"item": "C origin of an inherited requirement"}),
     );
     let report = run_real(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));
@@ -402,7 +413,7 @@ fn an_emptying_case_is_held_to_its_base_as_a_removing_case_is() {
         "exchange-a",
         "empty-requirements",
         "empty-intended-outcome",
-        json!({"item": "A2 intended outcome"}),
+        &json!({"item": "A2 intended outcome"}),
     );
     let report = run_real(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));
@@ -609,7 +620,9 @@ fn edited_copy(root: &Path, exchanges: &[&str], edit: &dyn Fn(&mut Value)) -> te
             for entry in fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
                 let name = path.to_string_lossy().into_owned();
-                if !name.ends_with(".json") || name.ends_with(".expect.json") {
+                if Path::new(&name).extension().is_none_or(|ext| ext != "json")
+                    || name.ends_with(".expect.json")
+                {
                     continue;
                 }
                 let mut record = read_json(&path);
@@ -909,7 +922,7 @@ fn a_copy_of_the_case_of_another_item_does_not_stand_in_for_a_later_entry() {
         "exchange-a",
         "missing-requirements-1-reference",
         "missing-requirements-1-scope",
-        json!({"item": "A6 individually identified requirements: task or artifact scope"}),
+        &json!({"item": "A6 individually identified requirements: task or artifact scope"}),
     );
     let report = run_real(dir.path());
     assert_eq!(report.exit_code, 1, "{}", text(&report));

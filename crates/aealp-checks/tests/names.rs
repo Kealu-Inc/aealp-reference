@@ -2,6 +2,14 @@
 //! names that the site lists are the labels of `checks/site-items.json`, and the expect files of
 //! the refused examples carry the names that the validator prints.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -57,19 +65,19 @@ fn walk(
         } else {
             doc.pointer(fragment).unwrap()
         };
-        walk(docs, target, node, prefix, depth + 1, out);
+        walk(docs, target, node, prefix, depth.saturating_add(1), out);
     }
     if let Some(properties) = node.get("properties").and_then(Value::as_object) {
         for (name, child) in properties {
             let at = format!("{prefix}/{name}");
             out.insert(at.clone());
-            walk(docs, id, child, &at, depth + 1, out);
+            walk(docs, id, child, &at, depth.saturating_add(1), out);
         }
     }
     if let Some(items) = node.get("items") {
         let at = format!("{prefix}/0");
         out.insert(at.clone());
-        walk(docs, id, items, &at, depth + 1, out);
+        walk(docs, id, items, &at, depth.saturating_add(1), out);
     }
     for part in node
         .get("allOf")
@@ -77,7 +85,7 @@ fn walk(
         .into_iter()
         .flatten()
     {
-        walk(docs, id, part, prefix, depth + 1, out);
+        walk(docs, id, part, prefix, depth.saturating_add(1), out);
     }
 }
 
