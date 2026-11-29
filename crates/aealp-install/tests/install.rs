@@ -6,8 +6,11 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    clippy::arithmetic_side_effects,
     reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    reason = "the two sums add a fixed 1,000,000,000 seconds to the Unix epoch, a time that cannot overflow"
 )]
 
 use std::collections::BTreeMap;

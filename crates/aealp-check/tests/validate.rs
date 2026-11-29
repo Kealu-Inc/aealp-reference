@@ -2,8 +2,11 @@
 #![allow(
     clippy::expect_used,
     clippy::panic,
-    clippy::arithmetic_side_effects,
     reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    reason = "the one sum is the byte after a slash that `rfind` found in a pointer, so it is at most the length of the pointer"
 )]
 
 use aealp_check::{validate, Checker, Exchange, ViolationKind};
@@ -908,6 +911,59 @@ fn a_schema_that_is_not_valid_is_an_error_of_its_own() {
     assert!(broken
         .err()
         .is_some_and(|why| why.contains("acknowledgement schema is not valid JSON")));
+}
+
+/// The four schemas of the repository compiled together, with the schema of `exchange` changed by
+/// `change` first. The error of `Checker::from_sources` is the result.
+fn checker_with(exchange: Exchange, change: impl FnOnce(&mut Value)) -> Result<Checker, String> {
+    let mut docs = [Exchange::A, Exchange::B, Exchange::C, Exchange::Ack].map(|e| {
+        let text = std::fs::read_to_string(repo().join("schemas").join(e.schema_file()))
+            .expect("schema file");
+        serde_json::from_str::<Value>(&text).expect("schema is JSON")
+    });
+    let at = match exchange {
+        Exchange::A => 0,
+        Exchange::B => 1,
+        Exchange::C => 2,
+        Exchange::Ack => 3,
+    };
+    if let Some(doc) = docs.get_mut(at) {
+        change(doc);
+    }
+    let [a, b, c, ack] = docs.map(|doc| doc.to_string());
+    Checker::from_sources(&a, &b, &c, &ack)
+}
+
+#[test]
+fn the_schema_of_exchange_a_without_an_id_is_an_error_of_its_own() {
+    let why = checker_with(Exchange::A, |doc| {
+        doc.as_object_mut().unwrap().remove("$id");
+    })
+    .err();
+    assert_eq!(why.as_deref(), Some("exchange A schema has no $id"));
+}
+
+#[test]
+fn a_registry_that_cannot_take_the_schema_of_exchange_a_is_an_error_of_its_own() {
+    let why = checker_with(Exchange::A, |doc| doc["$id"] = json!("not a uri"))
+        .err()
+        .unwrap();
+    assert!(why.starts_with("exchange A schema: "), "{why}");
+    assert!(
+        !why.contains("has no $id") && !why.contains("does not compile"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_schema_that_does_not_compile_is_an_error_of_its_own() {
+    let why = checker_with(Exchange::B, |doc| doc["type"] = json!(5))
+        .err()
+        .unwrap();
+    assert!(
+        why.starts_with("exchange B schema does not compile: "),
+        "{why}"
+    );
 }
 
 // An acknowledgement.
