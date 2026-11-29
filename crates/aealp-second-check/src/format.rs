@@ -125,12 +125,13 @@ fn parse_offset(bytes: &[u8]) -> Option<i32> {
     }
 }
 
-/// Reads `count` ASCII digits that start at `start` as a number.
+/// Reads `count` ASCII digits that start at `start` as a number. Each call asks for two or four digits, so the
+/// saturating forms of the arithmetic never reach their bounds.
 fn number(bytes: &[u8], start: usize, count: usize) -> Option<u32> {
-    let digits = bytes.get(start..start.checked_add(count)?)?;
+    let digits = bytes.get(start..start.saturating_add(count))?;
     digits.iter().try_fold(0u32, |value, byte| {
         let digit = char::from(*byte).to_digit(10)?;
-        value.checked_mul(10)?.checked_add(digit)
+        Some(value.saturating_mul(10).saturating_add(digit))
     })
 }
 
