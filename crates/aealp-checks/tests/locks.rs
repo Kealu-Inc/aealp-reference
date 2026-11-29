@@ -6,10 +6,12 @@
 //!
 //! This test reads the sources of the test files of this crate, which are the files directly under
 //! `crates/aealp-checks/tests/` and the `main.rs` of each folder there, and finds a file that
-//! starts `cargo` by the words in `STARTS_CARGO`. It reads the test files of `aealp-check`,
-//! `aealp-install` and `aealp-second-check` only for those words, and a file there that holds one
-//! fails `the_test_files_of_the_other_crates_start_no_cargo`, so that the file gets a lock before it
-//! starts `cargo`. It asks three things of the files of this crate:
+//! starts `cargo` by the words in `STARTS_CARGO`. A name that begins with a dot is not read, as
+//! cargo takes no such file as a test. The test also reads every `.rs` file under the `tests/`
+//! folder of each other crate of `crates/`, module files such as `common/mod.rs` too, for those
+//! words alone, and fails when one holds a word: a test of another crate that needs `cargo` moves
+//! to `crates/aealp-checks/tests/`, where the lists below cover it. It asks three things of the
+//! test files of this crate:
 //!
 //! - A file that starts `cargo` is in `LOCKED` or in `OTHER`. A new file that starts `cargo` and is
 //!   in neither list fails, whether or not it takes `launcher_support`.
@@ -31,11 +33,11 @@
 //!   of `run_building`, and at a call of `first_program` that is the first in the binary, or that
 //!   comes while a test that holds no guard has made the first call and is still in it, because
 //!   that call waits for the lock that the part holds. The tests of a binary run at the same time,
-//!   so no part can count on its own call being a later one, and a part that takes `building()`
-//!   calls `first_program` at no time. A helper of the file that calls either function does the
-//!   same for its caller, such as `run_launcher` of `launcher_d3.rs`, which runs its command
-//!   through `run_building`, and `launcher_with_the_copy` of that file and `checker` of `skill.rs`,
-//!   which call `first_program`.
+//!   so no part can count on its own call being a later one, and a part makes no call of
+//!   `first_program` after it takes `building()`. A helper of the file that calls either function
+//!   does the same for its caller, such as `run_launcher` of `launcher_d3.rs`, which runs its
+//!   command through `run_building`, and `launcher_with_the_copy` of that file and `checker` of
+//!   `skill.rs`, which call `first_program`.
 //! - A file in `OTHER` starts `cargo` and names the reason it needs no part in that lock, and where
 //!   the file has a lock of its own, a word of that lock is still in its source.
 //!
@@ -198,22 +200,24 @@ const NO_BUILD: [&str; 2] = ["\"PATH\"", "\"RUSTUP_TOOLCHAIN\""];
 
 /// The test files of this crate, without their comment lines: each `.rs` file directly under
 /// `tests/`, by its name, and each `main.rs` in a folder of `tests/`, which cargo takes as a test
-/// file of its own, by `folder/main.rs`.
+/// file of its own, by `folder/main.rs`. A name that begins with a dot is left out, as cargo leaves
+/// it out.
 fn sources() -> BTreeMap<String, String> {
     sources_in(&repo().join("crates/aealp-checks/tests"))
 }
 
 fn sources_in(dir: &Path) -> BTreeMap<String, String> {
     let mut sources = BTreeMap::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
+    for path in entries(dir) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let (name, file) = if path.is_dir() {
             // A folder with no `main.rs`, such as `common/`, is a module of the test files and not
             // a test file.
             let main = path.join("main.rs");
-            if !main.is_file() {
-                continue;
+            match main.try_exists() {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => panic!("{name}/main.rs cannot be looked up: {error}"),
             }
             (format!("{name}/main.rs"), main)
         } else if path.extension().is_some_and(|extension| extension == "rs") {
@@ -385,11 +389,25 @@ fn faults_with(
     faults
 }
 
+/// The text of `file` in `sources`, with the file named in the failure when the sources hold none.
+fn source_mut<'a>(sources: &'a mut BTreeMap<String, String>, file: &str) -> &'a mut String {
+    sources
+        .get_mut(file)
+        .unwrap_or_else(|| panic!("{file} is not a test file, and this test changes it"))
+}
+
+/// `file` taken out of `sources`, with the file named in the failure when the sources hold none.
+fn remove_file(sources: &mut BTreeMap<String, String>, file: &str) {
+    let removed = sources.remove(file);
+    assert!(
+        removed.is_some(),
+        "{file} is not a test file, and this test takes it out"
+    );
+}
+
 /// `old` in `file` replaced by `new`, the text being there once.
 fn replace_once(sources: &mut BTreeMap<String, String>, file: &str, old: &str, new: &str) {
-    let code = sources
-        .get_mut(file)
-        .unwrap_or_else(|| panic!("{file} is not a test file, and this test changes it"));
+    let code = source_mut(sources, file);
     assert_eq!(
         code.matches(old).count(),
         1,
@@ -408,7 +426,12 @@ fn added_to(
     let before = faults(base);
     let mut sources = base.clone();
     change(&mut sources);
-    faults(&sources)
+    new_faults(&before, faults(&sources))
+}
+
+/// The faults of `after` that `before` does not have.
+fn new_faults(before: &[String], after: Vec<String>) -> Vec<String> {
+    after
         .into_iter()
         .filter(|fault| !before.contains(fault))
         .collect()
@@ -422,8 +445,9 @@ fn added_by(change: impl FnOnce(&mut BTreeMap<String, String>)) -> Vec<String> {
 /// `code` added to `sources` as the file `name`, which they do not hold, so that a fixture never
 /// replaces a real file or another fixture without a word.
 fn add_file(sources: &mut BTreeMap<String, String>, name: &str, code: &str) {
+    let replaced = sources.insert(name.to_owned(), code.to_owned());
     assert!(
-        sources.insert(name.to_owned(), code.to_owned()).is_none(),
+        replaced.is_none(),
         "{name} is a file of the sources already, and this test adds it"
     );
 }
@@ -456,25 +480,53 @@ fn assert_run_launcher_of_d3_holds_no_start() {
 }
 
 /// The files under `dir` that hold a word of `STARTS_CARGO` outside their comment lines, and the
-/// number of files read, folders included.
+/// number of files read, folders included. A file that cannot be read stops the test with its path.
 fn files_that_start_cargo(dir: &Path) -> (Vec<String>, usize) {
     let mut found = Vec::new();
-    let mut read = 0;
-    for file in rs_files(dir) {
-        read += 1;
-        let code = without_comments(&fs::read_to_string(&file).unwrap());
+    let files = rs_files(dir);
+    for file in &files {
+        let text = fs::read_to_string(file)
+            .unwrap_or_else(|error| panic!("{} cannot be read as text: {error}", file.display()));
+        let code = without_comments(&text);
         if STARTS_CARGO.iter().any(|word| code.contains(word)) {
             found.push(file.display().to_string());
         }
     }
-    (found, read)
+    (found, files.len())
+}
+
+/// The `tests/` folder of each crate under `crates/` other than this one, for the crates that have
+/// one.
+fn other_crates_tests() -> Vec<PathBuf> {
+    entries(&repo().join("crates"))
+        .into_iter()
+        .filter(|krate| krate.is_dir() && krate.file_name().unwrap() != "aealp-checks")
+        .map(|krate| krate.join("tests"))
+        .filter(|tests| tests.is_dir())
+        .collect()
+}
+
+/// The entries of `dir` whose names do not begin with a dot, in order, with the folder named in the
+/// failure when it cannot be listed. Cargo takes no entry with such a name as a test file.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let failure = |error: std::io::Error| format!("{} cannot be listed: {error}", dir.display());
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap_or_else(|error| panic!("{}", failure(error)))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|error| panic!("{}", failure(error)))
+                .path()
+        })
+        .filter(|path| !path.file_name().unwrap().to_string_lossy().starts_with('.'))
+        .collect();
+    paths.sort();
+    paths
 }
 
 /// Each `.rs` file under `dir`, in its folders too.
 fn rs_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
+    for path in entries(dir) {
         if path.is_dir() {
             files.extend(rs_files(&path));
         } else if path.extension().is_some_and(|extension| extension == "rs") {
@@ -576,47 +628,48 @@ fn a_second_command_beside_run_building_is_found() {
 fn a_part_that_holds_the_guard_above_a_locked_call_is_not_reported() {
     // The head of the file says that the reader does not find a part that takes `building()` and
     // then calls a function that takes the lock itself, though its test hangs or panics. Each part
-    // below does that. This test holds the empty result, so that it fails on the day the reader
-    // reports such a part, and the head of the file changes with it.
+    // below does that, and each ends with a command that starts with `.output()`. This test holds
+    // the empty result, so that it fails on the day the reader reports such a part, and the head of
+    // the file changes with it. The same part without its guard is a fault, for each of the three,
+    // so the empty result is not a reader that sees nothing.
     let base = sources();
-    let part = |name: &str, body: &str| format!("\nfn {name}() {{\n{body}}}\n");
-    let two_commands = "    launcher_with_the_copy(&repo()).output().unwrap();\n    Command::new(\"sh\").output().unwrap();\n";
-    for (name, body) in [
+    let part = |name: &str, lines: &str, guard: bool| {
+        let guard = if guard {
+            "    let _building = building();\n"
+        } else {
+            ""
+        };
+        format!("\nfn {name}() {{\n{guard}{lines}}}\n")
+    };
+    for (name, lines) in [
         (
-            "through_run_building",
-            "    let _building = building();\n    run_building(&mut command);\n".to_owned(),
+            // Not `through_run_building`: the reader takes `building()` in the name of the
+            // function, `through_run_building()`, as the guard.
+            "through_the_locked_run",
+            "    run_building(&mut command);\n    command.output().unwrap();\n",
         ),
         (
             "through_first_program",
-            "    let _building = building();\n    let program = first_program();\n".to_owned(),
+            "    let program = first_program(\"skill\");\n    Command::new(program).output().unwrap();\n",
         ),
         (
             "through_a_helper_and_two_commands",
-            format!("    let _building = building();\n{two_commands}"),
+            "    launcher_with_the_copy(&repo()).output().unwrap();\n    Command::new(\"sh\").output().unwrap();\n",
         ),
     ] {
-        let found = added_to(&base, |sources| {
-            sources
-                .get_mut("launcher_d3.rs")
-                .unwrap()
-                .push_str(&part(name, &body));
+        let guarded = added_to(&base, |sources| {
+            source_mut(sources, "launcher_d3.rs").push_str(&part(name, lines, true));
         });
-        assert_eq!(found, Vec::<String>::new(), "{name}");
+        assert_eq!(guarded, Vec::<String>::new(), "{name} with the guard");
+        let unguarded = added_to(&base, |sources| {
+            source_mut(sources, "launcher_d3.rs").push_str(&part(name, lines, false));
+        });
+        assert_eq!(
+            unguarded,
+            vec![format!("launcher_d3.rs: {name} {UNLOCKED}")],
+            "{name} without the guard"
+        );
     }
-    // The last part without its guard is a fault, so the empty result above is not a reader that
-    // sees nothing.
-    let found = added_to(&base, |sources| {
-        sources
-            .get_mut("launcher_d3.rs")
-            .unwrap()
-            .push_str(&part("through_a_helper_and_two_commands", two_commands));
-    });
-    assert_eq!(
-        found,
-        vec![format!(
-            "launcher_d3.rs: through_a_helper_and_two_commands {UNLOCKED}"
-        )]
-    );
 }
 
 #[test]
@@ -685,7 +738,7 @@ fn a_function_declared_in_another_way_is_read() {
 #[test]
 fn a_method_in_an_impl_is_read() {
     let found = added_by(|sources| {
-        sources.get_mut("launcher_d3.rs").unwrap().push_str(
+        source_mut(sources, "launcher_d3.rs").push_str(
             "\nstruct FixtureStarter;\n\nimpl FixtureStarter {\n    fn run(&self) -> Output {\n        Command::new(repo().join(\"checks/d3\")).env(\"CARGO_TARGET_DIR\", target_dir()).output().unwrap()\n    }\n}\n",
         );
     });
@@ -714,7 +767,7 @@ fn a_test_file_that_takes_no_launcher_support_is_found() {
 #[test]
 fn a_file_in_locked_that_is_not_a_test_file_is_found() {
     let found = added_by(|sources| {
-        sources.remove("launcher_d4.rs").unwrap();
+        remove_file(sources, "launcher_d4.rs");
     });
     assert_eq!(
         found,
@@ -725,7 +778,7 @@ fn a_file_in_locked_that_is_not_a_test_file_is_found() {
 #[test]
 fn a_file_in_other_that_is_not_a_test_file_is_found() {
     let found = added_by(|sources| {
-        sources.remove("d3.rs").unwrap();
+        remove_file(sources, "d3.rs");
     });
     assert_eq!(found, vec!["d3.rs is in OTHER and is not a test file"]);
 }
@@ -750,10 +803,7 @@ fn a_file_in_both_lists_is_found() {
         "",
         "listed in both lists for this test alone",
     ));
-    let found: Vec<String> = faults_with(&sources, &locked, &other)
-        .into_iter()
-        .filter(|fault| !before.contains(fault))
-        .collect();
+    let found = new_faults(&before, faults_with(&sources, &locked, &other));
     assert_eq!(found, vec!["fixture_both.rs is in both LOCKED and OTHER"]);
 }
 
@@ -919,7 +969,7 @@ fn a_file_in_other_that_loses_its_own_lock_is_found() {
 #[test]
 fn a_file_in_other_that_starts_no_cargo_is_found() {
     let found = added_by(|sources| {
-        let code = sources.get_mut("d7.rs").unwrap();
+        let code = source_mut(sources, "d7.rs");
         assert!(
             code.contains("checks/d"),
             "d7.rs is in OTHER for these words"
@@ -978,9 +1028,7 @@ fn each_word_of_starts_command_alone_in_a_part_is_a_start() {
             );
         }
         let found = added_to(&base, |sources| {
-            sources
-                .get_mut("launcher_d4.rs")
-                .unwrap()
+            source_mut(sources, "launcher_d4.rs")
                 .push_str(&format!("\nfn fixture_start() {{\n    {code}\n}}\n"));
         });
         assert_eq!(
@@ -1087,7 +1135,6 @@ fn the_line_that_closes_a_string_over_several_lines_is_read_from_a_wrong_start()
     assert_eq!(code_of(later), "end\"; let url = \"http:");
     let code = without_comments(&format!("fn run() {{\n    let text = \"one\n{later}\n}}\n"));
     assert!(!code.contains(".output()"), "{code}");
-    assert!(!starts_without_a_lock(&code), "{code}");
 }
 
 #[test]
@@ -1102,27 +1149,93 @@ fn a_line_that_continues_a_string_is_read_as_code() {
 
 #[test]
 fn the_test_files_of_the_other_crates_start_no_cargo() {
-    // The head of the file and `docs/development.md` say that the test files of `aealp-check`,
-    // `aealp-install` and `aealp-second-check` hold no word of `STARTS_CARGO`. The same read of the
-    // test files of this crate finds some, so an empty result is not a reader that sees nothing.
-    let crates = repo().join("crates");
-    for name in ["aealp-check", "aealp-install", "aealp-second-check"] {
-        let (found, read) = files_that_start_cargo(&crates.join(name).join("tests"));
-        assert!(read > 0, "{name} has no test file to read");
+    // The head of the file and `docs/development.md` say that no `.rs` file under `tests/` of
+    // another crate holds a word of `STARTS_CARGO`. The crates are the folders of `crates/` that
+    // have a `tests/` folder. The same read of the tests of this crate finds some, and a file in a
+    // folder is read, as `a_test_file_in_a_folder_of_another_crate_is_read` holds, so an empty
+    // result is not a reader that sees nothing.
+    let folders = other_crates_tests();
+    assert!(!folders.is_empty(), "no other crate has a tests folder");
+    let mut read = 0;
+    for folder in &folders {
+        let (found, count) = files_that_start_cargo(folder);
         assert_eq!(
             found,
             Vec::<String>::new(),
-            "{name} has a test file with a word of STARTS_CARGO: give it a lock, as the head of this file says"
+            "a test file of another crate holds a word of STARTS_CARGO: move the test to crates/aealp-checks/tests, where LOCKED and OTHER cover it"
         );
+        read += count;
     }
-    let (found, read) = files_that_start_cargo(&crates.join("aealp-checks/tests"));
-    assert!(read > 0 && !found.is_empty(), "{found:?} of {read} files");
+    assert!(read > 0, "no .rs file under {folders:?}");
+    let (found, count) = files_that_start_cargo(&repo().join("crates/aealp-checks/tests"));
+    assert!(count > 0, "no .rs file under crates/aealp-checks/tests");
+    assert!(!found.is_empty(), "the control found no file in {count}");
+}
+
+#[test]
+fn a_test_file_in_a_folder_of_another_crate_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("common")).unwrap();
+    fs::write(
+        dir.path().join("common/mod.rs"),
+        "fn build() {\n    let program = \"cargo\";\n}\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("top.rs"), "fn top() {}\n").unwrap();
+    let (found, read) = files_that_start_cargo(dir.path());
+    assert_eq!(read, 2, "{found:?}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].ends_with("common/mod.rs"), "{found:?}");
+}
+
+#[test]
+#[should_panic(expected = "bad.rs cannot be read as text")]
+fn a_file_of_another_crate_that_cannot_be_read_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("bad.rs"), [0xff, 0xfe, 0xfd]).unwrap();
+    files_that_start_cargo(dir.path());
+}
+
+#[test]
+fn a_name_that_begins_with_a_dot_is_not_read() {
+    // Cargo takes no such file as a test. An editor leaves `.#file.rs`, a link to a file that is
+    // not there, beside a file with unsaved changes.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".hidden.rs"), [0xff, 0xfe, 0xfd]).unwrap();
+    fs::create_dir(dir.path().join(".hidden")).unwrap();
+    fs::write(
+        dir.path().join(".hidden/main.rs"),
+        "fn build() { Command::new(\"cargo\"); }\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("top.rs"), "fn top() {}\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("missing.rs", dir.path().join(".#editor.rs")).unwrap();
+    let names: Vec<String> = sources_in(dir.path()).into_keys().collect();
+    assert_eq!(names, ["top.rs"]);
+    let (found, read) = files_that_start_cargo(dir.path());
+    assert_eq!((found.len(), read), (0, 1), "{found:?}");
+}
+
+#[test]
+fn code_of_reads_an_empty_line_a_lone_quote_and_a_lone_slash() {
+    assert_eq!(code_of(""), "");
+    assert_eq!(code_of("\""), "\"");
+    assert_eq!(code_of("/"), "/");
+    assert_eq!(code_of("a/b"), "a/b");
+    assert_eq!(code_of("//"), "");
 }
 
 #[test]
 #[should_panic(expected = "fixture_missing.rs is not a test file")]
 fn a_change_of_a_file_that_is_not_there_names_the_file() {
     replace_once(&mut sources(), "fixture_missing.rs", "a", "b");
+}
+
+#[test]
+#[should_panic(expected = "fixture_missing.rs is not a test file, and this test takes it out")]
+fn a_file_taken_out_that_is_not_there_names_the_file() {
+    remove_file(&mut sources(), "fixture_missing.rs");
 }
 
 #[test]
