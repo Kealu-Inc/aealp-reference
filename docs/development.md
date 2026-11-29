@@ -1,6 +1,6 @@
 # Development
 
-This document covers how to build and test the workspace, which Rust version it needs and what the tests do.
+This document covers how to build and test the workspace, the lint table, which Rust version it needs and what the tests do.
 
 For what the programs under `checks/` do, including D7, see [checks.md](checks.md), and for D6 see [trials.md](trials.md). For the checker, see [checker.md](checker.md). For the installer, see [installer.md](installer.md). The overview is in [README.md](../README.md).
 
@@ -42,6 +42,14 @@ cargo build --locked --manifest-path crates/aealp-second-check/Cargo.toml
 cargo clippy --all-targets --manifest-path crates/aealp-second-check/Cargo.toml -- -D warnings
 cargo fmt --check --manifest-path crates/aealp-second-check/Cargo.toml
 ```
+
+## The lint table
+
+The lint levels of the workspace are one table in the root `Cargo.toml`, under `[workspace.lints.rust]` and `[workspace.lints.clippy]`. It forbids `unsafe_code`, turns on the `pedantic` group of clippy as warnings, and warns on `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and `arithmetic_side_effects`. The command `cargo clippy --workspace --all-targets -- -D warnings` in the section above makes each of those warnings an error.
+
+`crates/aealp-check`, `crates/aealp-checks` and `crates/aealp-install` take the table with `[lints]` and `workspace = true` in their manifests, and a new crate of the workspace adds the same two lines. The second crate is outside the workspace and cannot take the table, so its manifest holds a copy under `[lints.rust]` and `[lints.clippy]`. `crates/aealp-checks/tests/lint_table.rs` fails when a crate of the workspace lacks the two lines, and when the copy of the second crate differs from the table in an entry or in the order of the entries.
+
+`clippy.toml` in the root lets a test function use `unwrap`, `expect`, `panic!` and indexing: it sets `allow-unwrap-in-tests`, `allow-expect-in-tests`, `allow-panic-in-tests` and `allow-indexing-slicing-in-tests` to `true`. The settings cover a test function and the helpers in a module under `#[cfg(test)]`, which is where the unit tests under `src/` keep theirs. A helper in a file under `tests/` stands under neither and is not covered, so a test file that needs one of these lints in a helper carries an inner `#![allow(...)]` with a `reason` that says why. In `crates/aealp-checks/tests/` the modules of helpers (`common`, `launcher_support` and `second_stand_in`) hold no allow of their own for these lints, so each test file that takes one of them carries the inner allow for what the module uses, whatever its own code uses.
 
 ## Rust version
 
