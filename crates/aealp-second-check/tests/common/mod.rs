@@ -1,10 +1,6 @@
 //! Helpers that the integration tests share: running the built program and writing small files for it to read.
 
 #![allow(dead_code)]
-#![allow(
-    clippy::expect_used,
-    reason = "a test reports a failure by panicking at the failed expect or assertion"
-)]
 
 use std::ffi::OsStr;
 use std::fs;
