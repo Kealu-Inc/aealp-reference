@@ -1,7 +1,14 @@
-//! The installer, started as a program in a scratch repository with a scratch HOME,
-//! CLAUDE_CONFIG_DIR and XDG_DATA_HOME. No test touches a real home: each starts the program with
-//! an environment of its own, and a directory that a test expects to survive is one the test
+//! The installer, started as a program in a scratch repository with a scratch `HOME`,
+//! `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME`. No test touches a real home: each starts the program
+//! with an environment of its own, and a directory that a test expects to survive is one the test
 //! creates.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -43,7 +50,8 @@ impl Drop for Scratch {
     }
 }
 
-/// A scratch repository with a skill in it, and an empty HOME, CLAUDE_CONFIG_DIR and XDG_DATA_HOME.
+/// A scratch repository with a skill in it, and an empty `HOME`, `CLAUDE_CONFIG_DIR` and
+/// `XDG_DATA_HOME`.
 struct Fixture {
     dir: Scratch,
     root: PathBuf,

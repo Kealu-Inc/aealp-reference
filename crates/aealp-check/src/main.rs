@@ -12,6 +12,10 @@ use aealp_check::{validate, Exchange, Names};
 const USAGE: &str = "usage: aealp-check --exchange a|b|c|ack <file>";
 
 fn main() -> ExitCode {
+    #[expect(
+        clippy::unnecessary_debug_formatting,
+        reason = "the error text shows the bytes of an argument that is not UTF-8 as Debug escapes them, which Display of the lossy text would replace with U+FFFD"
+    )]
     let args: Result<Vec<String>, String> = std::env::args_os()
         .skip(1)
         .map(|arg| {

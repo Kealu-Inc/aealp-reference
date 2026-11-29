@@ -78,6 +78,7 @@ pub struct Environment {
 
 impl Environment {
     /// The environment of this process.
+    #[must_use]
     pub fn from_process() -> Self {
         Environment {
             home: std::env::var_os("HOME"),
@@ -103,7 +104,7 @@ fn parse_args<I: IntoIterator<Item = OsString>>(args: I) -> Result<Action, Strin
     for arg in args {
         match arg.to_str() {
             Some("--uninstall") => action = Action::Uninstall,
-            Some("-h") | Some("--help") => return Ok(Action::Help),
+            Some("-h" | "--help") => return Ok(Action::Help),
             _ => {
                 return Err(format!(
                     "unknown option: {}; --help lists the options",
@@ -131,7 +132,7 @@ struct Layout {
 /// because a path that a removal would refuse is not recorded.
 fn layout(env: &Environment) -> Result<Layout, String> {
     let home = home(env)?;
-    let config = match non_empty(&env.claude_config_dir) {
+    let config = match non_empty(env.claude_config_dir.as_deref()) {
         Some(value) => absolute_root("CLAUDE_CONFIG_DIR", value)?,
         None => home.join(".claude"),
     };
@@ -152,19 +153,19 @@ fn layout(env: &Environment) -> Result<Layout, String> {
 fn list_file(env: &Environment) -> Result<PathBuf, String> {
     // HOME is read whether or not XDG_DATA_HOME is set: a run without a HOME is refused whole.
     let home = home(env)?;
-    let data = match non_empty(&env.xdg_data_home) {
+    let data = match non_empty(env.xdg_data_home.as_deref()) {
         Some(value) => absolute_root("XDG_DATA_HOME", value)?,
         None => home.join(".local").join("share"),
     };
     Ok(data.join(SKILL).join("installed"))
 }
 
-fn non_empty(value: &Option<OsString>) -> Option<&OsStr> {
-    value.as_deref().filter(|v| !v.is_empty())
+fn non_empty(value: Option<&OsStr>) -> Option<&OsStr> {
+    value.filter(|v| !v.is_empty())
 }
 
 fn home(env: &Environment) -> Result<PathBuf, String> {
-    match non_empty(&env.home) {
+    match non_empty(env.home.as_deref()) {
         Some(value) => absolute_root("HOME", value),
         None => Err("HOME is not set, so the default directories have no root".to_string()),
     }
@@ -193,15 +194,18 @@ fn check_skill_path(bytes: &[u8]) -> Result<PathBuf, String> {
     if bytes.contains(&b'\n') {
         return Err("holds a newline".to_string());
     }
-    if bytes.first() != Some(&b'/') {
+    let Some(rest) = bytes.strip_prefix(b"/") else {
         return Err("is not an absolute path".to_string());
-    }
-    let segments: Vec<&[u8]> = bytes[1..].split(|b| *b == b'/').collect();
+    };
+    let segments: Vec<&[u8]> = rest.split(|b| *b == b'/').collect();
     if segments.iter().any(|s| *s == b"..") {
         return Err("has a .. component".to_string());
     }
-    let n = segments.len();
-    if n < 2 || segments[n - 2] != b"skills" || segments[n - 1] != SKILL.as_bytes() {
+    let ends_in_skill = matches!(
+        segments.as_slice(),
+        [.., parent, last] if *parent == b"skills" && *last == SKILL.as_bytes()
+    );
+    if !ends_in_skill {
         return Err("does not end in skills/aealp".to_string());
     }
     if segments.iter().any(|s| s.is_empty() || *s == b".") {
@@ -657,7 +661,7 @@ fn uninstall(env: &Environment, out: &mut dyn Write, err: &mut dyn Write) -> Res
             Ok(Some(path)) => say(out, &status_line("removed", &path))?,
             Ok(None) => {}
             Err(why) => {
-                refused += 1;
+                refused = refused.saturating_add(1);
                 writeln!(
                     err,
                     "{PROGRAM}: refused the recorded line {}: it {why}",

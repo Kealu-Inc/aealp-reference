@@ -1,6 +1,11 @@
 //! The exact lines and codes of `aealp-check` where a looser test of `cli.rs` or `validate.rs`
 //! reads a prefix, an exit code or a list of the examples: the reason of a timestamp that fails the
 //! pattern and of one that fails the format, and the lines that no text of a record can forge.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+)]
 
 use std::fs;
 use std::path::Path;
@@ -57,7 +62,7 @@ fn a_timestamp_is_named_by_its_pattern_when_it_fails_the_pattern_and_by_its_form
 /// `value` with every string, at any depth, replaced by `text`.
 fn with_every_string(value: &mut Value, text: &str) {
     match value {
-        Value::String(string) => *string = text.to_owned(),
+        Value::String(string) => text.clone_into(string),
         Value::Array(list) => list
             .iter_mut()
             .for_each(|item| with_every_string(item, text)),
