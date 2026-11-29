@@ -1,7 +1,8 @@
 //! The lint table of the workspace. It stands in `[workspace.lints]` of the root `Cargo.toml`, and each
-//! crate of the workspace inherits it with `[lints] workspace = true`. The second crate of D5 is outside
-//! the workspace and cannot inherit it, so its manifest holds a copy under `[lints]`: this test holds the
-//! copy equal to the table, entry by entry and in the same order.
+//! crate of the workspace inherits it with `[lints] workspace = true`: a test here reads the manifest of
+//! each member and fails when the two lines are missing. The second crate of D5 is outside the workspace
+//! and cannot inherit it, so its manifest holds a copy under `[lints]`: a test here holds the copy equal
+//! to the table, entry by entry and in the same order.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -10,6 +11,8 @@
 )]
 
 use std::fs;
+
+use toml::de::DeTable;
 
 mod common;
 use common::repo;
@@ -29,6 +32,64 @@ fn entries(manifest: &str, header: &str) -> Vec<String> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(str::to_owned)
         .collect()
+}
+
+/// Whether a manifest takes the lint table of the workspace: it has `[lints]` with `workspace = true`.
+/// A manifest with a table of its own under `[lints.clippy]` does not.
+fn inherits_the_table(manifest: &str) -> bool {
+    DeTable::parse(manifest).is_ok_and(|doc| {
+        doc.get_ref()
+            .get("lints")
+            .and_then(|lints| lints.get_ref().get("workspace"))
+            .and_then(|flag| flag.get_ref().as_bool())
+            == Some(true)
+    })
+}
+
+#[test]
+fn a_manifest_inherits_the_table_only_with_the_two_lines() {
+    assert!(inherits_the_table("[lints]\nworkspace = true\n"));
+    assert!(!inherits_the_table("[package]\nname = \"a\"\n"));
+    assert!(!inherits_the_table("[lints]\nworkspace = false\n"));
+    assert!(!inherits_the_table(
+        "[lints.clippy]\nunwrap_used = \"warn\"\n"
+    ));
+    assert!(!inherits_the_table("not toml ["));
+}
+
+#[test]
+fn each_member_of_the_workspace_inherits_the_lint_table() {
+    let root =
+        fs::read_to_string(repo().join("Cargo.toml")).expect("the root manifest can be read");
+    let doc = DeTable::parse(&root)
+        .expect("the root manifest is TOML")
+        .into_inner();
+    let members: Vec<String> = doc
+        .get("workspace")
+        .and_then(|workspace| workspace.get_ref().get("members"))
+        .and_then(|members| members.get_ref().as_array())
+        .expect("the root manifest lists the members of the workspace")
+        .iter()
+        .map(|member| {
+            member
+                .get_ref()
+                .as_str()
+                .expect("a member is a path")
+                .to_owned()
+        })
+        .collect();
+    assert!(
+        members.iter().any(|member| member == "crates/aealp-checks"),
+        "the members of the workspace are {members:?}, and this crate is one of them"
+    );
+    for member in &members {
+        let manifest = fs::read_to_string(repo().join(member).join("Cargo.toml"))
+            .expect("the manifest of a member can be read");
+        assert!(
+            inherits_the_table(&manifest),
+            "the manifest of {member} has no [lints] with workspace = true, so no lint table holds it"
+        );
+    }
 }
 
 #[test]
