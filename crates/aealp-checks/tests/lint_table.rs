@@ -463,9 +463,11 @@ fn the_values_of_two_tables_are_the_same_whatever_the_order_of_their_keys() {
         "v = { a = \"x\", b = [1, 2] }",
         "v = { b = [1, 2], a = \"x\" }"
     ));
-    // A key more, a key less, a changed value, a changed order of an array, and a changed kind.
+    // A key more, a key less, a changed key, a changed value, a changed order of an array, and a
+    // changed kind.
     assert!(!same("v = { a = 1 }", "v = { a = 1, b = 2 }"));
     assert!(!same("v = { a = 1, b = 2 }", "v = { a = 1 }"));
+    assert!(!same("v = { a = 1 }", "v = { b = 1 }"));
     assert!(!same("v = { a = 1 }", "v = { a = 2 }"));
     assert!(!same("v = [1, 2]", "v = [2, 1]"));
     assert!(!same("v = [1, 2]", "v = [1, 2, 3]"));
@@ -474,6 +476,7 @@ fn the_values_of_two_tables_are_the_same_whatever_the_order_of_their_keys() {
     assert!(same("v = true", "v = true"));
     assert!(same("v = \"a\"", "v = \"a\""));
     assert!(!same("v = \"a\"", "v = \"b\""));
+    assert!(!same("v = \"a\"", "v = \"A\""));
     // A float and a date are compared too, and a number by its text, an integer by its radix too.
     assert!(same("v = 1.5", "v = 1.5"));
     assert!(!same("v = 1.5", "v = 2.5"));
@@ -482,6 +485,7 @@ fn the_values_of_two_tables_are_the_same_whatever_the_order_of_their_keys() {
     assert!(!same("v = 0x10", "v = 10"));
     assert!(!same("v = 0o10", "v = 10"));
     assert!(!same("v = 0b10", "v = 10"));
+    assert!(!same("v = 0x10", "v = 0o10"));
     assert!(!same("v = 0x10", "v = 16"));
     assert!(same("v = 2026-11-29", "v = 2026-11-29"));
     assert!(!same("v = 2026-11-29", "v = 2026-11-30"));
