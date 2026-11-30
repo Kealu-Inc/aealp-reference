@@ -619,9 +619,8 @@ fn edited_copy(root: &Path, exchanges: &[&str], edit: &dyn Fn(&mut Value)) -> te
             let dir = root.join("examples").join(exchange).join(kind);
             for entry in fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
-                let name = path.to_string_lossy().into_owned();
-                if Path::new(&name).extension().is_none_or(|ext| ext != "json")
-                    || name.ends_with(".expect.json")
+                if path.extension().is_none_or(|ext| ext != "json")
+                    || path.to_string_lossy().ends_with(".expect.json")
                 {
                     continue;
                 }

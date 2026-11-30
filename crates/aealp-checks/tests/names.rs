@@ -234,11 +234,10 @@ fn cases_of(exchanges: &[Exchange], kind: &str) -> usize {
         .flat_map(|exchange| fs::read_dir(case_dir(*exchange, kind)).unwrap())
         .filter(|entry| {
             let name = entry.as_ref().unwrap().file_name();
-            let name = name.to_string_lossy();
-            Path::new(&*name)
+            Path::new(&name)
                 .extension()
                 .is_some_and(|ext| ext == "json")
-                && !name.ends_with(".expect.json")
+                && !name.to_string_lossy().ends_with(".expect.json")
         })
         .count()
 }

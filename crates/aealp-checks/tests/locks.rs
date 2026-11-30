@@ -151,7 +151,7 @@ const OTHER: [(&str, &str, &str); 9] = [
     ),
     (
         "install_launcher.rs",
-        "ONE_AT_A_TIME.lock(",
+        "_guard = ONE_AT_A_TIME",
         "a lock of its own, held for each run of the real install.sh, which starts cargo run",
     ),
     (
