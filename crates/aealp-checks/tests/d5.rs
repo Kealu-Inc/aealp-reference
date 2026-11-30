@@ -3214,11 +3214,8 @@ fn refused_cases_of_the_acknowledgement() -> usize {
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .filter(|path| {
-                let name = path.to_string_lossy();
-                Path::new(&*name)
-                    .extension()
-                    .is_some_and(|ext| ext == "json")
-                    && !name.ends_with(".expect.json")
+                path.extension().is_some_and(|ext| ext == "json")
+                    && !path.to_string_lossy().ends_with(".expect.json")
             })
             .collect()
     };

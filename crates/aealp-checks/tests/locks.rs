@@ -95,7 +95,6 @@
 )]
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -1078,11 +1077,11 @@ fn each_word_of_starts_command_alone_in_a_part_is_a_start() {
             );
         }
         let found = added_to(&base, |sources| {
-            write!(
-                source_mut(sources, "launcher_d4.rs"),
-                "\nfn fixture_start() {{\n    {code}\n}}\n"
-            )
-            .unwrap();
+            source_mut(sources, "launcher_d4.rs").extend([
+                "\nfn fixture_start() {\n    ",
+                code,
+                "\n}\n",
+            ]);
         });
         assert_eq!(
             found,
