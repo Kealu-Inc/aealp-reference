@@ -97,10 +97,12 @@ fn count_cases(dir: &Path) -> usize {
     // A directory that cannot be read is a failure of the test, not a count of 0.
     fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| {
-            Path::new(name).extension().is_some_and(|ext| ext == "json")
-                && !name.ends_with(".expect.json")
+        .filter(|entry| {
+            let name = entry.as_ref().unwrap().file_name();
+            Path::new(&name)
+                .extension()
+                .is_some_and(|ext| ext == "json")
+                && !name.to_string_lossy().ends_with(".expect.json")
         })
         .count()
 }

@@ -43,7 +43,9 @@
 //!   command through `run_building`, and `launcher_with_the_copy` of that file and `checker` of
 //!   `skill.rs`, which call `first_program`.
 //! - A file in `OTHER` starts `cargo` and names the reason it needs no part in that lock, and where
-//!   the file has a lock of its own, a word of that lock is still in its source.
+//!   the file has a lock of its own, a word of that lock is still in its source. The word and the
+//!   source are compared with their white space taken out, so a chain that rustfmt puts over
+//!   several lines still holds the word.
 //!
 //! The test reads words and not meaning. It does not find:
 //!
@@ -116,8 +118,8 @@ const LOCKED: [&str; 8] = [
 ];
 
 /// The test files that start `cargo`, or a program that does, and take no part in that lock: the
-/// file, a word of its own lock that must stay in its source (or nothing), and why it needs no
-/// part.
+/// file, a word of its own lock that must stay in its source (or nothing; the word and the source are
+/// compared with their white space taken out), and why it needs no part.
 const OTHER: [(&str, &str, &str); 9] = [
     (
         "d3.rs",
@@ -151,7 +153,7 @@ const OTHER: [(&str, &str, &str); 9] = [
     ),
     (
         "install_launcher.rs",
-        "_guard = ONE_AT_A_TIME",
+        "_guard = ONE_AT_A_TIME.lock()",
         "a lock of its own, held for each run of the real install.sh, which starts cargo run",
     ),
     (
@@ -350,6 +352,12 @@ fn faults(sources: &BTreeMap<String, String>) -> Vec<String> {
     faults_with(sources, &LOCKED, &OTHER)
 }
 
+/// `text` with its white space taken out, so that a word that stands on one line of a source is found
+/// when rustfmt puts it over several.
+fn without_white_space(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
 /// `faults` for the lists `locked` and `other`, so that a test can hold a fault of the lists
 /// themselves, which the constants cannot be changed to show.
 fn faults_with(
@@ -395,7 +403,9 @@ fn faults_with(
         if !STARTS_CARGO.iter().any(|word| code.contains(word)) {
             faults.push(format!("{file} is in OTHER and starts no cargo"));
         }
-        if !own_lock.is_empty() && !code.contains(own_lock) {
+        if !own_lock.is_empty()
+            && !without_white_space(code).contains(&without_white_space(own_lock))
+        {
             faults.push(format!(
                 "{file} is in OTHER for its own lock, and `{own_lock}` is not in it"
             ));
@@ -1013,6 +1023,39 @@ fn a_file_in_other_that_loses_its_own_lock_is_found() {
         found,
         vec!["d6_trials.rs is in OTHER for its own lock, and `fn building(` is not in it"]
     );
+}
+
+#[test]
+fn a_statement_of_install_launcher_that_keeps_the_binding_and_takes_no_lock_is_found() {
+    // Each copy changes the statement of the lock so that it takes no lock: the statement without
+    // the call, `let _` for `let _guard`, a read of the poison in place of the call, and a try whose
+    // result is dropped.
+    let base = sources();
+    for (what, old, new) in [
+        (
+            "the lock taken out",
+            "let _guard = ONE_AT_A_TIME",
+            "let _guard = ()",
+        ),
+        (
+            "no guard bound",
+            "let _guard = ONE_AT_A_TIME",
+            "let _ = ONE_AT_A_TIME",
+        ),
+        ("a read of the poison", ".lock()", ".is_poisoned()"),
+        ("a try that drops its result", ".lock()", ".try_lock().ok()"),
+    ] {
+        let found = added_to(&base, |sources| {
+            replace_once(sources, "install_launcher.rs", old, new);
+        });
+        assert_eq!(
+            found,
+            vec![
+                "install_launcher.rs is in OTHER for its own lock, and `_guard = ONE_AT_A_TIME.lock()` is not in it"
+            ],
+            "{what}"
+        );
+    }
 }
 
 #[test]
