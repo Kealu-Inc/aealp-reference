@@ -291,11 +291,10 @@ fn pass_line_without(less: usize) -> String {
                 .unwrap()
                 .filter(|entry| {
                     let name = entry.as_ref().unwrap().file_name();
-                    let name = name.to_string_lossy();
-                    Path::new(&*name)
+                    Path::new(&name)
                         .extension()
                         .is_some_and(|ext| ext == "json")
-                        && !name.ends_with(".expect.json")
+                        && !name.to_string_lossy().ends_with(".expect.json")
                 })
                 .count()
         })

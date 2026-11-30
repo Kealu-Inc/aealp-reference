@@ -516,9 +516,8 @@ fn copy_edited(root: &Path, dir: &Path, side: &Path, edit: &dyn Fn(&mut Value)) 
             copy_edited(root, &path, side, edit);
             continue;
         }
-        let name = path.to_string_lossy().into_owned();
-        if Path::new(&name).extension().is_none_or(|ext| ext != "json")
-            || name.ends_with(".expect.json")
+        if path.extension().is_none_or(|ext| ext != "json")
+            || path.to_string_lossy().ends_with(".expect.json")
         {
             continue;
         }
