@@ -1457,6 +1457,26 @@ mod tests {
             ),
             None
         );
+        // A target with no kind at all is no binary target.
+        assert_eq!(
+            executable_in(&message("compiler-artifact", json!([])), "aealp-check"),
+            None
+        );
+        // An executable is a string: a number, a list and an object are no path.
+        for not_a_path in [json!(7), json!(["/t/x"]), json!({"path": "/t/x"})] {
+            assert_eq!(
+                executable_in(&artifact("aealp-check", "bin", &not_a_path), "aealp-check"),
+                None
+            );
+        }
+        // The whole stream is read, whatever its length: the message that names the executable
+        // comes after two thousand lines that are not JSON.
+        let long = format!(
+            "{}{}",
+            "not json\n".repeat(2000),
+            artifact("aealp-check", "bin", &executable)
+        );
+        assert_eq!(executable_in(&long, "aealp-check"), Some("/t/x".into()));
     }
 
     #[test]
