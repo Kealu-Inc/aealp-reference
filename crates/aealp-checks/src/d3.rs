@@ -1410,6 +1410,53 @@ mod tests {
             None
         );
         assert_eq!(executable_in("", "aealp-check"), None);
+        // A name is the whole name: a longer name that starts with it, a shorter name that it
+        // starts with, and a name that differs only in case are other targets.
+        let executable = json!("/t/x");
+        assert_eq!(
+            executable_in(
+                &artifact("aealp-check-extra", "bin", &executable),
+                "aealp-check"
+            ),
+            None
+        );
+        assert_eq!(
+            executable_in(&artifact("aealp", "bin", &executable), "aealp-check"),
+            None
+        );
+        assert_eq!(
+            executable_in(&artifact("Aealp-Check", "bin", &executable), "aealp-check"),
+            None
+        );
+        // A target is a binary target if `bin` is any of its kinds, and not if its kind is the
+        // string `bin` and not a list; a message is an artifact only if its reason is the whole
+        // reason.
+        let message = |reason: &str, kind: Value| {
+            json!({
+                "reason": reason,
+                "target": {"name": "aealp-check", "kind": kind},
+                "executable": "/t/x"
+            })
+            .to_string()
+        };
+        assert_eq!(
+            executable_in(
+                &message("compiler-artifact", json!(["lib", "bin"])),
+                "aealp-check"
+            ),
+            Some("/t/x".into())
+        );
+        assert_eq!(
+            executable_in(&message("compiler-artifact", json!("bin")), "aealp-check"),
+            None
+        );
+        assert_eq!(
+            executable_in(
+                &message("compiler-artifact-extra", json!(["bin"])),
+                "aealp-check"
+            ),
+            None
+        );
     }
 
     #[test]
