@@ -88,11 +88,10 @@
 //! tests hold what the reader does today with the texts it reads wrongly and with the parts it does
 //! not report, so that a change of the reader fails one of them and the text above changes with it.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::collections::BTreeMap;

@@ -7,11 +7,9 @@
 //! `clippy` the same entries in the same order, and as a whole the same value as the two files parse to,
 //! so that a lint in a table of its own, and the entries of any other table, are held too. The order of
 //! the entries of such another table is not held: cargo gives the same levels for both orders.
-#![allow(
-    clippy::unwrap_used,
+#![expect(
     clippy::expect_used,
-    clippy::panic,
-    reason = "a test, and the helpers in tests/common that it shares, report a failure by panicking at the failed unwrap, expect or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::fs;

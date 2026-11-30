@@ -5,6 +5,12 @@
 //! skill (`launcher` and `launcher_d3` to `launcher_d7`, `second_crate` and `skill`) add
 //! `launcher_support`.
 #![allow(dead_code)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a helper shared by the test files reports a failure by panicking"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

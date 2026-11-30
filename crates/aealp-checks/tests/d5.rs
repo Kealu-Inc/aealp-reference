@@ -9,12 +9,12 @@
 //! program a stand-in that is built once (`--second-bin`); the tests that change what the second
 //! program does let D5 build the copy, as it does in the repository.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
     clippy::indexing_slicing,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -292,7 +292,10 @@ fn pass_line_without(less: usize) -> String {
                 .filter(|entry| {
                     let name = entry.as_ref().unwrap().file_name();
                     let name = name.to_string_lossy();
-                    name.ends_with(".json") && !name.ends_with(".expect.json")
+                    Path::new(&*name)
+                        .extension()
+                        .is_some_and(|ext| ext == "json")
+                        && !name.ends_with(".expect.json")
                 })
                 .count()
         })
@@ -3212,7 +3215,10 @@ fn refused_cases_of_the_acknowledgement() -> usize {
             .map(|entry| entry.unwrap().path())
             .filter(|path| {
                 let name = path.to_string_lossy();
-                name.ends_with(".json") && !name.ends_with(".expect.json")
+                Path::new(&*name)
+                    .extension()
+                    .is_some_and(|ext| ext == "json")
+                    && !name.ends_with(".expect.json")
             })
             .collect()
     };

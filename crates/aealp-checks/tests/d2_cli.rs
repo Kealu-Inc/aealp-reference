@@ -3,11 +3,9 @@
 //! cannot start a measurement. The launcher `checks/d2` passes its arguments on, so what it takes
 //! is what this program takes.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::fs;
@@ -23,7 +21,7 @@ use common::{fill_scratch, repo};
 const D2: &str = env!("CARGO_BIN_EXE_d2");
 
 /// The seconds since 1970-01-01T00:00:00Z of a date and time in UTC.
-#[allow(
+#[expect(
     clippy::arithmetic_side_effects,
     reason = "a test computes the seconds of a date from a year of at most four digits and parts of at most two, so no product comes near the limit of `i64`, and a wrong result fails an assertion"
 )]

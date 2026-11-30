@@ -5,11 +5,9 @@
 //! The launchers pass their arguments on, so what a program takes is what its launcher takes.
 
 #![cfg(unix)]
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::ffi::OsStr;

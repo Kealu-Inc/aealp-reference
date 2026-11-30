@@ -6,10 +6,10 @@
 //! The tests of the library call `d7::run`, and the tests at the end start the program `d7` as a
 //! file of its own, so that no `cargo build` replaces it while a test runs.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::fs;

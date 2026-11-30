@@ -6,15 +6,7 @@
 //! the test that runs `cargo test` for the second crate, and the test of the module, which builds
 //! the checker. The lock orders those two tests, and it belongs to this test file alone.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
-)]
-
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::fs;
 use std::process::Command;
 
@@ -152,14 +144,16 @@ fn shared_and_differing_counts_the_packages_that_both_locks_hold_and_lists_the_v
     let lock = |packages: &[(&str, &str)]| {
         packages
             .iter()
-            .fold(String::new(), |mut out, (name, version)| {
-                write!(
-                    out,
-                    "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n\n"
-                )
-                .unwrap();
-                out
+            .flat_map(|&(name, version)| {
+                [
+                    "[[package]]\nname = \"",
+                    name,
+                    "\"\nversion = \"",
+                    version,
+                    "\"\n\n",
+                ]
             })
+            .collect::<String>()
     };
     let root = lock(&[
         ("a", "1.0.0"),

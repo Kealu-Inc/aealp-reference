@@ -6,11 +6,10 @@
 //! a shell script that installs the skill the way the installer does, with the one fault that
 //! `STUB_FAULT` names. A fault must fail the step that measures it, and no other.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::panic,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::fs;

@@ -23,12 +23,11 @@
 //! program builds, hold a lock while it runs, as the tests of the launchers do: `cargo build`
 //! replaces the file of a program under `target/`, and the file is gone for a moment.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::panic,
     clippy::indexing_slicing,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::fs;
