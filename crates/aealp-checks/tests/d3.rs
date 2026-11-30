@@ -1,12 +1,12 @@
 //! D3 on the real repository and on scratch copies of it that are broken in one way each, and
 //! with stand-ins for the command line checker that print what a broken checker would.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
     clippy::indexing_slicing,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::collections::BTreeSet;

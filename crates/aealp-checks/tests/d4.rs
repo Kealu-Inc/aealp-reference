@@ -4,12 +4,12 @@
 //!
 //! A stand-in is started as `--exchange b <file>`, so `$3` is the file.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
     clippy::indexing_slicing,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::collections::BTreeSet;

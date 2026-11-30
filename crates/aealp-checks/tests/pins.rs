@@ -2,11 +2,11 @@
 //! program `pins` checks, `checks/constraint-pins.json`, is true, and it stops being true when a
 //! case is removed, a class is added or a class is listed wrongly.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::collections::BTreeSet;

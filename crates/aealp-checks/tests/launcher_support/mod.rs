@@ -20,6 +20,11 @@
 //! of its own, so the lock orders the tests of one file and not those of two files. A test that
 //! needs a checker as the file that a program is given takes the copy, which is made once and is
 //! not replaced afterwards.
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a helper shared by the test files reports a failure by panicking"
+)]
 
 use std::fs;
 use std::path::{Path, PathBuf};

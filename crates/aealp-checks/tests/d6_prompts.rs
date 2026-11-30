@@ -8,12 +8,10 @@
 //! The names are read from the files that the validator is built from: every property name of the
 //! four schemas, and every item name and pointer of the two lists that the validator embeds.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
     clippy::indexing_slicing,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::fs;

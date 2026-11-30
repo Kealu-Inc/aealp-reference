@@ -3,6 +3,10 @@
 //! `AEALP_FIRST_BIN` names with its own arguments and passes the output and the exit code through,
 //! so it gives the verdicts of the first program, and it refers to no source of the first crate. A
 //! test file takes it with `mod second_stand_in;`.
+#![expect(
+    clippy::unwrap_used,
+    reason = "a helper shared by the test files reports a failure by panicking"
+)]
 
 use std::fs;
 use std::path::Path;

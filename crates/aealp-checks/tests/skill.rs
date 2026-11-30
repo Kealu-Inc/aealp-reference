@@ -4,11 +4,10 @@
 //! copies the bytes of the skill and loads nothing, so these tests are all that holds the shape of
 //! the file and what it says of the checker.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
-    clippy::expect_used,
     clippy::panic,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::fs;

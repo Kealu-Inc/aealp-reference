@@ -16,11 +16,11 @@
 //! while another builds it. The cases that need no build put a `cargo` of their own first in the
 //! `PATH`: a script that prints what the case needs and exits with the status it needs.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::fs;
@@ -768,14 +768,10 @@ fn check_in_every_shell(cases: &[Mapping]) {
 
 /// What a shim body prints on standard output: its `echo 'text'` lines, in order.
 fn shim_body_stdout(body: &str) -> String {
-    use std::fmt::Write as _;
-
     body.lines()
         .filter_map(|line| line.strip_prefix("echo '")?.strip_suffix('\''))
-        .fold(String::new(), |mut out, text| {
-            writeln!(out, "{text}").unwrap();
-            out
-        })
+        .flat_map(|text| [text, "\n"])
+        .collect()
 }
 
 #[test]

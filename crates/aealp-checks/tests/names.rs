@@ -2,17 +2,17 @@
 //! names that the site lists are the labels of `checks/site-items.json`, and the expect files of
 //! the refused examples carry the names that the validator prints.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
     clippy::indexing_slicing,
-    reason = "a test reports a failure by panicking at the failed unwrap or assertion"
+    reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use aealp_check::{Exchange, Names};
 use aealp_checks::required::required_pointers;
@@ -235,7 +235,10 @@ fn cases_of(exchanges: &[Exchange], kind: &str) -> usize {
         .filter(|entry| {
             let name = entry.as_ref().unwrap().file_name();
             let name = name.to_string_lossy();
-            name.ends_with(".json") && !name.ends_with(".expect.json")
+            Path::new(&*name)
+                .extension()
+                .is_some_and(|ext| ext == "json")
+                && !name.ends_with(".expect.json")
         })
         .count()
 }
