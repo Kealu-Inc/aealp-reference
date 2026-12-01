@@ -43,6 +43,12 @@ cargo clippy --all-targets --manifest-path crates/aealp-second-check/Cargo.toml 
 cargo fmt --check --manifest-path crates/aealp-second-check/Cargo.toml
 ```
 
+## Checks on pull requests
+
+`.github/workflows/checks.yml` runs on each pull request, on an `ubuntu-24.04` runner, which is x86_64. It installs the toolchain that its `RUST_TOOLCHAIN` variable names, fetches the packages of both `Cargo.lock` files, and runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`.
+
+Before those commands it prints the architecture and whether the CPU of the runner reports the `sha_ni` flag, so the log shows whether the tests of `crates/aealp-checks/src/sha256.rs` ran on a CPU with the SHA extensions. The packages of the second crate are fetched first because its tests run with `--offline`. The toolchain version is pinned, and a change of it is a pull request of its own.
+
 ## The lint table
 
 The lint levels of the workspace are one table in the root `Cargo.toml`, under `[workspace.lints.rust]` and `[workspace.lints.clippy]`. It forbids `unsafe_code`, turns on the `pedantic` group of clippy as warnings, and warns on `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and `arithmetic_side_effects`. The command `cargo clippy --workspace --all-targets -- -D warnings` in the section above makes each of those warnings an error.
