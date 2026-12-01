@@ -6,6 +6,11 @@ on:
 permissions:
   contents: read
 
+# A run takes about 40 minutes, so a new push to the same pull request cancels the run that is still going.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: never
   # The toolchain is pinned, so that a run does not change when a new release adds lints.

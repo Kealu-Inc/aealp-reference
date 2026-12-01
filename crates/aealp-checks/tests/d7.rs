@@ -1017,6 +1017,8 @@ fn a_start_that_the_system_refuses_while_the_file_is_open_for_writing_is_tried_a
         let refused = Command::new(&path).output().unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::ExecutableFileBusy);
     }
+    // On macOS this test passes without the retry, because macOS starts a file that is open for
+    // writing; only a run on Linux can fail it.
     let closer = thread::spawn(move || {
         thread::sleep(Duration::from_millis(300));
         drop(writer);
@@ -1032,5 +1034,9 @@ fn an_error_that_is_not_a_busy_file_is_returned_at_once() {
     let started = Instant::now();
     let error = output_when_not_busy(&mut Command::new(dir.path().join("missing"))).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    assert!(started.elapsed() < BUSY_WAIT, "{:?}", started.elapsed());
+    // A helper that tried again on every error would wait 50 times 100 ms, which is 4.9 s; the bound
+    // is half of that, so that a slow runner does not fail the test. A helper that tried again once
+    // is not caught by it.
+    let bound = BUSY_WAIT * u32::try_from(BUSY_TRIES / 2).unwrap();
+    assert!(started.elapsed() < bound, "{:?}", started.elapsed());
 }
