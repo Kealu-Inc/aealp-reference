@@ -133,9 +133,23 @@ fn the_launcher_passes_on_a_status_of_1() {
 
 #[test]
 fn the_launcher_passes_on_a_status_of_2() {
-    let dir = scratch_with_second();
-    fs::remove_file(dir.path().join("schemas/exchange-b-report.schema.json")).unwrap();
-    let output = run_launcher(dir.path());
+    // The program reads the schemas when it runs, and `cargo` also builds them into it, from the
+    // copy that holds the launcher. A launcher of a copy that lacks one of them stops at the
+    // compile error with the status 101 of `cargo`, and not with the status of 2 of the program.
+    // So the launcher is the one of a whole copy, and `--root` names the copy that lacks the schema.
+    let built = scratch_with_second();
+    let measured = scratch_with_second();
+    fs::remove_file(
+        measured
+            .path()
+            .join("schemas/exchange-b-report.schema.json"),
+    )
+    .unwrap();
+    let output = run_launcher_with(
+        built.path(),
+        built.path(),
+        &[Path::new("--root"), measured.path()],
+    );
     assert_eq!(code(&output), 2, "{}{}", stdout(&output), stderr(&output));
     assert!(
         stdout(&output).contains("unmeasured: cannot derive the required items of exchange B from its schema: cannot read "),

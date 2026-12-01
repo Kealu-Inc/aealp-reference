@@ -45,7 +45,7 @@ cargo fmt --check --manifest-path crates/aealp-second-check/Cargo.toml
 
 ## Checks on pull requests
 
-`.github/workflows/checks.yml` runs on each pull request, on an `ubuntu-24.04` runner, which is x86_64. It installs the toolchain that its `RUST_TOOLCHAIN` variable names, fetches the packages of both `Cargo.lock` files, and runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`.
+`.github/workflows/checks.yml` runs on each pull request, on an `ubuntu-24.04` runner, which is x86_64. It installs the toolchain that its `RUST_TOOLCHAIN` variable names, fetches the packages of both `Cargo.lock` files, and runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked --no-fail-fast`. The tests run with `--no-fail-fast`, so that one run shows every test file that fails and not only the first, because the run takes about half an hour.
 
 Before those commands it prints the architecture and whether the CPU of the runner reports the `sha_ni` flag, so the log shows whether the tests of `crates/aealp-checks/src/sha256.rs` ran on a CPU with the SHA extensions. The packages of the second crate are fetched first because its tests run with `--offline`. The toolchain version is pinned, and a change of it is a pull request of its own.
 
