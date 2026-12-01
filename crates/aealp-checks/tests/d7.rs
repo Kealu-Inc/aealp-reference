@@ -1034,7 +1034,7 @@ fn an_error_that_is_not_a_busy_file_is_returned_at_once() {
     let started = Instant::now();
     let error = output_when_not_busy(&mut Command::new(dir.path().join("missing"))).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
-    // A helper that tried again on every error would wait 50 times 100 ms, which is 4.9 s; the bound
+    // A helper that tried again on every error would wait 50 times 100 ms, which is 5.0 s; the bound
     // is half of that, so that a slow runner does not fail the test. A helper that tried again once
     // is not caught by it.
     let bound = BUSY_WAIT * u32::try_from(BUSY_TRIES / 2).unwrap();
