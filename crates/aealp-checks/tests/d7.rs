@@ -13,11 +13,13 @@
 )]
 
 use std::fs;
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use aealp_checks::d7::{self, Options, CHECKS, DEFAULT_TIME_LIMIT_SECONDS};
@@ -576,12 +578,13 @@ fn the_program_takes_the_largest_whole_numbers_as_a_time_limit() {
 
 /// The program started with the `PATH` that is given, which is where it finds `ps` and `sh`.
 fn start_with_path(root: &Path, args: &[&str], path: &Path) -> Output {
-    Command::new(program())
-        .current_dir(root)
-        .args(args)
-        .env("PATH", path)
-        .output()
-        .unwrap()
+    output_when_not_busy(
+        Command::new(program())
+            .current_dir(root)
+            .args(args)
+            .env("PATH", path),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -775,11 +778,29 @@ fn program() -> &'static Path {
 }
 
 fn start(root: &Path, args: &[&str]) -> Output {
-    Command::new(program())
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap()
+    output_when_not_busy(Command::new(program()).current_dir(root).args(args)).unwrap()
+}
+
+/// How often `output_when_not_busy` tries again, and how long it waits between two tries.
+const BUSY_TRIES: usize = 50;
+const BUSY_WAIT: Duration = Duration::from_millis(100);
+
+/// The output of the command, which is started again while Linux refuses the start with
+/// `ExecutableFileBusy` ("Text file busy"). The system refuses a start of a file while any process
+/// holds the file open for writing. The tests run in threads of one process: when one thread
+/// writes the file and another forks a child at that moment, the child holds the open file until
+/// it has started its own program, so the start of the file that follows fails, although the file
+/// is complete. Any other error, and the last try, are returned as they are.
+fn output_when_not_busy(command: &mut Command) -> io::Result<Output> {
+    for _ in 0..BUSY_TRIES {
+        match command.output() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(BUSY_WAIT);
+            }
+            other => return other,
+        }
+    }
+    command.output()
 }
 
 fn lines(output: &Output) -> Vec<String> {
@@ -968,11 +989,12 @@ fn an_argument_that_holds_a_token_prefix_is_not_printed() {
 #[test]
 fn an_argument_that_is_not_utf_8_is_unmeasured() {
     let dir = scratch();
-    let output = Command::new(program())
-        .current_dir(dir.path())
-        .arg(std::ffi::OsStr::from_bytes(b"--root\xff"))
-        .output()
-        .unwrap();
+    let output = output_when_not_busy(
+        Command::new(program())
+            .current_dir(dir.path())
+            .arg(std::ffi::OsStr::from_bytes(b"--root\xff")),
+    )
+    .unwrap();
     let lines = lines(&output);
     assert_eq!(output.status.code(), Some(2), "{lines:?}");
     assert!(
@@ -980,4 +1002,35 @@ fn an_argument_that_is_not_utf_8_is_unmeasured() {
         "{lines:?}"
     );
     assert_eq!(ran(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_start_that_the_system_refuses_while_the_file_is_open_for_writing_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("program");
+    fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    // The control, on Linux alone, because macOS starts a file that is open for writing: while the
+    // file is open for writing, a start of it is refused, so the test below can fail.
+    if cfg!(target_os = "linux") {
+        let refused = Command::new(&path).output().unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::ExecutableFileBusy);
+    }
+    let closer = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        drop(writer);
+    });
+    let output = output_when_not_busy(&mut Command::new(&path)).unwrap();
+    closer.join().unwrap();
+    assert!(output.status.success(), "{:?}", output.status);
+}
+
+#[test]
+fn an_error_that_is_not_a_busy_file_is_returned_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = Instant::now();
+    let error = output_when_not_busy(&mut Command::new(dir.path().join("missing"))).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    assert!(started.elapsed() < BUSY_WAIT, "{:?}", started.elapsed());
 }
