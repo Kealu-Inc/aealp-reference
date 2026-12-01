@@ -21,7 +21,8 @@ jobs:
   rust:
     name: fmt, clippy and tests on x86_64 Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # A job took 38 to 54 minutes in the first four runs; the limit leaves room for a slower runner.
+    timeout-minutes: 90
     steps:
       - name: Check out the pull request
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
