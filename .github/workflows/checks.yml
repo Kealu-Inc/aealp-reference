@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 
-# A run takes about 40 minutes, so a new push to the same pull request cancels the run that is still going.
+# A job takes 38 to 54 minutes, so a new push to the same pull request cancels the run that is still going.
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
@@ -21,7 +21,7 @@ jobs:
   rust:
     name: fmt, clippy and tests on x86_64 Linux
     runs-on: ubuntu-24.04
-    # A job took 38 to 54 minutes in the first four runs; the limit leaves room for a slower runner.
+    # The five green jobs read so far took 38 to 54 minutes; the limit leaves room for a slower runner.
     timeout-minutes: 90
     steps:
       - name: Check out the pull request
