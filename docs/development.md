@@ -2,7 +2,7 @@
 
 This document covers how to build and test the workspace, the lint table, which Rust version it needs and what the tests do.
 
-For what the programs under `checks/` do, including D7, see [checks.md](checks.md), and for D6 see [trials.md](trials.md). For the checker, see [checker.md](checker.md). For the installer, see [installer.md](installer.md). The overview is in [README.md](../README.md).
+For what the programs under `checks/` do, including D7 and the lint gate, see [checks.md](checks.md), and for D6 see [trials.md](trials.md). For the checker, see [checker.md](checker.md). For the installer, see [installer.md](installer.md). The overview is in [README.md](../README.md).
 
 ## The workspace
 
@@ -13,7 +13,7 @@ All code is Rust. `install.sh` and the executables under `checks/` are shell lau
 | `crates/aealp-check` | Library and binary | The checker. |
 | `crates/aealp-second-check` | Binary | A second checker that shares no code with the first and reads the same schemas. It is outside the workspace and has its own `Cargo.lock`. |
 | `crates/aealp-install` | Library and binary | The installer of the skill. |
-| `crates/aealp-checks` | Library and binaries | The code that the checks share, and one binary for each check (`d2`, `d3`, `d4`, `d5`, `d6`, `d6-install` and `d7`) and for `pins`. |
+| `crates/aealp-checks` | Library and binaries | The code that the checks share, and one binary for each check (`d2`, `d3`, `d4`, `d5`, `d6`, `d6-install` and `d7`), one for `pins` and one for the lint gate (`lint`). |
 
 The root manifest lists `crates/aealp-check`, `crates/aealp-checks` and `crates/aealp-install` as the members of the workspace, and excludes `crates/aealp-second-check`. The manifest of the second crate holds an empty `[workspace]` table of its own, and gives the package fields that the other crates take from the workspace (`version`, `edition`, `rust-version`, `license` and `publish`) as values. [checks.md](checks.md#the-second-program-over-every-case) says what `checks/d5` does when the directory of the second crate is gone or broken.
 
@@ -24,9 +24,10 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
+./checks/lint
 ```
 
-The first command builds every crate of the workspace. The second runs every test. The third runs clippy and treats a warning as an error. The fourth checks the formatting and changes nothing.
+The first command builds every crate of the workspace. The second runs every test. The third runs clippy and treats a warning as an error. The fourth checks the formatting and changes nothing. The fifth is the lint gate: it runs the formatting check, clippy, `cargo audit` and shellcheck, for the workspace and for the second crate, and exits 0 only when all seven of its steps pass. It exits 1 when a step fails and 2 when a step cannot be measured, as when `cargo-audit` or `shellcheck` is not installed. [checks.md](checks.md#the-lint-gate) lists the steps and says what each exit status means. It needs `cargo-audit` and `shellcheck` on the `PATH`, and a network connection for the advisory database.
 
 The second crate is outside the workspace, so these four commands leave it out. `cargo test --workspace` runs its tests all the same, through `crates/aealp-checks/tests/second_crate.rs`. That test starts `cargo test --locked --offline --manifest-path crates/aealp-second-check/Cargo.toml` and requires:
 
@@ -43,15 +44,17 @@ cargo clippy --all-targets --manifest-path crates/aealp-second-check/Cargo.toml 
 cargo fmt --check --manifest-path crates/aealp-second-check/Cargo.toml
 ```
 
+The lint gate runs the second and third of these for the second crate as well, and its clippy step adds `--locked`.
+
 ## Checks on pull requests
 
-`.github/workflows/checks.yml` runs on each pull request, on an `ubuntu-24.04` runner, which is x86_64. It installs the toolchain that its `RUST_TOOLCHAIN` variable names, fetches the packages of both `Cargo.lock` files, and runs `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked --no-fail-fast`. The tests run with `--no-fail-fast`, so that one run shows every test file that fails and not only the first, because a job took between 38 and 54 minutes in the five green jobs read so far, of which `tests/d5.rs` took between 24 and 36 minutes. The job is cut at 90 minutes (`timeout-minutes`). A new push to the same pull request cancels the run that is still going (the `concurrency` group of the file).
+`.github/workflows/checks.yml` runs on each pull request, on an `ubuntu-24.04` runner, which is x86_64. It installs the toolchain that its `RUST_TOOLCHAIN` variable names, fetches the packages of both `Cargo.lock` files, installs `cargo-audit` at version 0.22.2 with `cargo install cargo-audit --locked --version 0.22.2`, prints the version of `shellcheck`, runs `./checks/lint`, and runs `cargo test --workspace --locked --no-fail-fast`. The image of the runner has `shellcheck`, and the step that prints its version fails the job when it is missing. The lint gate fails the job on any step that fails or cannot be measured, and its output shows every finding of one run. The tests run with `--no-fail-fast`, so that one run shows every test file that fails and not only the first, because a job took between 38 and 54 minutes in the five green jobs that ran without the lint gate, of which `tests/d5.rs` took between 24 and 36 minutes. The gate adds the install of `cargo-audit` and the audit to that time. The job is cut at 90 minutes (`timeout-minutes`). A new push to the same pull request cancels the run that is still going (the `concurrency` group of the file).
 
-Before those commands it prints the architecture and whether the CPU of the runner reports the `sha_ni` flag, so the log shows whether the tests of `crates/aealp-checks/src/sha256.rs` ran on a CPU with the SHA extensions. The packages of the second crate are fetched first because its tests run with `--offline`. The toolchain version is pinned, and a change of it is a pull request of its own. The second crate's own `cargo clippy` and `cargo fmt` (the second and third commands of the block for `crates/aealp-second-check` above) are not part of this workflow; only its packages are fetched and its tests run through `crates/aealp-checks`.
+Before those commands it prints the architecture and whether the CPU of the runner reports the `sha_ni` flag, so the log shows whether the tests of `crates/aealp-checks/src/sha256.rs` ran on a CPU with the SHA extensions. The packages of the second crate are fetched first because its tests run with `--offline`. The toolchain version is pinned, and a change of it is a pull request of its own. The second crate's own `cargo clippy` and `cargo fmt` (the second and third commands of the block for `crates/aealp-second-check` above) run in the lint gate, as its steps 2 and 4, and its tests run through `crates/aealp-checks`.
 
 ## The lint table
 
-The lint levels of the workspace are one table in the root `Cargo.toml`, under `[workspace.lints.rust]` and `[workspace.lints.clippy]`. It forbids `unsafe_code`, turns on the `pedantic` group of clippy as warnings, and warns on `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and `arithmetic_side_effects`. The command `cargo clippy --workspace --all-targets -- -D warnings` in the section above makes each of those warnings an error.
+The lint levels of the workspace are one table in the root `Cargo.toml`, under `[workspace.lints.rust]` and `[workspace.lints.clippy]`. It forbids `unsafe_code`, turns on the `pedantic` group of clippy as warnings, and warns on `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and `arithmetic_side_effects`. The command `cargo clippy --workspace --all-targets -- -D warnings` in the section above makes each of those warnings an error, and so do the clippy steps of the lint gate (`./checks/lint`), which also run over the second crate.
 
 `crates/aealp-check`, `crates/aealp-checks` and `crates/aealp-install` take the table with `[lints]` and `workspace = true` in their manifests, and a new crate of the workspace adds the same two lines. The second crate is outside the workspace and cannot take the table, so its manifest holds a copy under `[lints.rust]` and `[lints.clippy]`. `crates/aealp-checks/tests/lint_table.rs` fails when a crate of the workspace lacks the two lines or holds another lint beside them, and when the copy of the second crate differs from the table in the tables that it holds, in an entry, in the order of the entries of `[lints.rust]` and `[lints.clippy]`, or in a lint that stands in a table of its own, such as `[lints.clippy.todo]`.
 
@@ -109,12 +112,13 @@ The test that stops a run with a directory that the user cannot write is `the_li
 
 - The tests of `d3` and `d4` use stand-ins for the command line that print what a broken checker would.
 - The tests of `d5` use scratch copies that hold a stand-in for the second program. The stand-in is a small Rust package of its own. It starts the checker and passes the output through. Each test changes the stand-in or its files in one way. All tests of `d5` and of its launcher share one stand-in: `crates/aealp-checks/tests/second_stand_in/mod.rs`.
-- `d2_cli.rs` runs the program `d2` with each form of its arguments. `arguments.rs` checks that each program that takes arguments prints `unmeasured:` and exits 2 for an argument that is not valid UTF-8, and does not panic.
+- `d2_cli.rs` runs the program `d2` with each form of its arguments. `arguments.rs` checks that `d2`, `d3`, `d4`, `d5`, `d7`, `pins` and `d6-install` print `unmeasured:` and exit 2 for an argument that is not valid UTF-8, and do not panic, and `lint.rs` checks the same for `lint`.
 - `d6_trials.rs` runs the program `d6` with a stand-in for `claude`, a shell script that answers `auth status` and writes a task or none, so the tests of D6 never start `claude`. `d6_prompts.rs` checks that no prompt in `trials/prompts/` holds the name of a field or an item of the records.
 - `d6_install.rs` runs the installer check on this repository, through the real `install.sh`, with a `HOME` that must be as it was afterwards. It also runs it on scratch repositories whose `install.sh` is a stand-in that carries one fault each.
 - `d7.rs` runs the program `d7` on scratch repositories whose `checks/d3` to `checks/d6` are stand-ins, shell scripts that print a line and exit with a status, so no test of D7 starts a real check or an agent session.
+- `lint.rs` runs the program `lint` on scratch repositories, with a directory first in the `PATH` that holds stand-ins for `cargo` and `shellcheck`: shell scripts that log what they were started with and exit with the status a case needs. No test runs the real formatting check, clippy, audit or shellcheck, and none uses the network. The cases are a pass, a failed step with its output shown, every step running after a failure, a lock file that is out of date, a missing tool, a step ended by a signal, a step that outlasts its bound (set with `AEALP_LINT_BOUND_SECONDS`), the files that step 7 reads, and the files that cannot be read. It also tests the launcher `checks/lint` with a `cargo` of its own, in each shell of the system, as the launcher tests below do. The tests of the file run one at a time.
 
-**Launchers.** `launcher.rs` tests `checks/d2`, `launcher_d3.rs` tests `checks/d3`, `launcher_d4.rs` tests `checks/d4`, `launcher_d5.rs` tests `checks/d5`, `launcher_d6.rs` tests `checks/d6`, `launcher_d7.rs` tests `checks/d7`, and `install_launcher.rs` tests `install.sh`.
+**Launchers.** `launcher.rs` tests `checks/d2`, `launcher_d3.rs` tests `checks/d3`, `launcher_d4.rs` tests `checks/d4`, `launcher_d5.rs` tests `checks/d5`, `launcher_d6.rs` tests `checks/d6`, `launcher_d7.rs` tests `checks/d7`, `lint.rs` tests `checks/lint` besides the program `lint`, and `install_launcher.rs` tests `install.sh`.
 
 - They start `cargo` in scratch copies of the workspace.
 - For the cases that need no build, they run the launcher with a `cargo` of their own first in the `PATH`.

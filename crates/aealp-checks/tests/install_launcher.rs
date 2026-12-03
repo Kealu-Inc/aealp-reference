@@ -92,7 +92,7 @@ const LAUNCHER_CODE: [&str; 24] = [
     "esac",
     "here=",
     r#"if [ -f "$dir/install.sh" ] && [ ! -L "$0" ]; then"#,
-    r#"here=$(CDPATH= cd -- "$dir" && pwd -P) || here="#,
+    r#"here=$(CDPATH='' cd -- "$dir" && pwd -P) || here="#,
     "fi",
     r#"if [ -z "$here" ]; then"#,
     r#"echo "install.sh: cannot find the directory of the launcher" >&2"#,
