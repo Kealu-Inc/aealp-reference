@@ -133,6 +133,24 @@ struct Seen {
 /// An entry, or the path of what could not be read and why.
 type Taken = Result<Seen, (PathBuf, io::Error)>;
 
+/// The entry, or `None` once why it cannot be read is recorded as unmeasured. The loop of the
+/// caller decides what follows: both listings end the reading there.
+fn seen_or_unmeasured(entry: Taken, root: &Path, found: &mut Findings) -> Option<Seen> {
+    found.unmeasured_unless(
+        entry.map_err(|(path, why)| format!("cannot read {}: {why}", rel(root, &path))),
+    )
+}
+
+/// Records an `unexpected entry` failure for each of the paths, in sorted order.
+fn record_unexpected(mut unexpected: Vec<String>, found: &mut Findings) {
+    unexpected.sort();
+    found.failures.extend(
+        unexpected
+            .into_iter()
+            .map(|path| format!("unexpected entry {path}")),
+    );
+}
+
 /// The entries of `dir`, or why the directory cannot be read.
 fn entries_of(dir: &Path) -> io::Result<impl Iterator<Item = Taken>> {
     let dir = dir.to_path_buf();
@@ -180,15 +198,9 @@ fn list_entries(
     let mut unexpected = Vec::new();
     let mut readable = true;
     for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err((path, why)) => {
-                found
-                    .unmeasured
-                    .push(format!("cannot read {}: {why}", rel(root, &path)));
-                readable = false;
-                break;
-            }
+        let Some(entry) = seen_or_unmeasured(entry, root, found) else {
+            readable = false;
+            break;
         };
         let kind_of = match entry.name.to_str() {
             Some(name) if entry.is_file => classify(name, kind),
@@ -201,12 +213,7 @@ fn list_entries(
             Entry::Unexpected => unexpected.push(rel(root, &entry.path)),
         }
     }
-    unexpected.sort();
-    found.failures.extend(
-        unexpected
-            .into_iter()
-            .map(|path| format!("unexpected entry {path}")),
-    );
+    record_unexpected(unexpected, found);
     if !readable {
         return None;
     }
@@ -245,14 +252,8 @@ fn only_directories_in(
 ) {
     let mut unexpected = Vec::new();
     for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err((path, why)) => {
-                found
-                    .unmeasured
-                    .push(format!("cannot read {}: {why}", rel(root, &path)));
-                break;
-            }
+        let Some(entry) = seen_or_unmeasured(entry, root, found) else {
+            break;
         };
         if !(entry.is_dir
             && entry
@@ -263,12 +264,7 @@ fn only_directories_in(
             unexpected.push(rel(root, &entry.path));
         }
     }
-    unexpected.sort();
-    found.failures.extend(
-        unexpected
-            .into_iter()
-            .map(|path| format!("unexpected entry {path}")),
-    );
+    record_unexpected(unexpected, found);
 }
 
 /// The entries of `examples/`: one directory for each exchange, and nothing else.
@@ -522,6 +518,11 @@ mod tests {
                 format!("unexpected entry examples/{below}/stray.txt"),
             ];
             assert_eq!(found.failures, expected, "{exchange:?}");
+            assert!(
+                found.unmeasured.is_empty(),
+                "{exchange:?}: {:?}",
+                found.unmeasured
+            );
         }
     }
 
@@ -538,6 +539,7 @@ mod tests {
             found.failures,
             ["unexpected entry examples/exchange-b/light"]
         );
+        assert!(found.unmeasured.is_empty(), "{:?}", found.unmeasured);
     }
 
     #[test]
@@ -553,6 +555,7 @@ mod tests {
             found.failures,
             ["unexpected entry examples/exchange-c/accepted"]
         );
+        assert!(found.unmeasured.is_empty(), "{:?}", found.unmeasured);
     }
 
     /// A stray file of `examples/` that was taken, and then an entry that cannot be read: what
@@ -600,6 +603,59 @@ mod tests {
         assert_eq!(
             found.unmeasured,
             ["cannot read examples: permission denied"]
+        );
+    }
+
+    /// An entry that cannot be read, and then a stray file that would be a failure if it were read:
+    /// `read_dir` goes on after an entry that fails, and the listings must not.
+    fn an_entry_that_cannot_be_read_and_then_a_stray_file() -> Vec<Taken> {
+        let root = std::path::Path::new("/corpus");
+        vec![
+            Err((
+                root.join("examples/unreadable"),
+                std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            )),
+            Ok(Seen {
+                path: root.join("examples/stray-after.txt"),
+                name: "stray-after.txt".into(),
+                is_file: true,
+                is_dir: false,
+            }),
+        ]
+    }
+
+    #[test]
+    fn list_entries_ends_at_an_entry_that_cannot_be_read_and_reports_no_stray_after_it() {
+        let root = std::path::Path::new("/corpus");
+        let mut found = Findings::default();
+        let listing = list_entries(
+            an_entry_that_cannot_be_read_and_then_a_stray_file().into_iter(),
+            root,
+            Kind::Accepted,
+            &mut found,
+        );
+        assert!(listing.is_none());
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(
+            found.unmeasured,
+            ["cannot read examples/unreadable: permission denied"]
+        );
+    }
+
+    #[test]
+    fn only_directories_in_ends_at_an_entry_that_cannot_be_read_and_reports_no_stray_after_it() {
+        let root = std::path::Path::new("/corpus");
+        let mut found = Findings::default();
+        only_directories_in(
+            an_entry_that_cannot_be_read_and_then_a_stray_file().into_iter(),
+            root,
+            &["exchange-a"],
+            &mut found,
+        );
+        assert!(found.failures.is_empty(), "{:?}", found.failures);
+        assert_eq!(
+            found.unmeasured,
+            ["cannot read examples/unreadable: permission denied"]
         );
     }
 

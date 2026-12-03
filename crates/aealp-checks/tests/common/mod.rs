@@ -82,12 +82,19 @@ pub fn write_json(path: &Path, value: &Value) {
 /// directory of each exchange, the directory of the acknowledgement last. D3 reads the places of A
 /// and C, D4 that of B, and D2 and D5 read all of them.
 pub const STRAY_PLACES: [&str; 5] = [
-    "examples",
-    "examples/exchange-a",
-    "examples/exchange-b",
-    "examples/exchange-c",
-    "examples/exchange-ack",
+    STRAY_EXAMPLES,
+    STRAY_EXCHANGE_A,
+    STRAY_EXCHANGE_B,
+    STRAY_EXCHANGE_C,
+    STRAY_EXCHANGE_ACK,
 ];
+
+/// The places of [`STRAY_PLACES`], each by name, for a test that reads some of them and not all.
+pub const STRAY_EXAMPLES: &str = "examples";
+pub const STRAY_EXCHANGE_A: &str = "examples/exchange-a";
+pub const STRAY_EXCHANGE_B: &str = "examples/exchange-b";
+pub const STRAY_EXCHANGE_C: &str = "examples/exchange-c";
+pub const STRAY_EXCHANGE_ACK: &str = "examples/exchange-ack";
 
 /// Puts one entry of each kind that no check allows into `place` below `root`: a file, a
 /// directory, a symbolic link to a directory and a symbolic link to nothing. Returns the path of
