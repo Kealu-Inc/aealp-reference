@@ -6,7 +6,8 @@ on:
 permissions:
   contents: read
 
-# A job takes most of an hour, so a new push to the same pull request cancels the run that is still going.
+# A job takes about an hour (57 minutes in the first green run with the lint gate), so a new push to
+# the same pull request cancels the run that is still going.
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
@@ -21,8 +22,9 @@ jobs:
   rust:
     name: fmt, clippy and tests on x86_64 Linux
     runs-on: ubuntu-24.04
-    # The five green jobs that ran without the lint gate took 38 to 54 minutes; the gate adds the
-    # install of cargo-audit and the audit, and the limit leaves room for a slower runner.
+    # The five green jobs that ran without the lint gate took 38 to 54 minutes. The first green job
+    # with it took 56 minutes 58 seconds: the tests 49 minutes 16 seconds, the install of cargo-audit
+    # 5 minutes 53 seconds and the lint gate 92 seconds. The limit leaves room for a slower runner.
     timeout-minutes: 90
     steps:
       - name: Check out the pull request
@@ -51,7 +53,9 @@ jobs:
           cargo fetch --locked --manifest-path crates/aealp-second-check/Cargo.toml
 
       # The version is pinned, so that a run does not change when a new release of the tool changes
-      # what it reports. Change the version in a pull request of its own.
+      # what it reports. Change the version in a pull request of its own. The advisory database is
+      # not pinned: a new advisory for a crate in either Cargo.lock fails the job on a day when no
+      # code changed, and the audit has no list of advisories to ignore.
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked --version 0.22.2
 

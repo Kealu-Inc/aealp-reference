@@ -1,6 +1,9 @@
 //! Helpers that the integration tests share: running the built program and writing small files for it to read.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "each integration test file takes this module and uses some of its helpers, so the rest read as unused in that file"
+)]
 
 use std::ffi::OsStr;
 use std::fs;

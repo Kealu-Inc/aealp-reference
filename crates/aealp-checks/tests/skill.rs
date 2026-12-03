@@ -28,7 +28,10 @@ use common::{read_json, repo};
 // file, and the test of the module holds it while it moves the built file aside and back, so that
 // no build runs in those times. The lock belongs to this test file alone. The target directory of
 // the module is not used here.
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "this file uses `building` and `first_program` of the module, and the other test files that share it use the rest"
+)]
 mod launcher_support;
 use launcher_support::{building, first_program};
 

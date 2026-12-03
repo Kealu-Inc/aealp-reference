@@ -21,8 +21,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod common;
-// The module is shared by eight test files, and each file uses part of it.
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "the launcher tests share this module, and each test file uses part of it"
+)]
 mod launcher_support;
 use common::{copy_tree, repo};
 use launcher_support::{run_building, target_dir};
