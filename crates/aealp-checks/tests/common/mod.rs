@@ -4,7 +4,10 @@
 //! and uses some of them. The tests of the launchers of D2 to D7, of the second crate and of the
 //! skill (`launcher` and `launcher_d3` to `launcher_d7`, `second_crate` and `skill`) add
 //! `launcher_support`.
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "each test file takes this module and uses some of its helpers, so the rest read as unused in that file"
+)]
 #![expect(
     clippy::unwrap_used,
     clippy::expect_used,

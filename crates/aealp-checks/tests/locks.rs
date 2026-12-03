@@ -61,9 +61,9 @@
 //!   and its test hangs or panics;
 //! - whether each test of a file in `OTHER` takes the lock of its own file;
 //! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
-//!   `d6_install.rs`, `d7.rs`, `lint.rs`, `locks.rs` and `rust_version.rs` give none, so a second
-//!   test of `d6_install.rs` that starts the real `install.sh`, or a test of one of the other four
-//!   that builds, is not found.
+//!   `d6_install.rs`, `d7.rs`, `locks.rs` and `rust_version.rs` give none, so a second test of
+//!   `d6_install.rs` that starts the real `install.sh`, or a test of one of the other three that
+//!   builds, is not found.
 //!
 //! The reader of the sources is plain text matching, and it reads some text wrongly:
 //!
@@ -158,8 +158,8 @@ const OTHER: [(&str, &str, &str); 10] = [
     ),
     (
         "lint.rs",
-        "",
-        "every start of the program or of the launcher gets a PATH of its own that holds stand-ins for cargo and shellcheck, so no test starts the real cargo or builds; the two starts without it stop at the launcher's own refusal, for a symbolic link to it and for a copy in a folder that holds no lint, before cargo",
+        "let _serial = serial();",
+        "every start of the program or of the launcher gets a PATH of its own that holds stand-ins for cargo and shellcheck, so no test starts the real cargo or builds; the two starts without it stop at the launcher's own refusal, for a symbolic link to it and for a copy in a folder that holds no lint, before cargo; the tests also hold a lock of their own, one at a time, so that a script a test has just written is not refused as busy by a process that another test starts",
     ),
     (
         "locks.rs",
@@ -635,9 +635,9 @@ fn the_lists_name_each_file_once_and_each_exemption_a_reason() {
 }
 
 #[test]
-fn the_files_of_other_that_give_no_word_of_a_lock_are_the_five_the_head_names() {
+fn the_files_of_other_that_give_no_word_of_a_lock_are_the_four_the_head_names() {
     // The head of the file says that the reason of each of these files is not read against its
-    // source. A sixth file, or one that gains a lock word, changes that sentence.
+    // source. A fifth file, or one that gains a lock word, changes that sentence.
     let mut files: Vec<&str> = OTHER
         .iter()
         .filter(|(_, own_lock, _)| own_lock.is_empty())
@@ -646,13 +646,7 @@ fn the_files_of_other_that_give_no_word_of_a_lock_are_the_five_the_head_names() 
     files.sort_unstable();
     assert_eq!(
         files,
-        [
-            "d6_install.rs",
-            "d7.rs",
-            "lint.rs",
-            "locks.rs",
-            "rust_version.rs"
-        ]
+        ["d6_install.rs", "d7.rs", "locks.rs", "rust_version.rs"]
     );
 }
 

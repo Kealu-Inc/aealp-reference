@@ -1,7 +1,8 @@
-//! Each program that takes arguments (`d2`, `d3`, `d4`, `d5`, `d7`, `pins`, `d6-install`) prints
-//! `unmeasured:` and exits 2 when an argument is not valid UTF-8, and does not panic. `d5` and
-//! `d6-install` take the value of `--root` as a path, which on unix need not be UTF-8, so for them
-//! a path of that kind is a root that cannot be read; the other five read every argument as text.
+//! Each program that takes arguments (`d2`, `d3`, `d4`, `d5`, `d7`, `lint`, `pins`, `d6-install`)
+//! prints `unmeasured:` and exits 2 when an argument is not valid UTF-8, and does not panic. `d5`
+//! and `d6-install` take the value of `--root` as a path, which on unix need not be UTF-8, so for
+//! them a path of that kind is a root that cannot be read; the other six read every argument as
+//! text.
 //! The launchers pass their arguments on, so what a program takes is what its launcher takes.
 
 #![cfg(unix)]
@@ -18,11 +19,12 @@ mod common;
 use common::repo;
 
 /// The program, its path, and whether it reads the value of `--root` as text.
-const PROGRAMS: [(&str, &str, bool); 7] = [
+const PROGRAMS: [(&str, &str, bool); 8] = [
     ("d2", env!("CARGO_BIN_EXE_d2"), true),
     ("d3", env!("CARGO_BIN_EXE_d3"), true),
     ("d4", env!("CARGO_BIN_EXE_d4"), true),
     ("d7", env!("CARGO_BIN_EXE_d7"), true),
+    ("lint", env!("CARGO_BIN_EXE_lint"), true),
     ("pins", env!("CARGO_BIN_EXE_pins"), true),
     ("d5", env!("CARGO_BIN_EXE_d5"), false),
     ("d6-install", env!("CARGO_BIN_EXE_d6-install"), false),
@@ -66,7 +68,7 @@ fn an_option_that_is_not_utf_8_is_unmeasured_for_each_program() {
     for (name, program, text) in PROGRAMS {
         let args = [bad];
         let lines = unmeasured_lines(name, &args, &run(program, &args));
-        // The five programs that read every argument as text print the argument after the reason;
+        // The six programs that read every argument as text print the argument after the reason;
         // `d5` and `d6-install` do not.
         let expected = if text {
             "unmeasured: an argument is not valid UTF-8: \"\\xFF\""
@@ -127,7 +129,7 @@ fn a_value_that_is_not_utf_8_is_unmeasured_for_each_program() {
                 }
             } else {
                 // An argument after the root is read as text, and these two programs do not print
-                // the argument where the five others do.
+                // the argument where the six others do.
                 assert_eq!(args.len(), 3, "{name} {args:?}");
                 assert_eq!(
                     lines,
