@@ -220,7 +220,7 @@ It prints a line with the current time, then:
 
 The exit status is 0 when the list is true, 1 when it is not, and 2 when `pins` cannot make the check.
 
-Every line is written with its control characters escaped, as the checks write them: `\n`, `\r`, `\xNN`, `\u{2028}` and `\u{2029}`. A directory or a file name that holds a newline cannot start a line of its own. This holds for the `unmeasured:` line of the sweep too.
+Every line is written with its control characters escaped, as the checks write them: `\n`, `\r`, `\xNN`, `\u{2028}` and `\u{2029}`. A directory or a file name that holds a newline cannot start a line of its own. This holds for the `unmeasured:` line of the sweep too. In that line a backslash of a directory or file name is written doubled (`\\`), as the checks write it, so that a directory named `a`, a backslash, `n` and `b` is written `a\\nb` and one named `a`, a newline and `b` is written `a\nb`. The lines of the report, such as the line for a case, leave a backslash as it is.
 
 The one line in another form is `unmeasured: unknown argument "<argument>"; the options are --root <dir> and --classes`. It quotes the argument as a Rust string in debug form: a tab is `\t`, DEL is `\u{7f}`, ESC is `\u{1b}`, U+0085 is `\u{85}`, and a quote and a backslash are escaped. It holds no control character and no line separator. A newline, a carriage return, U+2028 and U+2029 read the same in both forms.
 

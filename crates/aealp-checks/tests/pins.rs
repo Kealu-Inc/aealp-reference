@@ -635,8 +635,12 @@ fn the_program_prints_the_report_and_exits_with_whether_the_list_is_true() {
     );
 }
 
-/// Each character that a line of `pins` must not hold as it is, and the text that stands for it.
-const WRITTEN_OUT: [(char, &str); 8] = [
+/// Each character that a line of `pins` writes out in a name, and the text that stands for it. The
+/// characters after the backslash are ones that a line must not hold as they are. A backslash is
+/// written doubled, so that a name that holds the two characters `\n` cannot be read as one that
+/// holds a newline.
+const WRITTEN_OUT: [(char, &str); 9] = [
+    ('\\', "\\\\"),
     ('\n', "\\n"),
     ('\r', "\\r"),
     ('\t', "\\x09"),
@@ -649,8 +653,9 @@ const WRITTEN_OUT: [(char, &str); 8] = [
 
 /// The same characters in the one line that is not written as the checks write a name: the line for
 /// an argument that `pins` does not take quotes it in the debug form of a Rust string. The two
-/// forms differ for the tab, ESC, DEL and U+0085.
-const QUOTED: [(char, &str); 8] = [
+/// forms differ for the tab, ESC, DEL and U+0085, and a backslash is doubled in both.
+const QUOTED: [(char, &str); 9] = [
+    ('\\', "\\\\"),
     ('\n', "\\n"),
     ('\r', "\\r"),
     ('\t', "\\t"),
@@ -703,6 +708,30 @@ fn a_root_whose_name_holds_a_control_character_is_written_out_in_the_unmeasured_
             "{c:?}: {lines:?}"
         );
     }
+}
+
+#[test]
+fn a_root_named_with_a_backslash_and_one_named_with_a_newline_print_different_lines() {
+    let base = tempfile::tempdir().unwrap();
+    let backslash = base.path().join("a\\nb");
+    let newline = base.path().join("a\nb");
+    fs::create_dir(&backslash).unwrap();
+    fs::create_dir(&newline).unwrap();
+    let (code, with_backslash) = pins_lines(&["--root".as_ref(), backslash.as_os_str()]);
+    assert_eq!(code, Some(2), "{with_backslash:?}");
+    let (code, with_newline) = pins_lines(&["--root".as_ref(), newline.as_os_str()]);
+    assert_eq!(code, Some(2), "{with_newline:?}");
+    assert_ne!(with_backslash, with_newline);
+    assert_eq!(with_backslash.len(), 1, "{with_backslash:?}");
+    assert_eq!(with_newline.len(), 1, "{with_newline:?}");
+    assert!(
+        with_backslash[0].contains("/a\\\\nb/schemas/"),
+        "{with_backslash:?}"
+    );
+    assert!(
+        with_newline[0].contains("/a\\nb/schemas/"),
+        "{with_newline:?}"
+    );
 }
 
 #[test]

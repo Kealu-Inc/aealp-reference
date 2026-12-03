@@ -662,7 +662,7 @@ Every name and text that a line holds is escaped as `checks/d3` escapes it.
 
 `checks/d5` builds both programs and starts both on each case that `checks/d3` and `checks/d4` read, and on each case of the acknowledgement. It compares what each prints and its exit status with what the case expects and with what the other did. It also reads the files of the second crate, and the manifest and files of the first crate toward it, to find out whether the two crates stand apart.
 
-The second program writes its `error:` message on one line. Each control character of the message, and U+2028 and U+2029, is written out as [Escaped text](#escaped-text) says (`\n`, `\r`, `\xNN`, `\u{2028}`), with a backslash left as it is. So an option, an exchange or a file name from the command line cannot start a line of its own.
+The second program writes its `error:` message on one line. Each control character of the message, and U+2028 and U+2029, is written out as [Escaped text](#escaped-text) says (`\n`, `\r`, `\xNN`, `\u{2028}` and `\u{2029}`), with a backslash left as it is. So an option, an exchange or a file name from the command line cannot start a line of its own.
 
 ### Options
 
