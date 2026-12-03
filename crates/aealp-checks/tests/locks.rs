@@ -61,9 +61,9 @@
 //!   and its test hangs or panics;
 //! - whether each test of a file in `OTHER` takes the lock of its own file;
 //! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
-//!   `d6_install.rs`, `d7.rs`, `locks.rs` and `rust_version.rs` give none, so a second test of
-//!   `d6_install.rs` that starts the real `install.sh`, or a test of one of the other three that
-//!   builds, is not found.
+//!   `d6_install.rs`, `d7.rs`, `lint.rs`, `locks.rs` and `rust_version.rs` give none, so a second
+//!   test of `d6_install.rs` that starts the real `install.sh`, or a test of one of the other four
+//!   that builds, is not found.
 //!
 //! The reader of the sources is plain text matching, and it reads some text wrongly:
 //!
@@ -120,7 +120,7 @@ const LOCKED: [&str; 8] = [
 /// The test files that start `cargo`, or a program that does, and take no part in that lock: the
 /// file, a word of its own lock that must stay in its source (or nothing; the word and the source are
 /// compared with their white space taken out), and why it needs no part.
-const OTHER: [(&str, &str, &str); 9] = [
+const OTHER: [(&str, &str, &str); 10] = [
     (
         "d3.rs",
         "checker_being_built(",
@@ -155,6 +155,11 @@ const OTHER: [(&str, &str, &str); 9] = [
         "install_launcher.rs",
         "_guard = ONE_AT_A_TIME.lock()",
         "a lock of its own, held for each run of the real install.sh, which starts cargo run",
+    ),
+    (
+        "lint.rs",
+        "",
+        "every start of the program or of the launcher gets a PATH of its own that holds stand-ins for cargo and shellcheck, so no test starts the real cargo or builds; the one start without it stops at a symbolic link, before cargo",
     ),
     (
         "locks.rs",
@@ -630,9 +635,9 @@ fn the_lists_name_each_file_once_and_each_exemption_a_reason() {
 }
 
 #[test]
-fn the_files_of_other_that_give_no_word_of_a_lock_are_the_four_the_head_names() {
+fn the_files_of_other_that_give_no_word_of_a_lock_are_the_five_the_head_names() {
     // The head of the file says that the reason of each of these files is not read against its
-    // source. A fifth file, or one that gains a lock word, changes that sentence.
+    // source. A sixth file, or one that gains a lock word, changes that sentence.
     let mut files: Vec<&str> = OTHER
         .iter()
         .filter(|(_, own_lock, _)| own_lock.is_empty())
@@ -641,7 +646,13 @@ fn the_files_of_other_that_give_no_word_of_a_lock_are_the_four_the_head_names() 
     files.sort_unstable();
     assert_eq!(
         files,
-        ["d6_install.rs", "d7.rs", "locks.rs", "rust_version.rs"]
+        [
+            "d6_install.rs",
+            "d7.rs",
+            "lint.rs",
+            "locks.rs",
+            "rust_version.rs"
+        ]
     );
 }
 

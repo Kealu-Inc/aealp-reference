@@ -2,7 +2,7 @@
 
 This repository holds itself to its examples with six checks, numbered D2 to D7. The number opens the line that a check prints, `D2 passes: ...` or `D2 fails: ...`. This document says what D2 to D5 pass on, what the installer steps of D6 pass on, what D7 passes on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
 
-The programs are in the crate `crates/aealp-checks`. Each check has a shell launcher under `checks/`, from `d2` to `d7`. The installer steps of D6 also run alone, as the program `d6-install`, which has no launcher.
+The programs are in the crate `crates/aealp-checks`. Each check has a shell launcher under `checks/`, from `d2` to `d7`. The installer steps of D6 also run alone, as the program `d6-install`, which has no launcher. The lint gate, `checks/lint`, is not a numbered check: it reads no example, and [The lint gate](#the-lint-gate) describes it.
 
 | Run | What it checks |
 | --- | --- |
@@ -12,6 +12,7 @@ The programs are in the crate `crates/aealp-checks`. Each check has a shell laun
 | `checks/d5` | A second program, over every case, those of the acknowledgement included. |
 | `checks/d6` | The four installer steps, and then the trials. [trials.md](trials.md) describes it. |
 | `checks/d7` | `checks/d3`, `checks/d4`, `checks/d5` and `checks/d6`, one after the other. [The demonstration](#the-demonstration) describes it. |
+| `checks/lint` | The formatting check, clippy, the dependency audit and shellcheck. [The lint gate](#the-lint-gate) describes it. |
 | `cargo run -q -p aealp-checks --bin d6-install` | `install.sh`, in four steps. |
 
 The value constraints are checked by another program, `pins`. [checker.md](checker.md#value-constraints) describes it.
@@ -61,7 +62,7 @@ The launcher of `checks/d2` maps cargo's exit status like this:
 | 0 or 1 | No verdict line, as when cargo fails before the program runs (a toolchain that is not installed) or does nothing | Prints `unmeasured: cargo exited <n> without a D2 verdict line`. Exit 2. |
 | Any other | Anything | Prints `unmeasured: cargo exited <n>`. Exit 2. |
 
-The launchers of `checks/d3`, `checks/d4`, `checks/d5`, `checks/d6` and `checks/d7` apply the same rules to the lines that begin `D3 passes:`, `D4 passes:`, `D5 passes:`, `D6 passes:` and `D7 passes:` and to the matching `fails:` lines.
+The launchers of `checks/d3`, `checks/d4`, `checks/d5`, `checks/d6` and `checks/d7` apply the same rules to the lines that begin `D3 passes:`, `D4 passes:`, `D5 passes:`, `D6 passes:` and `D7 passes:` and to the matching `fails:` lines. The launcher of `checks/lint` applies them to the lines that begin `Lint passes:` and `Lint fails:`, and says `Lint verdict line` where the table says `D2 verdict line`.
 
 A launcher also does these things:
 
@@ -80,6 +81,7 @@ A launcher passes its arguments to its program.
 | `checks/d3`, `checks/d4` | `--root <dir>` and `--bin <file>`: the command line to start. |
 | `checks/d5` | `--root <dir>`, `--bin <file>`, `--second <dir>` and `--second-bin <file>`. |
 | `checks/d7` | `--root <dir>`, which the launcher reads from the repository that holds it when the path is relative (the program by itself reads it from its current directory), and `--time-limit <seconds>`: the time that each check may take. |
+| `checks/lint` | `--root <dir>`: the repository to lint, in place of the one that holds the launcher. |
 
 The root is the current directory when there is no `--root`. The launcher starts the program in the repository that holds it.
 
@@ -148,6 +150,75 @@ A check may take 3600 seconds. `--time-limit <seconds>` sets another time, a who
 A check that has not ended by then is read as unmeasured and is ended with the processes that `ps` shows below it at that moment, its children, their children and so on. `checks/d7` sends the signal TERM to the check and to them, which makes a launcher remove its temporary files, waits for up to 2 seconds until the check and they have ended, and then sends KILL to those that are still running. A process whose parent has ended before the listing, and a process that starts after it, is not one of them: it is not ended, it is not counted, and the `unmeasured:` line says nothing of it. A process number that the system gives to another process while D7 waits can get the KILL, and the wait is 2 seconds at most. When a process below the check is still running after the KILL, the `unmeasured:` line gives how many. A process that a check leaves behind after it has ended on its own is not ended: the output that it holds open is read for 2 seconds and no longer.
 
 Two causes change that, and the `unmeasured:` line names the cause. When `ps` cannot list the processes, only the check itself is ended, and the line says that they could not be listed. When the shell that sends the signals cannot be started, no TERM is sent and the processes below the check are not ended; the check itself is ended with KILL after the 2 seconds, so a launcher does not remove its temporary files. In that case the line says that a signal could not be sent and names the error of the shell. It does not say that the check got the KILL, and it gives no number for the processes below the check that run on, because the look that counts them needs the same shell.
+
+## The lint gate
+
+```
+./checks/lint
+```
+
+`checks/lint` runs the formatting check, clippy, the dependency audit and shellcheck over the repository, and exits 0 only when every one of them passed. It is not one of the numbered checks, and it reads no example. Its lines begin `Lint passes:` and `Lint fails:`, and its launcher is the one that [Running the checks](#running-the-checks) describes.
+
+It needs `cargo` with the `rustfmt` and `clippy` components, `cargo-audit` and `shellcheck`. `cargo audit` fetches the advisory database, so a run needs a network connection.
+
+### The seven steps
+
+The program runs seven steps, in this order, each with the repository root as its current directory and its standard output and standard error held:
+
+| Step | Name | Command |
+| --- | --- | --- |
+| 1 | `fmt` | `cargo fmt --all --check` |
+| 2 | `fmt second crate` | `cargo fmt --check --manifest-path crates/aealp-second-check/Cargo.toml` |
+| 3 | `clippy` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| 4 | `clippy second crate` | `cargo clippy --all-targets --locked --manifest-path crates/aealp-second-check/Cargo.toml -- -D warnings` |
+| 5 | `audit` | `cargo audit` |
+| 6 | `audit second crate` | `cargo audit --file crates/aealp-second-check/Cargo.lock` |
+| 7 | `shellcheck` | `shellcheck -s sh` over the files below |
+
+The second crate is outside the workspace, so the workspace commands leave it out, and steps 2, 4 and 6 are made for it. Step 4 keeps `--locked`: when the `Cargo.lock` of the second crate is out of date, cargo refuses and the step fails with the message of cargo.
+
+Step 7 reads `install.sh` first, and then every regular file directly under `checks/` whose first line is exactly `#!/bin/sh`, in the order of their names. The data files of `checks/` are not read, because their first line is not that. A symbolic link, a folder and the files below a folder are not read either.
+
+Every step runs, also after one that failed, so that one run shows every finding.
+
+### Output and exit status
+
+The program prints the time of the run (UTC, RFC 3339), then one line for each step, and then the verdict:
+
+```
+2026-12-03T10:00:00Z
+lint 1 fmt: ok
+lint 2 fmt second crate: ok
+lint 3 clippy: ok
+lint 4 clippy second crate: ok
+lint 5 audit: ok
+lint 6 audit second crate: ok
+lint 7 shellcheck: ok
+Lint passes: 7 steps, 0 findings
+```
+
+A step that exited with a code other than 0 has the line `lint <n> <name>: FAILED (rc <code>)`, and after it each line that the step printed. A line of standard output has `lint <n> | ` in front of it and a line of standard error has `lint <n> stderr | `, the lines of standard output first. Each line is written with its control characters escaped, as [Escaped text](#escaped-text) says, so that a tool cannot print a line that reads as a verdict of `checks/lint`.
+
+The exit status is:
+
+- 0 when all seven steps exited 0. The last line is `Lint passes: 7 steps, 0 findings`.
+- 1 when at least one step exited with a code that is not 0. The last line is `Lint fails: <k> of 7 steps`, with the number of the steps that failed.
+- 2 when a step could not be measured, or an argument or the bound variable is bad. The last line is `unmeasured: <reason>`.
+
+A step that cannot be measured is not counted as a pass or as a failure, and it ends the run at once: the steps after it do not run. The lines of the steps before it are printed, then what the step printed until then, then the `unmeasured:` line. These cases are unmeasured:
+
+- A step cannot be started, as when `cargo` or `shellcheck` is not installed.
+- A signal ends a step.
+- A step does not end within its bound, or its output cannot be read.
+- `install.sh` or the folder `checks/` cannot be read, a file under `checks/` that step 7 would read cannot be read, or a name under `checks/` is not valid UTF-8. The run stops before step 1 in these cases.
+
+A cargo subcommand that is not installed, such as `cargo audit` without `cargo-audit`, is not one of them. Cargo itself starts and exits with a code that is not 0, so the step fails and shows the message of cargo.
+
+### Options
+
+The launcher passes its arguments to its program, and the program takes `--root <dir>`: the repository to lint. The root is the current directory when there is no `--root`, and the launcher starts the program in the repository that holds it. Any other argument, and `--root` without its value, gives an `unmeasured:` line and exit 2.
+
+A step of cargo may take 1200 seconds and shellcheck may take 120 seconds. A step that reaches its bound is unmeasured: it gets the signal KILL, and the processes that it started are left to end on their own. The variable `AEALP_LINT_BOUND_SECONDS` sets the bound of every step to the whole number of seconds that it holds, 1 or more; the tests of the gate use it. A value that is not such a number gives `unmeasured: AEALP_LINT_BOUND_SECONDS needs a whole number of seconds, 1 or more` and exit 2, and no step runs.
 
 ## The examples
 

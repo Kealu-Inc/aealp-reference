@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 
-# A job takes 38 to 54 minutes, so a new push to the same pull request cancels the run that is still going.
+# A job takes most of an hour, so a new push to the same pull request cancels the run that is still going.
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
@@ -21,7 +21,8 @@ jobs:
   rust:
     name: fmt, clippy and tests on x86_64 Linux
     runs-on: ubuntu-24.04
-    # The five green jobs read so far took 38 to 54 minutes; the limit leaves room for a slower runner.
+    # The five green jobs that ran without the lint gate took 38 to 54 minutes; the gate adds the
+    # install of cargo-audit and the audit, and the limit leaves room for a slower runner.
     timeout-minutes: 90
     steps:
       - name: Check out the pull request
@@ -49,11 +50,19 @@ jobs:
           cargo fetch --locked
           cargo fetch --locked --manifest-path crates/aealp-second-check/Cargo.toml
 
-      - name: Format
-        run: cargo fmt --all --check
+      # The version is pinned, so that a run does not change when a new release of the tool changes
+      # what it reports. Change the version in a pull request of its own.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.22.2
 
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The runner image has shellcheck; the step fails the job if it does not.
+      - name: Print the version of shellcheck
+        run: shellcheck --version
+
+      # Runs the formatting check, clippy, the dependency audit and shellcheck, and exits 0 only
+      # when every step passed. docs/checks.md describes it.
+      - name: Lint
+        run: ./checks/lint
 
       - name: Tests
         run: cargo test --workspace --locked --no-fail-fast

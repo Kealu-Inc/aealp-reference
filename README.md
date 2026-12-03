@@ -239,7 +239,7 @@ crates/aealp-check/           the checker: a library and a command
 crates/aealp-second-check/    the second checker, which shares no code with the first; outside the workspace, with its own Cargo.lock
 crates/aealp-install/         the installer of the skill
 crates/aealp-checks/          the programs that check this repository against its examples
-checks/                       launchers for the six checks (`d2` to `d7`), and their data files
+checks/                       launchers for the six checks (`d2` to `d7`) and for the lint gate (`lint`), and their data files
 trials/prompts/               the three prompts that the agent trials (`d6`) give an agent
 skill/aealp/                  the agent skill
 install.sh                    the launcher of the installer
@@ -250,12 +250,17 @@ docs/                         reference documentation
 
 The repository holds itself to its examples with six checks. Each has a launcher under `checks/`, named `d2` to `d7` after the number that opens its pass line, as in `D2 passes: ...`. The numbers are names, and there is no `d1`. `d2` runs the checker library over the accepted and refused examples of the three exchanges and the acknowledgement. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case, the cases of the acknowledgement included, and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker. `d7` runs `d3`, `d4`, `d5` and `d6` in that order and passes when all four pass, so one command, `./checks/d7`, shows the whole repository at work. It needs the `claude` command, logged in, because it runs `d6`.
 
+The launcher `lint` is not one of the six checks. It runs the formatting check, clippy, the dependency audit and shellcheck, and exits 0 only when all of them pass.
+
 ## Build and test
 
 ```
 cargo build --workspace
 cargo test --workspace
+./checks/lint
 ```
+
+`./checks/lint` needs `cargo-audit` and `shellcheck` installed, and a network connection for the advisory database. It exits 1 when a step fails and 2 when a step cannot be run. [docs/checks.md](docs/checks.md#the-lint-gate) lists its steps.
 
 [docs/checks.md](docs/checks.md) describes the programs that hold the repository to its examples, including `d7`, [docs/trials.md](docs/trials.md) describes D6, the check that starts agent sessions, and [docs/development.md](docs/development.md) describes the build and the tests.
 

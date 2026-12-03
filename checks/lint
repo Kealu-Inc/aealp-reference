@@ -1,0 +1,65 @@
+#!/bin/sh
+# The directory of the launcher is taken from $0 by parameter expansion, so that no tool of the
+# system stands between the launcher and the repository it measures. It must hold the launcher
+# itself, and the launcher must not be a symbolic link: through a link, $0 names a directory that
+# can be another repository's parent. A symbolic link to a directory is followed (pwd -P).
+case $0 in
+*/*) dir=${0%/*} ;;
+*) dir=. ;;
+esac
+case $dir in
+'') dir=/ ;;
+esac
+here=
+if [ -f "$dir/lint" ] && [ ! -L "$0" ]; then
+    here=$(CDPATH='' cd -- "$dir" && pwd -P) || here=
+fi
+if [ -z "$here" ]; then
+    echo "unmeasured: cannot find the directory of the launcher"
+    exit 2
+fi
+cd "$here/.." || {
+    echo "unmeasured: cannot enter the repository root"
+    exit 2
+}
+out=
+err=
+trap 'rm -f "$out" "$err"' EXIT
+trap 'exit 2' HUP INT TERM
+out=$(mktemp "${TMPDIR:-/tmp}/lint-out.XXXXXXXX") || {
+    echo "unmeasured: cannot create a temporary file"
+    exit 2
+}
+err=$(mktemp "${TMPDIR:-/tmp}/lint-err.XXXXXXXX") || {
+    echo "unmeasured: cannot create a temporary file"
+    exit 2
+}
+# The status is captured in a variable that is not `status`, which zsh does not let a script set,
+# and with `||`, so that a shell started with -e does not stop here on a status other than 0.
+rc=0
+cargo run -q -p aealp-checks --bin lint -- "$@" >"$out" 2>"$err" || rc=$?
+cat "$out"
+cat "$err" >&2
+case $rc in
+0)
+    if grep -q '^Lint passes:' "$out"; then
+        if grep -q -e '^Lint fails:' -e '^unmeasured:' "$out"; then
+            echo "unmeasured: cargo exited 0 with a verdict line that contradicts it"
+            exit 2
+        fi
+        exit 0
+    fi
+    ;;
+1)
+    if grep -q '^Lint fails:' "$out"; then
+        exit 1
+    fi
+    ;;
+2) exit 2 ;;
+*)
+    echo "unmeasured: cargo exited $rc"
+    exit 2
+    ;;
+esac
+echo "unmeasured: cargo exited $rc without a Lint verdict line"
+exit 2

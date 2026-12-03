@@ -9,7 +9,9 @@
 //! prompts and checks what they write. The program `d6` runs the four steps of [`d6`] and then
 //! [`trials`], and `checks/d6` starts it. [`d7`] runs the launchers of D3 to D6 one after the
 //! other. [`pins`] measures which value-level constraints of the schemas those cases pin, and the
-//! program `pins` prints it.
+//! program `pins` prints it. [`lint`] is the lint gate, which runs the formatting check, clippy, the
+//! dependency audit and shellcheck, and the program `lint` runs it; `checks/lint` starts that
+//! program.
 //! What D2 to D5 read the cases with (the listing of a directory, the loading of a file, the
 //! findings and the report) is in the private module `corpus`, and `d2::Report`, `d3::Report`,
 //! `d4::Report` and `d5::Report` are its one report type, which `d7::Report` is as well.
@@ -22,6 +24,7 @@ pub mod d4;
 pub mod d5;
 pub mod d6;
 pub mod d7;
+pub mod lint;
 pub mod pins;
 mod pointer;
 pub mod required;

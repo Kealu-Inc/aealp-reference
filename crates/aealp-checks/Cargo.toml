@@ -47,6 +47,10 @@ name = "d7"
 path = "src/bin/d7.rs"
 
 [[bin]]
+name = "lint"
+path = "src/bin/lint.rs"
+
+[[bin]]
 name = "pins"
 path = "src/bin/pins.rs"
 

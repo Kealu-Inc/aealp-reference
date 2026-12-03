@@ -14,7 +14,7 @@ case $dir in
 esac
 here=
 if [ -f "$dir/install.sh" ] && [ ! -L "$0" ]; then
-    here=$(CDPATH= cd -- "$dir" && pwd -P) || here=
+    here=$(CDPATH='' cd -- "$dir" && pwd -P) || here=
 fi
 if [ -z "$here" ]; then
     echo "install.sh: cannot find the directory of the launcher" >&2
