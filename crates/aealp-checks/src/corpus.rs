@@ -603,6 +603,46 @@ mod tests {
         );
     }
 
+    /// A name that is not UTF-8 cannot be a name that a listing allows, whether the entry is a
+    /// directory (`only_directories_in`) or a file (`list_entries`). The directory is offered the
+    /// name that its lossy text would be, so that a listing that read the lossy text would allow it.
+    #[test]
+    fn a_name_that_is_not_utf_8_is_an_unexpected_entry() {
+        use std::os::unix::ffi::OsStringExt;
+        let root = std::path::Path::new("/corpus");
+        let name = std::ffi::OsString::from_vec(vec![0x61, 0xff]);
+        let entry = |is_file: bool, is_dir: bool| -> Vec<Taken> {
+            vec![Ok(Seen {
+                path: root.join("examples").join(&name),
+                name: name.clone(),
+                is_file,
+                is_dir,
+            })]
+        };
+        let expected = ["unexpected entry examples/a\u{fffd}"];
+
+        let mut found = Findings::default();
+        only_directories_in(
+            entry(false, true).into_iter(),
+            root,
+            &["a\u{fffd}"],
+            &mut found,
+        );
+        assert_eq!(found.failures, expected);
+        assert!(found.unmeasured.is_empty(), "{:?}", found.unmeasured);
+
+        let mut found = Findings::default();
+        let listing = list_entries(
+            entry(true, false).into_iter(),
+            root,
+            Kind::Accepted,
+            &mut found,
+        );
+        assert_eq!(found.failures, expected);
+        assert!(found.unmeasured.is_empty(), "{:?}", found.unmeasured);
+        assert!(listing.is_some_and(|l| l.examples.is_empty() && l.expects.is_empty()));
+    }
+
     #[test]
     fn a_directory_that_does_not_exist_has_no_unexpected_entry_and_one_that_cannot_be_read_is_unmeasured(
     ) {

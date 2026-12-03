@@ -39,6 +39,7 @@ use aealp_check::{Checker, Exchange, Names};
 use serde_json::Value;
 
 use crate::pointer::{escape, unescape, within};
+use crate::show_path;
 
 /// The keywords whose deletion is a class.
 const KEYWORDS: [&str; 8] = [
@@ -296,10 +297,14 @@ fn mutate(doc: &Value, class: &Class) -> Result<Value, String> {
     Ok(doc)
 }
 
+/// Reads and parses a JSON file. A path in a reason is written as [`show_path`] writes it, with a
+/// backslash doubled. The `pins` program writes out the control characters of a whole line and
+/// leaves its backslashes as they are, so a directory named `a`, a backslash, `n` and `b` and one
+/// named `a`, a newline and `b` would otherwise print the same line.
 fn read_json(path: &Path) -> Result<Value, String> {
     let text =
-        fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))
+        fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", show_path(path)))?;
+    serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", show_path(path)))
 }
 
 /// The `<name>.json` files of a directory that exists, sorted (a name that ends in
@@ -657,8 +662,9 @@ pub fn report(
 #[cfg(test)]
 mod tests {
     use super::Schema;
-    use super::{keyword_sites, mutate, parse_declared, Class, Mutation};
+    use super::{keyword_sites, mutate, parse_declared, sweep, Class, Mutation};
     use serde_json::json;
+    use std::fs;
 
     #[test]
     fn keywords_are_found_at_every_depth_and_names_and_data_are_not() {
@@ -719,6 +725,36 @@ mod tests {
             ..delete
         };
         assert!(mutate(&schema, &missing).is_err());
+    }
+
+    /// The line that the `pins` program prints when the sweep of the root `root` gives no
+    /// measure: the reason, as `bin/pins.rs` writes it.
+    fn unmeasured_line(root: &std::path::Path) -> String {
+        let Err(reason) = sweep(root) else {
+            panic!("a root without schemas is measured");
+        };
+        crate::escape_controls(&format!("unmeasured: {reason}"))
+    }
+
+    #[test]
+    fn a_backslash_and_a_newline_in_the_name_of_a_directory_print_different_lines() {
+        let base = tempfile::tempdir().unwrap();
+        let backslash = base.path().join("a\\nb");
+        let newline = base.path().join("a\nb");
+        fs::create_dir(&backslash).unwrap();
+        fs::create_dir(&newline).unwrap();
+        let (with_backslash, with_newline) =
+            (unmeasured_line(&backslash), unmeasured_line(&newline));
+        assert_ne!(with_backslash, with_newline);
+        // The backslash is doubled, and the newline is the two characters `\n`.
+        assert!(
+            with_backslash.contains("/a\\\\nb/schemas/"),
+            "{with_backslash}"
+        );
+        assert!(with_newline.contains("/a\\nb/schemas/"), "{with_newline}");
+        assert!(
+            !with_backslash.contains(char::is_control) && !with_newline.contains(char::is_control)
+        );
     }
 
     #[test]
