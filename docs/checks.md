@@ -212,7 +212,7 @@ A step that cannot be measured is not counted as a pass or as a failure, and it 
 - A step does not end within its bound, or its output cannot be read.
 - `install.sh` or the folder `checks/` cannot be read, a file under `checks/` that step 7 would read cannot be read, or a name under `checks/` is not valid UTF-8. The run stops before step 1 in these cases.
 
-A cargo subcommand that is not installed, such as `cargo audit` without `cargo-audit`, is not one of them. Cargo itself starts and exits with a code that is not 0, so the step fails and shows the message of cargo.
+A cargo subcommand that is not installed, such as `cargo audit` without `cargo-audit`, is not one of them. Cargo itself starts and exits with a code that is not 0, so the step fails and shows the message of cargo. The same holds when the advisory database cannot be fetched: `cargo audit` exits with a code that is not 0, steps 5 and 6 fail and the run exits 1, so a run without a network connection reads like a run that found a vulnerability, and the lines under each step say which.
 
 ### Options
 

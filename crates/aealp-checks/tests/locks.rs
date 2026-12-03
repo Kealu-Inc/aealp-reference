@@ -159,7 +159,7 @@ const OTHER: [(&str, &str, &str); 10] = [
     (
         "lint.rs",
         "",
-        "every start of the program or of the launcher gets a PATH of its own that holds stand-ins for cargo and shellcheck, so no test starts the real cargo or builds; the one start without it stops at a symbolic link, before cargo",
+        "every start of the program or of the launcher gets a PATH of its own that holds stand-ins for cargo and shellcheck, so no test starts the real cargo or builds; the two starts without it stop at the launcher's own refusal, for a symbolic link to it and for a copy in a folder that holds no lint, before cargo",
     ),
     (
         "locks.rs",

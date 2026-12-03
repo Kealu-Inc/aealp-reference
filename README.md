@@ -260,7 +260,7 @@ cargo test --workspace
 ./checks/lint
 ```
 
-`./checks/lint` needs `cargo-audit` and `shellcheck` installed, and a network connection for the advisory database. It exits 1 when a step fails and 2 when a step cannot be run. [docs/checks.md](docs/checks.md#the-lint-gate) lists its steps.
+`./checks/lint` needs `cargo-audit` and `shellcheck` installed, and a network connection for the advisory database. It exits 1 when a step fails, as when `cargo-audit` is not installed or the advisory database cannot be fetched, and 2 when a step cannot be measured, as when `shellcheck` is not installed. [docs/checks.md](docs/checks.md#the-lint-gate) lists its steps.
 
 [docs/checks.md](docs/checks.md) describes the programs that hold the repository to its examples, including `d7`, [docs/trials.md](docs/trials.md) describes D6, the check that starts agent sessions, and [docs/development.md](docs/development.md) describes the build and the tests.
 
