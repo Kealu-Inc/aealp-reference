@@ -30,7 +30,7 @@ use common::{read_json, repo};
 // the module is not used here.
 #[allow(
     dead_code,
-    reason = "this file uses `building` and `first_program` of the module, and the other test files that share it use the rest"
+    reason = "this file uses `building` and `first_program` of the module and not `target_dir` or `run_building`, which the launcher tests use"
 )]
 mod launcher_support;
 use launcher_support::{building, first_program};

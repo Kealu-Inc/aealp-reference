@@ -27,7 +27,7 @@ use aealp_checks::d7::CHECKS;
 mod common;
 #[allow(
     dead_code,
-    reason = "the launcher tests share this module, and each test file uses part of it"
+    reason = "this file uses `run_building` of the module and not `target_dir`, which `launcher.rs` uses"
 )]
 mod launcher_support;
 use common::repo;

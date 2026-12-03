@@ -2,7 +2,7 @@
 
 #![allow(
     dead_code,
-    reason = "each integration test file takes this module and uses some of its helpers, so the rest read as unused in that file"
+    reason = "the `corpus` test takes this module and does not use `scratch_file`, which `command_line` and `records` use"
 )]
 
 use std::ffi::OsStr;
