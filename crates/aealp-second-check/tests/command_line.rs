@@ -50,6 +50,15 @@ fn assert_error(output: &Output, context: &str) {
         1,
         "{context}: the error is one line: {message:?}"
     );
+    // The one line ends with the newline that closes it and holds no character that a reader takes
+    // for the end of a line or acts on: no control character, and neither U+2028 nor U+2029.
+    let line = message.strip_suffix('\n').unwrap_or(&message);
+    assert!(
+        !line
+            .chars()
+            .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}'),
+        "{context}: the error holds a control character or a line separator: {message:?}"
+    );
 }
 
 fn assert_usage_error(arguments: &[&str]) {
@@ -244,7 +253,7 @@ const FORGED: [(&str, &str); 4] = [
 ];
 
 #[test]
-fn an_unknown_option_that_holds_a_control_character_is_written_on_one_line() {
+fn an_unknown_option_that_holds_a_control_character_or_line_separator_is_written_on_one_line() {
     let task = accepted_task();
     for (name, shown) in FORGED {
         let output = run(&["--exchange", "a", &format!("-{name}"), &task]);
@@ -257,7 +266,7 @@ fn an_unknown_option_that_holds_a_control_character_is_written_on_one_line() {
 }
 
 #[test]
-fn an_exchange_that_holds_a_control_character_is_written_on_one_line() {
+fn an_exchange_that_holds_a_control_character_or_line_separator_is_written_on_one_line() {
     let task = accepted_task();
     for (name, shown) in FORGED {
         let output = run(&["--exchange", name, &task]);
@@ -270,7 +279,7 @@ fn an_exchange_that_holds_a_control_character_is_written_on_one_line() {
 }
 
 #[test]
-fn a_file_name_that_holds_a_control_character_is_written_on_one_line() {
+fn a_file_name_that_holds_a_control_character_or_line_separator_is_written_on_one_line() {
     for (name, shown) in FORGED {
         // A file that does not exist, and a file that is not JSON.
         let missing = scratch_file("forged-name-anchor.json", b"")

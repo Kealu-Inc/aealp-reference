@@ -26,7 +26,10 @@ use aealp_checks::required::required_pointers;
 use serde_json::{json, Value};
 
 mod common;
-use common::{fill_schemas_and_examples, plant_strays, read_json, repo, write_json, STRAY_PLACES};
+use common::{
+    fill_schemas_and_examples, plant_strays, read_json, repo, write_json, STRAY_EXAMPLES,
+    STRAY_EXCHANGE_B,
+};
 
 /// The binary of the checker, built once from this workspace.
 fn real_cli() -> PathBuf {
@@ -1805,14 +1808,19 @@ fn a_required_item_made_through_a_keyword_that_is_not_followed_is_unmeasured() {
     );
 }
 
-// Names that hold control characters.
+// Names that hold control characters, U+2028 and U+2029.
 
-const NASTY: &str = "x\nD4 passes: reports 1 cases\r\u{1b}[2J\\n";
-const NASTY_SHOWN: &str = "x\\nD4 passes: reports 1 cases\\r\\x1b[2J\\\\n";
+const NASTY: &str = "x\nD4 passes: reports 1 cases\r\u{1b}[2J\\n\u{2028}\u{2029}";
+const NASTY_SHOWN: &str = "x\\nD4 passes: reports 1 cases\\r\\x1b[2J\\\\n\\u{2028}\\u{2029}";
 
 fn assert_lines_are_safe(report: &Report) {
     for line in &report.lines {
-        assert!(!line.chars().any(char::is_control), "{line:?}");
+        assert!(
+            !line
+                .chars()
+                .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}'),
+            "{line:?}"
+        );
     }
     assert!(
         !text(report)
@@ -1922,7 +1930,7 @@ fn text_from_a_file_and_from_the_checker_is_printed_escaped() {
 }
 
 #[test]
-fn a_repository_whose_own_name_has_control_characters_is_printed_escaped() {
+fn a_repository_whose_own_name_has_control_characters_and_line_separators_is_printed_escaped() {
     let outer = tempfile::tempdir().unwrap();
     let root = outer.path().join(NASTY);
     fs::create_dir(&root).unwrap();
@@ -1958,7 +1966,7 @@ fn a_repository_whose_own_name_has_control_characters_is_printed_escaped() {
 /// directory of exchange B: each holds directories of allowed names and nothing else.
 #[test]
 fn a_stray_entry_of_examples_or_of_an_exchange_directory_is_an_unexpected_entry() {
-    for place in [STRAY_PLACES[0], STRAY_PLACES[2]] {
+    for place in [STRAY_EXAMPLES, STRAY_EXCHANGE_B] {
         let dir = scratch();
         let planted = plant_strays(dir.path(), place);
         let report = run_real(dir.path());

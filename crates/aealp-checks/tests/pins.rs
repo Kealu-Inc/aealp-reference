@@ -691,7 +691,8 @@ fn pins_lines(arguments: &[&std::ffi::OsStr]) -> (Option<i32>, Vec<String>) {
 }
 
 #[test]
-fn a_root_whose_name_holds_a_control_character_is_written_out_in_the_unmeasured_line() {
+fn a_root_whose_name_holds_a_control_character_or_line_separator_is_written_out_in_the_unmeasured_line(
+) {
     for (c, shown) in WRITTEN_OUT {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join(format!("a{c}error: root"));
@@ -735,7 +736,8 @@ fn a_root_named_with_a_backslash_and_one_named_with_a_newline_print_different_li
 }
 
 #[test]
-fn a_corpus_file_whose_name_holds_a_control_character_is_written_out_in_the_unmeasured_line() {
+fn a_corpus_file_whose_name_holds_a_control_character_or_line_separator_is_written_out_in_the_unmeasured_line(
+) {
     for (c, shown) in WRITTEN_OUT {
         let dir = scratch();
         fs::write(
@@ -757,7 +759,8 @@ fn a_corpus_file_whose_name_holds_a_control_character_is_written_out_in_the_unme
 }
 
 #[test]
-fn an_argument_with_a_control_character_is_quoted_in_the_form_the_documents_give() {
+fn an_argument_with_a_control_character_or_line_separator_is_quoted_in_the_form_the_documents_give()
+{
     for (c, shown) in QUOTED {
         let argument = format!("--x{c}error: forged");
         let (code, lines) = pins_lines(&[argument.as_ref()]);
