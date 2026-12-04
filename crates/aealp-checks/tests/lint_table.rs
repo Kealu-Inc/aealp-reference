@@ -152,7 +152,7 @@ fn faults_of_the_copy(root: &str, second: &str) -> Vec<String> {
     }
     for (table, copy, at_least) in [
         ("[workspace.lints.rust]", "[lints.rust]", 1),
-        ("[workspace.lints.clippy]", "[lints.clippy]", 6),
+        ("[workspace.lints.clippy]", "[lints.clippy]", 7),
     ] {
         let wanted = entries(root, table);
         if wanted.len() < at_least {
@@ -506,7 +506,7 @@ fn the_lints_of_two_manifests_are_the_same_when_both_hold_the_same_or_neither_ho
 #[test]
 fn a_table_of_the_root_below_its_floor_is_a_fault_for_each_table() {
     // A lint taken out of both manifests leaves them equal, and the fault is the count: `rust` has
-    // one entry and `clippy` six. Both taken out give two faults, in the order of the two tables.
+    // one entry and `clippy` seven. Both taken out give two faults, in the order of the two tables.
     let root =
         fs::read_to_string(repo().join("Cargo.toml")).expect("the root manifest can be read");
     let second = fs::read_to_string(repo().join(SECOND))
@@ -520,7 +520,7 @@ fn a_table_of_the_root_below_its_floor_is_a_fault_for_each_table() {
     let rust = "unsafe_code = \"forbid\"\n";
     assert_eq!(
         faults_of_the_copy(&without(&root, clippy), &without(&second, clippy)),
-        ["[workspace.lints.clippy] of the root manifest has 5 entries, and it has at least 6"]
+        ["[workspace.lints.clippy] of the root manifest has 6 entries, and it has at least 7"]
     );
     assert_eq!(
         faults_of_the_copy(&without(&root, rust), &without(&second, rust)),
@@ -534,7 +534,7 @@ fn a_table_of_the_root_below_its_floor_is_a_fault_for_each_table() {
         faults_of_the_copy(&no_root, &no_second),
         [
             "[workspace.lints.rust] of the root manifest has 0 entries, and it has at least 1",
-            "[workspace.lints.clippy] of the root manifest has 5 entries, and it has at least 6"
+            "[workspace.lints.clippy] of the root manifest has 6 entries, and it has at least 7"
         ]
     );
 }

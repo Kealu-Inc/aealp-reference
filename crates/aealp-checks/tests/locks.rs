@@ -45,7 +45,10 @@
 //! - A file in `OTHER` starts `cargo` and names the reason it needs no part in that lock, and where
 //!   the file has a lock of its own, a word of that lock is still in its source. The word and the
 //!   source are compared with their white space taken out, so a chain that rustfmt puts over
-//!   several lines still holds the word.
+//!   several lines still holds the word. In a file that `EVERY_TEST` names, which is `lint.rs`,
+//!   each test function holds the word: a test is a function under `#[test]` that opens at the
+//!   first column, and the number of `#[test]` in the source must be the number of tests read, so
+//!   that a test the reader cannot see is a fault and not a pass.
 //!
 //! The test reads words and not meaning. It does not find:
 //!
@@ -59,10 +62,13 @@
 //! - a part that takes `building()` and then runs a command through `run_building`, calls
 //!   `first_program`, or calls a helper of the file that does either: the part counts as covered,
 //!   and its test hangs or panics;
-//! - whether each test of a file in `OTHER` takes the lock of its own file;
+//! - whether each test of a file in `OTHER` that `EVERY_TEST` does not name takes the lock of its
+//!   own file, and whether the function that `lint.rs` calls for its lock locks anything: a
+//!   `serial()` that locks nothing passes;
 //! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
-//!   `d6_install.rs`, `d7.rs`, `locks.rs` and `rust_version.rs` give none, so a second test of
-//!   `d6_install.rs` that starts the real `install.sh`, or a test of one of the other three that
+//!   `arguments.rs`, `d6_install.rs`, `d7.rs`, `locks.rs` and `rust_version.rs` give none, so a
+//!   second test of `d6_install.rs` that starts the real `install.sh`, a start of `lint` in
+//!   `arguments.rs` with an argument that is valid UTF-8, or a test of one of the other three that
 //!   builds, is not found.
 //!
 //! The reader of the sources is plain text matching, and it reads some text wrongly:
@@ -120,7 +126,12 @@ const LOCKED: [&str; 8] = [
 /// The test files that start `cargo`, or a program that does, and take no part in that lock: the
 /// file, a word of its own lock that must stay in its source (or nothing; the word and the source are
 /// compared with their white space taken out), and why it needs no part.
-const OTHER: [(&str, &str, &str); 10] = [
+const OTHER: [(&str, &str, &str); 11] = [
+    (
+        "arguments.rs",
+        "",
+        "every program it starts gets an argument that is not valid UTF-8 and ends at its arguments, or at a root that cannot be read, with `unmeasured:` lines and exit 2, as the tests read them whole; for `lint`, src/bin/lint.rs returns exit 2 from `arguments()` before it reaches `lint::run`, which starts the steps of the gate with `cargo`, so no step starts",
+    ),
     (
         "d3.rs",
         "checker_being_built(",
@@ -173,6 +184,10 @@ const OTHER: [(&str, &str, &str); 10] = [
     ),
 ];
 
+/// The files of `OTHER` whose every test function holds the word of the lock of its own that `OTHER`
+/// names for the file: the tests of `lint.rs` run one at a time, each with `let _serial = serial();`.
+const EVERY_TEST: [&str; 1] = ["lint.rs"];
+
 /// The functions of a file in `LOCKED` that start a command or the build with no lock, no `PATH`
 /// of their own and no unknown toolchain: the file, the function and why none is needed.
 const EXEMPT: [(&str, &str, &str); 2] = [
@@ -189,13 +204,16 @@ const EXEMPT: [(&str, &str, &str); 2] = [
 ];
 
 /// The words that show a test file starts `cargo`, outside its comment lines: the program, the
-/// variable `CARGO`, the library function that builds the checker, a launcher and the installer.
-const STARTS_CARGO: [&str; 5] = [
+/// variable `CARGO`, the library function that builds the checker, a launcher, the installer, and
+/// the lint gate, by its launcher and by its program, which starts `cargo` for each step.
+const STARTS_CARGO: [&str; 7] = [
     "cargo",
     "\"CARGO\"",
     "build_cli(",
     "checks/d",
     "\"install.sh\"",
+    "checks/lint",
+    "CARGO_BIN_EXE_lint",
 ];
 
 /// The words that show a function runs a command or builds the checker.
@@ -311,6 +329,36 @@ fn parts(code: &str) -> Vec<String> {
     parts
 }
 
+/// The test functions of a file, each with its name and its part: a function that opens at the first
+/// column under an attribute `#[test]` that opens there too, with other attributes between them or
+/// none. A function that has no `#[test]` is no test, and a `#[test]` that is not at the first column
+/// is not read; `tests_not_read` counts those.
+fn tests_of(code: &str) -> Vec<(String, String)> {
+    let mut tests = Vec::new();
+    let mut marked = false;
+    for part in parts(code) {
+        if part.starts_with('#') {
+            marked |= part.starts_with("#[test]");
+            continue;
+        }
+        if marked {
+            if let Some(name) = function_name(&part) {
+                tests.push((name.to_owned(), part));
+            }
+        }
+        marked = false;
+    }
+    tests
+}
+
+/// How many `#[test]` of `code` are not at the first column of a line, or are not followed by a
+/// function: the number of them less the number of tests that `tests_of` reads.
+fn tests_not_read(code: &str) -> usize {
+    code.matches("#[test]")
+        .count()
+        .saturating_sub(tests_of(code).len())
+}
+
 /// The name of the function that a part declares, whatever comes before `fn` in its first line:
 /// `pub`, `pub(crate)`, `async`, `const` or `unsafe`.
 fn function_name(part: &str) -> Option<&str> {
@@ -417,6 +465,39 @@ fn faults_with(
         }
         if locked.contains(&file) {
             faults.push(format!("{file} is in both LOCKED and OTHER"));
+        }
+    }
+    for file in EVERY_TEST {
+        let Some(code) = sources.get(file) else {
+            faults.push(format!("{file} is in EVERY_TEST and is not a test file"));
+            continue;
+        };
+        let own_lock = other
+            .iter()
+            .find(|(name, _, _)| *name == file)
+            .map_or("", |(_, word, _)| *word);
+        if own_lock.is_empty() {
+            faults.push(format!(
+                "{file} is in EVERY_TEST and gives no word of a lock in OTHER"
+            ));
+            continue;
+        }
+        let tests = tests_of(code);
+        if tests.is_empty() {
+            faults.push(format!("{file} is in EVERY_TEST and holds no test"));
+        }
+        for (name, part) in &tests {
+            if !without_white_space(part).contains(&without_white_space(own_lock)) {
+                faults.push(format!(
+                    "{file}: {name} is a test and does not hold `{own_lock}`, the lock of its file"
+                ));
+            }
+        }
+        let unread = tests_not_read(code);
+        if unread > 0 {
+            faults.push(format!(
+                "{file} has {unread} more `#[test]` than tests that the reader finds at the first column of a line"
+            ));
         }
     }
     for (file, function, _) in EXEMPT {
@@ -635,9 +716,9 @@ fn the_lists_name_each_file_once_and_each_exemption_a_reason() {
 }
 
 #[test]
-fn the_files_of_other_that_give_no_word_of_a_lock_are_the_four_the_head_names() {
+fn the_files_of_other_that_give_no_word_of_a_lock_are_the_five_the_head_names() {
     // The head of the file says that the reason of each of these files is not read against its
-    // source. A fifth file, or one that gains a lock word, changes that sentence.
+    // source. A sixth file, or one that gains a lock word, changes that sentence.
     let mut files: Vec<&str> = OTHER
         .iter()
         .filter(|(_, own_lock, _)| own_lock.is_empty())
@@ -646,7 +727,13 @@ fn the_files_of_other_that_give_no_word_of_a_lock_are_the_four_the_head_names() 
     files.sort_unstable();
     assert_eq!(
         files,
-        ["d6_install.rs", "d7.rs", "locks.rs", "rust_version.rs"]
+        [
+            "arguments.rs",
+            "d6_install.rs",
+            "d7.rs",
+            "locks.rs",
+            "rust_version.rs"
+        ]
     );
 }
 
@@ -931,7 +1018,7 @@ fn a_new_test_file_that_starts_cargo_by_its_variable_the_installer_or_the_librar
 }
 
 /// One file for each word of `STARTS_CARGO`, holding that word and no other word of the list.
-const CARGO_FILES: [(&str, &str); 5] = [
+const CARGO_FILES: [(&str, &str); 7] = [
     (
         "cargo",
         "fn build() {\n    let program = \"cargo build\";\n}\n",
@@ -951,6 +1038,14 @@ const CARGO_FILES: [(&str, &str); 5] = [
     (
         "\"install.sh\"",
         "fn build() {\n    let installer = repo().join(\"install.sh\");\n}\n",
+    ),
+    (
+        "checks/lint",
+        "fn build() {\n    let launcher = repo().join(\"checks/lint\");\n}\n",
+    ),
+    (
+        "CARGO_BIN_EXE_lint",
+        "fn build() {\n    let program = env!(\"CARGO_BIN_EXE_lint\");\n}\n",
     ),
 ];
 
@@ -1061,6 +1156,138 @@ fn a_statement_of_install_launcher_that_keeps_the_binding_and_takes_no_lock_is_f
             "{what}"
         );
     }
+}
+
+/// The fault that a test of `lint.rs` named `name` gives when it lacks the lock of its file.
+fn lint_rs_lacks_the_lock(name: &str) -> String {
+    format!(
+        "lint.rs: {name} is a test and does not hold `let _serial = serial();`, the lock of its file"
+    )
+}
+
+/// A stand-in for `lint.rs`, so that the tests of the reader of its tests do not depend on the
+/// tests of the real file: a helper, then one test for each of `names`, each with the lock of
+/// `OTHER` and a start of `cargo` in a string, except the test named `without`, which has no lock.
+fn lint_rs_stand_in(names: &[&str], without: &str) -> String {
+    let tests: String = names
+        .iter()
+        .map(|name| {
+            let lock = if *name == without {
+                ""
+            } else {
+                "    let _serial = serial();\n"
+            };
+            [
+                "\n#[test]\nfn ",
+                name,
+                "() {\n    let program = \"cargo\";\n",
+                lock,
+                "}\n",
+            ]
+            .concat()
+        })
+        .collect();
+    ["fn serial() {}\n", &tests].concat()
+}
+
+/// The faults that `code` adds to the sources when it takes the place of `lint.rs`.
+fn added_by_lint_rs(code: &str) -> Vec<String> {
+    added_by(|sources| code.clone_into(source_mut(sources, "lint.rs")))
+}
+
+#[test]
+fn a_test_of_lint_rs_that_lacks_the_lock_is_found() {
+    // The lock taken out of one test at a time, each in its turn: the first, the middle one and the
+    // last. The word stays in the others, so a look for the word in the whole file sees nothing, and
+    // the fault is that one test.
+    let names = ["first", "second", "third"];
+    assert_eq!(
+        added_by_lint_rs(&lint_rs_stand_in(&names, "")),
+        Vec::<String>::new()
+    );
+    for name in names {
+        assert_eq!(
+            added_by_lint_rs(&lint_rs_stand_in(&names, name)),
+            vec![lint_rs_lacks_the_lock(name)],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_test_with_an_attribute_between_is_read_and_a_helper_is_not() {
+    // A function with no `#[test]` is no test and needs no lock, and a test with another attribute
+    // between `#[test]` and its function is read.
+    let mut code = lint_rs_stand_in(&["first"], "");
+    code.push_str("\nfn helper() {}\n\n#[test]\n#[should_panic]\nfn second() {}\n");
+    assert_eq!(
+        added_by_lint_rs(&code),
+        vec![lint_rs_lacks_the_lock("second")]
+    );
+}
+
+#[test]
+fn a_test_of_lint_rs_that_the_reader_cannot_see_is_a_fault() {
+    // A `#[test]` that does not open at the first column, as in a module, is not read as a test, so
+    // the count of the words `#[test]` is the one more.
+    let mut code = lint_rs_stand_in(&["first"], "");
+    code.push_str("\nmod nested {\n    #[test]\n    fn hidden() {}\n}\n");
+    assert_eq!(
+        added_by_lint_rs(&code),
+        vec!["lint.rs has 1 more `#[test]` than tests that the reader finds at the first column of a line"]
+    );
+}
+
+#[test]
+fn lint_rs_in_every_test_but_not_a_test_file_or_with_no_word_is_found() {
+    let found = added_by(|sources| {
+        take_out_file(sources, "lint.rs");
+    });
+    assert_eq!(
+        found,
+        vec![
+            "lint.rs is in OTHER and is not a test file",
+            "lint.rs is in EVERY_TEST and is not a test file"
+        ]
+    );
+    // The constants cannot be changed in memory, so this takes `faults_with` and a list `OTHER`
+    // that gives `lint.rs` no word of a lock.
+    let sources = sources();
+    let before = faults(&sources);
+    let other: Vec<(&str, &str, &str)> = OTHER
+        .iter()
+        .map(|&(file, word, reason)| (file, if file == "lint.rs" { "" } else { word }, reason))
+        .collect();
+    let found = new_faults(&before, faults_with(&sources, &LOCKED, &other));
+    assert_eq!(
+        found,
+        vec!["lint.rs is in EVERY_TEST and gives no word of a lock in OTHER"]
+    );
+}
+
+#[test]
+fn arguments_rs_is_in_other_for_its_start_of_the_lint_gate() {
+    // The file holds `CARGO_BIN_EXE_lint` and no other word of `STARTS_CARGO`, so it is found as a
+    // file that starts `cargo` and is in neither list when `OTHER` does not name it, and `OTHER`
+    // refuses its entry when the file holds no word.
+    let sources = sources();
+    let before = faults(&sources);
+    let other: Vec<(&str, &str, &str)> = OTHER
+        .iter()
+        .copied()
+        .filter(|(file, _, _)| *file != "arguments.rs")
+        .collect();
+    let found = new_faults(&before, faults_with(&sources, &LOCKED, &other));
+    assert_eq!(found, vec![format!("arguments.rs {NEW_FILE_FAULT}")]);
+    let found = added_by(|sources| {
+        let code = source_mut(sources, "arguments.rs");
+        assert!(
+            code.contains("CARGO_BIN_EXE_lint"),
+            "arguments.rs is in OTHER for this word"
+        );
+        *code = code.replace("CARGO_BIN_EXE_lint", "CARGO_BIN_EXE_x");
+    });
+    assert_eq!(found, vec!["arguments.rs is in OTHER and starts no cargo"]);
 }
 
 #[test]
