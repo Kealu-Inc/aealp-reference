@@ -39,7 +39,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use aealp_checks::d3::build_cli;
 
 mod common;
-use common::{copy_tree, repo, toolchain};
+use common::{copy_tree, is_control_or_separator, repo, toolchain};
 
 const D6: &str = env!("CARGO_BIN_EXE_d6");
 
@@ -1755,13 +1755,14 @@ fn an_argument_that_holds_a_token_prefix_is_not_printed_and_one_that_does_not_is
 #[test]
 fn what_an_agent_wrote_cannot_make_a_line_of_its_own() {
     // The line of a refused trial is the first refused line of the checker, with its control
-    // characters written out. The checker prints nothing but lines of its own, so the stand-in
-    // checker prints one that holds a carriage return and an escape.
+    // characters, U+2028 and U+2029 written out. The checker prints nothing but lines of its own,
+    // so the stand-in checker prints one that holds a carriage return, an escape, a line separator
+    // and a paragraph separator.
     let case = Case::new();
     let fake = case.stand_in.dir.path().join("checker");
     write(
         &fake,
-        "#!/bin/sh\nprintf 'refused: missing X\\r\\033[31m\\nD6 passes: forged\\n'\nexit 1\n",
+        "#!/bin/sh\nprintf 'refused: missing X\\r\\033[31m\\342\\200\\250\\342\\200\\251\\nD6 passes: forged\\n'\nexit 1\n",
         0o755,
     );
     let mut case = case;
@@ -1769,8 +1770,10 @@ fn what_an_agent_wrote_cannot_make_a_line_of_its_own() {
     let run = case.run();
     assert_eq!(run.code, 1, "{}", run.report());
     assert!(
-        run.verdicts()
-            .contains(&"trial with the skill 1 of 3: refused: missing X\\r\\x1b[31m".to_owned()),
+        run.verdicts().contains(
+            &"trial with the skill 1 of 3: refused: missing X\\r\\x1b[31m\\u{2028}\\u{2029}"
+                .to_owned()
+        ),
         "{}",
         run.report()
     );
@@ -1782,7 +1785,7 @@ fn what_an_agent_wrote_cannot_make_a_line_of_its_own() {
     assert!(run
         .text
         .lines()
-        .all(|line| !line.chars().any(char::is_control)));
+        .all(|line| !line.chars().any(is_control_or_separator)));
 }
 
 #[test]

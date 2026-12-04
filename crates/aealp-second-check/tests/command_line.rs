@@ -52,7 +52,13 @@ fn assert_error(output: &Output, context: &str) {
     );
     // The one line ends with the newline that closes it and holds no character that a reader takes
     // for the end of a line or acts on: no control character, and neither U+2028 nor U+2029.
-    let line = message.strip_suffix('\n').unwrap_or(&message);
+    assert!(
+        message.ends_with('\n'),
+        "{context}: the error does not end with the newline that closes it: {message:?}"
+    );
+    let line = message
+        .strip_suffix('\n')
+        .expect("the message ends with a newline, which the assert above holds");
     assert!(
         !line
             .chars()

@@ -78,9 +78,17 @@ pub fn write_json(path: &Path, value: &Value) {
     fs::write(path, text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
 
-/// The directories that hold directories of allowed names and nothing else: `examples/` and the
-/// directory of each exchange, the directory of the acknowledgement last. D3 reads the places of A
-/// and C, D4 that of B, and D2 and D5 read all of them.
+// The places that hold directories of allowed names and nothing else: `examples/` and the
+// directory of each exchange, the directory of the acknowledgement last. Each is named here, for a
+// test that reads some of them and not all, and `STRAY_PLACES` below lists all five.
+pub const STRAY_EXAMPLES: &str = "examples";
+pub const STRAY_EXCHANGE_A: &str = "examples/exchange-a";
+pub const STRAY_EXCHANGE_B: &str = "examples/exchange-b";
+pub const STRAY_EXCHANGE_C: &str = "examples/exchange-c";
+pub const STRAY_EXCHANGE_ACK: &str = "examples/exchange-ack";
+
+/// All the places of [`STRAY_EXAMPLES`] to [`STRAY_EXCHANGE_ACK`]. D3 reads the places of A and C,
+/// D4 that of B, and D2 and D5 read all of them.
 pub const STRAY_PLACES: [&str; 5] = [
     STRAY_EXAMPLES,
     STRAY_EXCHANGE_A,
@@ -89,12 +97,12 @@ pub const STRAY_PLACES: [&str; 5] = [
     STRAY_EXCHANGE_ACK,
 ];
 
-/// The places of [`STRAY_PLACES`], each by name, for a test that reads some of them and not all.
-pub const STRAY_EXAMPLES: &str = "examples";
-pub const STRAY_EXCHANGE_A: &str = "examples/exchange-a";
-pub const STRAY_EXCHANGE_B: &str = "examples/exchange-b";
-pub const STRAY_EXCHANGE_C: &str = "examples/exchange-c";
-pub const STRAY_EXCHANGE_ACK: &str = "examples/exchange-ack";
+/// Whether a line that a check prints may not hold `c`: a control character, or U+2028 or U+2029,
+/// which `char::is_control` does not name and which a reader that splits lines on them takes for an
+/// end of a line. A test that asserts that a line holds none of them asserts it with this.
+pub fn is_control_or_separator(c: char) -> bool {
+    c.is_control() || c == '\u{2028}' || c == '\u{2029}'
+}
 
 /// Puts one entry of each kind that no check allows into `place` below `root`: a file, a
 /// directory, a symbolic link to a directory and a symbolic link to nothing. Returns the path of
