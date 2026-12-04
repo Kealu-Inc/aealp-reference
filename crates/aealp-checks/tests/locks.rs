@@ -6,14 +6,19 @@
 //!
 //! This test reads the sources of the test files of this crate, which are the files directly under
 //! `crates/aealp-checks/tests/` and the `main.rs` of each folder there, and finds a file that
-//! starts `cargo` by the words in `STARTS_CARGO`. The test also reads every `.rs` file under the
-//! `tests/` folder of each other crate of `crates/`, module files such as `common/mod.rs` too, for
-//! those words alone, and fails when one holds a word, or when the `tests/` folder of a crate holds
-//! no `.rs` file: a test of another crate that needs `cargo` moves to `crates/aealp-checks/tests/`,
-//! where the lists below cover it. Both reads leave out a name that begins with a dot, as cargo
-//! takes no such file as a test. A path that cannot be looked up stops the test with its path. A
-//! folder named `main.rs` in a folder of this crate stops it too, because cargo takes it for a test
-//! file and stops at a directory. The test asks three things of the test files of this crate:
+//! starts `cargo` by the words in `STARTS_CARGO`. One of the words is the prefix `CARGO_BIN_EXE_`,
+//! which begins the path that cargo gives a test for each program of this crate, so a file that
+//! starts any program of the crate counts as a file that starts `cargo`, whether or not that
+//! program does, and `OTHER` gives the reason for each such file that takes no part in the lock.
+//! The test also reads every `.rs` file under the `tests/` folder of each other crate of `crates/`,
+//! module files such as `common/mod.rs` too, for those words alone and not that prefix, which in
+//! another crate begins the path of a program of that crate, and fails when one holds a word, or
+//! when the `tests/` folder of a crate holds no `.rs` file: a test of another crate that needs
+//! `cargo` moves to `crates/aealp-checks/tests/`, where the lists below cover it. Both reads leave
+//! out a name that begins with a dot, as cargo takes no such file as a test. A path that cannot be
+//! looked up stops the test with its path. A folder named `main.rs` in a folder of this crate stops
+//! it too, because cargo takes it for a test file and stops at a directory. The test asks three
+//! things of the test files of this crate:
 //!
 //! - A file that starts `cargo` is in `LOCKED` or in `OTHER`. A new file that starts `cargo` and is
 //!   in neither list fails, whether or not it takes `launcher_support`.
@@ -42,13 +47,13 @@
 //!   does the same for its caller, such as `run_launcher` of `launcher_d3.rs`, which runs its
 //!   command through `run_building`, and `launcher_with_the_copy` of that file and `checker` of
 //!   `skill.rs`, which call `first_program`.
-//! - A file in `OTHER` starts `cargo` and names the reason it needs no part in that lock, and where
-//!   the file has a lock of its own, a word of that lock is still in its source. The word and the
-//!   source are compared with their white space taken out, so a chain that rustfmt puts over
-//!   several lines still holds the word. In a file that `EVERY_TEST` names, which is `lint.rs`,
-//!   each test function holds the word: a test is a function under `#[test]` that opens at the
-//!   first column, and the number of `#[test]` in the source must be the number of tests read, so
-//!   that a test the reader cannot see is a fault and not a pass.
+//! - A file in `OTHER` starts `cargo`, or a program of this crate, and names the reason it needs no
+//!   part in that lock, and where the file has a lock of its own, a word of that lock is still in
+//!   its source. The word and the source are compared with their white space taken out, so a chain
+//!   that rustfmt puts over several lines still holds the word. In a file that `EVERY_TEST` names,
+//!   which is `lint.rs`, each test function holds the word: a test is a function under `#[test]`
+//!   that opens at the first column, and the number of `#[test]` in the source must be the number
+//!   of tests read, so that a test the reader cannot see is a fault and not a pass.
 //!
 //! The test reads words and not meaning. It does not find:
 //!
@@ -66,10 +71,11 @@
 //!   own file, and whether the function that `lint.rs` calls for its lock locks anything: a
 //!   `serial()` that locks nothing passes;
 //! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
-//!   `arguments.rs`, `d6_install.rs`, `d7.rs`, `locks.rs` and `rust_version.rs` give none, so a
-//!   second test of `d6_install.rs` that starts the real `install.sh`, a start of `lint` in
-//!   `arguments.rs` with an argument that is valid UTF-8, or a test of one of the other three that
-//!   builds, is not found.
+//!   `arguments.rs`, `d2_cli.rs`, `d6_install.rs`, `d7.rs`, `locks.rs`, `pins.rs` and
+//!   `rust_version.rs` give none, so a second test of `d6_install.rs` that starts the real
+//!   `install.sh`, a start of `lint` in `arguments.rs` with an argument that is valid UTF-8, a
+//!   program `d2` or `pins` that gains a start of a command, or a test of one of the other five
+//!   that builds, is not found.
 //!
 //! The reader of the sources is plain text matching, and it reads some text wrongly:
 //!
@@ -123,14 +129,20 @@ const LOCKED: [&str; 8] = [
     "skill.rs",
 ];
 
-/// The test files that start `cargo`, or a program that does, and take no part in that lock: the
-/// file, a word of its own lock that must stay in its source (or nothing; the word and the source are
-/// compared with their white space taken out), and why it needs no part.
-const OTHER: [(&str, &str, &str); 11] = [
+/// The test files that start `cargo`, or a program of this crate, whether or not that program starts
+/// `cargo`, and take no part in that lock: the file, a word of its own lock that must stay in its
+/// source (or nothing; the word and the source are compared with their white space taken out), and
+/// why it needs no part.
+const OTHER: [(&str, &str, &str); 13] = [
     (
         "arguments.rs",
         "",
         "every program it starts gets an argument that is not valid UTF-8 and ends at its arguments, or at a root that cannot be read, with `unmeasured:` lines and exit 2, as the tests read them whole; for `lint`, src/bin/lint.rs returns exit 2 from `arguments()` before it reaches `lint::run`, which starts the steps of the gate with `cargo`, so no step starts",
+    ),
+    (
+        "d2_cli.rs",
+        "",
+        "it starts only the program d2, which reads the schemas and the examples through the library and starts no process, as no module that src/bin/d2.rs and src/d2.rs use holds a command, and its one other command is an sh that enters a removed directory and starts d2; no test builds",
     ),
     (
         "d3.rs",
@@ -160,7 +172,7 @@ const OTHER: [(&str, &str, &str); 11] = [
     (
         "d7.rs",
         "",
-        "its checks/d3 to checks/d6 are stand-in scripts in scratch repositories, so no test starts cargo",
+        "its checks/d3 to checks/d6 are stand-in scripts in scratch repositories, and each start of the program d7, from a copy of it, has a scratch repository as its root, or stops at its arguments or at an empty root before it starts a check, so no test starts cargo",
     ),
     (
         "install_launcher.rs",
@@ -176,6 +188,11 @@ const OTHER: [(&str, &str, &str); 11] = [
         "locks.rs",
         "",
         "this file only reads the sources of the test files, and its words of cargo are text",
+    ),
+    (
+        "pins.rs",
+        "",
+        "it starts only the program pins, which sweeps the cases and the schemas through the library and starts no process, as no module that src/bin/pins.rs and src/pins.rs use holds a command; the other tests call the library, and no test builds",
     ),
     (
         "rust_version.rs",
@@ -203,9 +220,18 @@ const EXEMPT: [(&str, &str, &str); 2] = [
     ),
 ];
 
+/// The start of the path that cargo gives a test for each program of the crate that is built, such
+/// as `CARGO_BIN_EXE_d6-install`. A file that holds it starts a program of this crate, and `d3` to
+/// `d7`, `d6-install` and `lint` start `cargo` themselves, so the word counts for each program,
+/// whichever it is and whether or not it starts `cargo`, and a program that the crate gains is read
+/// with no change here. The test files of another crate hold it for the programs of that crate, so
+/// the read of those files leaves it out (`words_of_any_crate`).
+const BUILT_PROGRAM: &str = "CARGO_BIN_EXE_";
+
 /// The words that show a test file starts `cargo`, outside its comment lines: the program, the
-/// variable `CARGO`, the library function that builds the checker, a launcher, the installer, and
-/// the lint gate, by its launcher and by its program, which starts `cargo` for each step.
+/// variable `CARGO`, the library function that builds the checker, a launcher, the installer, the
+/// lint gate by its launcher, and the start of the path of any program of this crate
+/// (`BUILT_PROGRAM`), because the programs that start `cargo` are among them.
 const STARTS_CARGO: [&str; 7] = [
     "cargo",
     "\"CARGO\"",
@@ -213,8 +239,18 @@ const STARTS_CARGO: [&str; 7] = [
     "checks/d",
     "\"install.sh\"",
     "checks/lint",
-    "CARGO_BIN_EXE_lint",
+    BUILT_PROGRAM,
 ];
+
+/// The words of `STARTS_CARGO` that name a start of `cargo` in a test of any crate, which are all of
+/// them but `BUILT_PROGRAM`: the programs of another crate are not the programs that `LOCKED` and
+/// `OTHER` list, and no list here says what they start.
+fn words_of_any_crate() -> Vec<&'static str> {
+    STARTS_CARGO
+        .into_iter()
+        .filter(|word| *word != BUILT_PROGRAM)
+        .collect()
+}
 
 /// The words that show a function runs a command or builds the checker.
 const STARTS_COMMAND: [&str; 7] = [
@@ -380,6 +416,11 @@ fn label(part: &str) -> String {
     )
 }
 
+/// Whether `code` holds a word of `STARTS_CARGO`.
+fn starts_cargo(code: &str) -> bool {
+    STARTS_CARGO.iter().any(|word| code.contains(word))
+}
+
 fn starts_command(part: &str) -> bool {
     STARTS_COMMAND.iter().any(|word| part.contains(word))
 }
@@ -422,7 +463,7 @@ fn faults_with(
     for (name, code) in sources {
         let listed = locked.contains(&name.as_str())
             || other.iter().any(|(file, _, _)| *file == name.as_str());
-        if !listed && STARTS_CARGO.iter().any(|word| code.contains(word)) {
+        if !listed && starts_cargo(code) {
             faults.push(format!(
                 "{name} starts cargo and is in neither LOCKED nor OTHER: take launcher_support and hold its lock, or list it in OTHER with the reason it needs none"
             ));
@@ -453,7 +494,7 @@ fn faults_with(
             faults.push(format!("{file} is in OTHER and is not a test file"));
             continue;
         };
-        if !STARTS_CARGO.iter().any(|word| code.contains(word)) {
+        if !starts_cargo(code) {
             faults.push(format!("{file} is in OTHER and starts no cargo"));
         }
         if !own_lock.is_empty()
@@ -467,6 +508,30 @@ fn faults_with(
             faults.push(format!("{file} is in both LOCKED and OTHER"));
         }
     }
+    faults.extend(faults_of_every_test(sources, other));
+    for (file, function, _) in EXEMPT {
+        let needed = sources.get(file).is_some_and(|code| {
+            parts(code)
+                .iter()
+                .any(|part| function_name(part) == Some(function) && starts_without_a_lock(part))
+        });
+        if !needed {
+            faults.push(format!(
+                "{file}: {function} is in EXEMPT and is not a function that starts a command with no lock"
+            ));
+        }
+    }
+    faults
+}
+
+/// The faults of the files that `EVERY_TEST` names, for the list `other`, one line for each: a file
+/// that is no test file, one that `other` gives no word of a lock, one with no test, a test that
+/// does not hold the word, and `#[test]` that the reader cannot see.
+fn faults_of_every_test(
+    sources: &BTreeMap<String, String>,
+    other: &[(&str, &str, &str)],
+) -> Vec<String> {
+    let mut faults = Vec::new();
     for file in EVERY_TEST {
         let Some(code) = sources.get(file) else {
             faults.push(format!("{file} is in EVERY_TEST and is not a test file"));
@@ -497,18 +562,6 @@ fn faults_with(
         if unread > 0 {
             faults.push(format!(
                 "{file} has {unread} more `#[test]` than tests that the reader finds at the first column of a line"
-            ));
-        }
-    }
-    for (file, function, _) in EXEMPT {
-        let needed = sources.get(file).is_some_and(|code| {
-            parts(code)
-                .iter()
-                .any(|part| function_name(part) == Some(function) && starts_without_a_lock(part))
-        });
-        if !needed {
-            faults.push(format!(
-                "{file}: {function} is in EXEMPT and is not a function that starts a command with no lock"
             ));
         }
     }
@@ -605,16 +658,16 @@ fn assert_run_launcher_of_d3_holds_no_start() {
     );
 }
 
-/// The files under `dir` that hold a word of `STARTS_CARGO` outside their comment lines, and the
-/// number of files read, folders included. A file that cannot be read stops the test with its path.
-fn files_that_start_cargo(dir: &Path) -> (Vec<String>, usize) {
+/// The files under `dir` that hold a word of `words` outside their comment lines, and the number of
+/// files read, folders included. A file that cannot be read stops the test with its path.
+fn files_that_start_cargo(dir: &Path, words: &[&str]) -> (Vec<String>, usize) {
     let mut found = Vec::new();
     let files = rs_files(dir);
     for file in &files {
         let text = fs::read_to_string(file)
             .unwrap_or_else(|error| panic!("{} cannot be read as text: {error}", file.display()));
         let code = without_comments(&text);
-        if STARTS_CARGO.iter().any(|word| code.contains(word)) {
+        if words.iter().any(|word| code.contains(word)) {
             found.push(file.display().to_string());
         }
     }
@@ -633,14 +686,15 @@ fn other_crates_tests(crates: &Path) -> Vec<PathBuf> {
 }
 
 /// What is wrong with the test files of the crates in the folder `crates` other than this one: a
-/// `.rs` file that holds a word of `STARTS_CARGO`, and a `tests/` folder that holds no `.rs` file,
-/// where nothing is read. The faults come in the order of the crates. A folder with no `.rs` file
-/// has no file that holds a word, so a crate gives the fault of its folder or the faults of its
-/// files, and never both.
+/// `.rs` file that holds a word of `STARTS_CARGO` other than `BUILT_PROGRAM`, and a `tests/` folder
+/// that holds no `.rs` file, where nothing is read. The faults come in the order of the crates. A
+/// folder with no `.rs` file has no file that holds a word, so a crate gives the fault of its
+/// folder or the faults of its files, and never both.
 fn faults_of_other_crates(crates: &Path) -> Vec<String> {
     let mut faults = Vec::new();
+    let words = words_of_any_crate();
     for folder in other_crates_tests(crates) {
-        let (found, count) = files_that_start_cargo(&folder);
+        let (found, count) = files_that_start_cargo(&folder, &words);
         if count == 0 {
             faults.push(format!("{} holds no .rs file", folder.display()));
         }
@@ -716,9 +770,9 @@ fn the_lists_name_each_file_once_and_each_exemption_a_reason() {
 }
 
 #[test]
-fn the_files_of_other_that_give_no_word_of_a_lock_are_the_five_the_head_names() {
+fn the_files_of_other_that_give_no_word_of_a_lock_are_the_seven_the_head_names() {
     // The head of the file says that the reason of each of these files is not read against its
-    // source. A sixth file, or one that gains a lock word, changes that sentence.
+    // source. An eighth file, or one that gains a lock word, changes that sentence.
     let mut files: Vec<&str> = OTHER
         .iter()
         .filter(|(_, own_lock, _)| own_lock.is_empty())
@@ -729,9 +783,11 @@ fn the_files_of_other_that_give_no_word_of_a_lock_are_the_five_the_head_names() 
         files,
         [
             "arguments.rs",
+            "d2_cli.rs",
             "d6_install.rs",
             "d7.rs",
             "locks.rs",
+            "pins.rs",
             "rust_version.rs"
         ]
     );
@@ -1017,6 +1073,62 @@ fn a_new_test_file_that_starts_cargo_by_its_variable_the_installer_or_the_librar
     }
 }
 
+#[test]
+fn a_new_test_file_that_starts_a_program_of_the_crate_is_found_until_it_is_listed() {
+    // The one word of each file is the start of the path of a program of this crate: `d6-install`,
+    // which starts `cargo` through `install.sh`, and `d2` and `pins`, which start nothing. The
+    // word stands for every program, so each file is in neither list and is a fault, and with an
+    // entry in `OTHER` for it, which the constants cannot be changed to hold, the fault is gone.
+    let base = sources();
+    let before = faults(&base);
+    for program in ["d6-install", "d2", "pins"] {
+        let name = format!("fixture_{program}.rs");
+        let code =
+            format!("fn start() {{\n    let path = env!(\"CARGO_BIN_EXE_{program}\");\n}}\n");
+        let found = added_to(&base, |sources| add_file(sources, &name, &code));
+        assert_eq!(found, vec![format!("{name} {NEW_FILE_FAULT}")], "{program}");
+        let mut sources = base.clone();
+        add_file(&mut sources, &name, &code);
+        let mut other: Vec<(&str, &str, &str)> = OTHER.to_vec();
+        other.push((&name, "", "listed in OTHER for this test alone"));
+        assert_eq!(
+            new_faults(&before, faults_with(&sources, &LOCKED, &other)),
+            Vec::<String>::new(),
+            "{program} listed"
+        );
+    }
+}
+
+#[test]
+fn a_test_of_another_crate_that_starts_a_program_of_its_own_is_no_start_of_cargo() {
+    // `BUILT_PROGRAM` begins the path of a program of any crate, and `LOCKED` and `OTHER` list the
+    // programs of this crate alone, so the read of the other crates leaves that word out and keeps
+    // the others. The read of this crate holds it.
+    let dir = tempfile::tempdir().unwrap();
+    for (path, code) in [
+        (
+            "alpha/tests/own.rs",
+            "fn start() { let path = env!(\"CARGO_BIN_EXE_alpha\"); }\n",
+        ),
+        ("beta/tests/own.rs", "fn build() { let p = \"cargo\"; }\n"),
+    ] {
+        let file = dir.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, code).unwrap();
+    }
+    assert!(!words_of_any_crate().contains(&BUILT_PROGRAM));
+    assert!(words_of_any_crate().contains(&"cargo"));
+    assert_eq!(
+        faults_of_other_crates(dir.path()),
+        [format!(
+            "{} holds a word of STARTS_CARGO",
+            dir.path().join("beta/tests/own.rs").display()
+        )]
+    );
+    let (found, read) = files_that_start_cargo(&dir.path().join("alpha/tests"), &STARTS_CARGO);
+    assert_eq!((found.len(), read), (1, 1), "{found:?}");
+}
+
 /// One file for each word of `STARTS_CARGO`, holding that word and no other word of the list.
 const CARGO_FILES: [(&str, &str); 7] = [
     (
@@ -1044,8 +1156,8 @@ const CARGO_FILES: [(&str, &str); 7] = [
         "fn build() {\n    let launcher = repo().join(\"checks/lint\");\n}\n",
     ),
     (
-        "CARGO_BIN_EXE_lint",
-        "fn build() {\n    let program = env!(\"CARGO_BIN_EXE_lint\");\n}\n",
+        "CARGO_BIN_EXE_",
+        "fn build() {\n    let program = env!(\"CARGO_BIN_EXE_d6-install\");\n}\n",
     ),
 ];
 
@@ -1266,10 +1378,10 @@ fn lint_rs_in_every_test_but_not_a_test_file_or_with_no_word_is_found() {
 }
 
 #[test]
-fn arguments_rs_is_in_other_for_its_start_of_the_lint_gate() {
-    // The file holds `CARGO_BIN_EXE_lint` and no other word of `STARTS_CARGO`, so it is found as a
-    // file that starts `cargo` and is in neither list when `OTHER` does not name it, and `OTHER`
-    // refuses its entry when the file holds no word.
+fn arguments_rs_is_in_other_for_its_starts_of_the_programs_of_the_crate() {
+    // The file holds `BUILT_PROGRAM`, in the path of each program it starts, and no other word of
+    // `STARTS_CARGO`, so it is found as a file that starts `cargo` and is in neither list when
+    // `OTHER` does not name it, and `OTHER` refuses its entry when the file holds no word.
     let sources = sources();
     let before = faults(&sources);
     let other: Vec<(&str, &str, &str)> = OTHER
@@ -1282,10 +1394,10 @@ fn arguments_rs_is_in_other_for_its_start_of_the_lint_gate() {
     let found = added_by(|sources| {
         let code = source_mut(sources, "arguments.rs");
         assert!(
-            code.contains("CARGO_BIN_EXE_lint"),
+            code.contains(BUILT_PROGRAM),
             "arguments.rs is in OTHER for this word"
         );
-        *code = code.replace("CARGO_BIN_EXE_lint", "CARGO_BIN_EXE_x");
+        *code = code.replace(BUILT_PROGRAM, "CARGO_BIN_EXE");
     });
     assert_eq!(found, vec!["arguments.rs is in OTHER and starts no cargo"]);
 }
@@ -1295,10 +1407,11 @@ fn a_file_in_other_that_starts_no_cargo_is_found() {
     let found = added_by(|sources| {
         let code = source_mut(sources, "d7.rs");
         assert!(
-            code.contains("checks/d"),
+            code.contains("checks/d") && code.contains(BUILT_PROGRAM),
             "d7.rs is in OTHER for these words"
         );
         *code = code.replace("checks/d", "checks/x");
+        *code = code.replace(BUILT_PROGRAM, "CARGO_BIN_EXE");
     });
     assert_eq!(found, vec!["d7.rs is in OTHER and starts no cargo"]);
 }
@@ -1478,10 +1591,10 @@ fn a_line_that_continues_a_string_is_read_as_code() {
 #[test]
 fn the_test_files_of_the_other_crates_start_no_cargo() {
     // The head of the file and `docs/development.md` say that no `.rs` file under `tests/` of
-    // another crate holds a word of `STARTS_CARGO`, and that each `tests/` folder holds a file. The
-    // crates are the folders of `crates/` that have a `tests/` folder, and
+    // another crate holds a word of `STARTS_CARGO` but `BUILT_PROGRAM`, and that each `tests/`
+    // folder holds a file. The crates are the folders of `crates/` that have a `tests/` folder, and
     // `each_other_crate_is_listed_and_read_one_by_one` holds that each is read. The same read of
-    // the tests of this crate finds some, and a file in a folder is read, as
+    // the tests of this crate, with every word, finds some, and a file in a folder is read, as
     // `a_test_file_in_a_folder_of_another_crate_is_read` holds, so an empty result is not a reader
     // that sees nothing.
     let crates = repo().join("crates");
@@ -1494,7 +1607,8 @@ fn the_test_files_of_the_other_crates_start_no_cargo() {
         Vec::<String>::new(),
         "a test file of another crate holds a word of STARTS_CARGO: move the test to crates/aealp-checks/tests, where LOCKED and OTHER cover it; a tests folder that holds no .rs file reads nothing"
     );
-    let (found, count) = files_that_start_cargo(&repo().join("crates/aealp-checks/tests"));
+    let (found, count) =
+        files_that_start_cargo(&repo().join("crates/aealp-checks/tests"), &STARTS_CARGO);
     assert!(count > 0, "no .rs file under crates/aealp-checks/tests");
     assert!(!found.is_empty(), "the control found no file in {count}");
 }
@@ -1509,7 +1623,7 @@ fn a_test_file_in_a_folder_of_another_crate_is_read() {
     )
     .unwrap();
     fs::write(dir.path().join("top.rs"), "fn top() {}\n").unwrap();
-    let (found, read) = files_that_start_cargo(dir.path());
+    let (found, read) = files_that_start_cargo(dir.path(), &STARTS_CARGO);
     assert_eq!(read, 2, "{found:?}");
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].ends_with("common/mod.rs"), "{found:?}");
@@ -1523,14 +1637,14 @@ fn a_file_of_another_crate_that_cannot_be_read_is_named_by_its_path() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("sub")).unwrap();
     fs::write(dir.path().join("sub/bad.rs"), [0xff, 0xfe, 0xfd]).unwrap();
-    files_that_start_cargo(dir.path());
+    files_that_start_cargo(dir.path(), &STARTS_CARGO);
 }
 
 #[test]
 fn a_word_in_a_comment_line_of_a_file_of_another_crate_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("top.rs"), "// cargo build\nfn top() {}\n").unwrap();
-    let (found, read) = files_that_start_cargo(dir.path());
+    let (found, read) = files_that_start_cargo(dir.path(), &STARTS_CARGO);
     assert_eq!((found.len(), read), (0, 1), "{found:?}");
 }
 
@@ -1707,7 +1821,7 @@ fn a_name_that_begins_with_a_dot_is_not_read() {
     std::os::unix::fs::symlink("missing.rs", dir.path().join(".#editor.rs")).unwrap();
     let names: Vec<String> = sources_in(dir.path()).into_keys().collect();
     assert_eq!(names, ["top.rs"]);
-    let (found, read) = files_that_start_cargo(dir.path());
+    let (found, read) = files_that_start_cargo(dir.path(), &STARTS_CARGO);
     assert_eq!((found.len(), read), (0, 1), "{found:?}");
 }
 
