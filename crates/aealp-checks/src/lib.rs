@@ -222,4 +222,41 @@ mod tests {
             "the wait ends too late"
         );
     }
+
+    #[test]
+    fn each_unicode_scalar_value_is_written_out_as_the_doc_comment_says() {
+        // Each scalar value on its own. The surrogates are no `char`, so the values are the 0x110000
+        // of the range less the 0x800 of them.
+        let scalars: Vec<(u32, char)> = (0..=0x0010_FFFF_u32)
+            .filter_map(|code| char::from_u32(code).map(|c| (code, c)))
+            .collect();
+        assert_eq!(scalars.len(), 1_112_064);
+        for (code, c) in scalars {
+            let text = c.to_string();
+            let name = escape_name(&text);
+            let controls = escape_controls(&text);
+            for out in [&name, &controls] {
+                assert!(
+                    !out.chars()
+                        .any(|o| o.is_control() || o == '\u{2028}' || o == '\u{2029}'),
+                    "U+{code:04X}: {out:?} holds a control character or a line separator"
+                );
+            }
+            // The form of `escape_name` and the form of `escape_controls`.
+            let (name_wanted, controls_wanted) = match c {
+                '\\' => ("\\\\".to_owned(), "\\".to_owned()),
+                '\n' => ("\\n".to_owned(), "\\n".to_owned()),
+                '\r' => ("\\r".to_owned(), "\\r".to_owned()),
+                c if c.is_control() => {
+                    let form = format!("\\x{code:02x}");
+                    (form.clone(), form)
+                }
+                '\u{2028}' => ("\\u{2028}".to_owned(), "\\u{2028}".to_owned()),
+                '\u{2029}' => ("\\u{2029}".to_owned(), "\\u{2029}".to_owned()),
+                other => (other.to_string(), other.to_string()),
+            };
+            assert_eq!(name, name_wanted, "escape_name of U+{code:04X}");
+            assert_eq!(controls, controls_wanted, "escape_controls of U+{code:04X}");
+        }
+    }
 }
