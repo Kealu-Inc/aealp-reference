@@ -26,8 +26,9 @@ use common::{read_json, repo};
 // build the checker. Cargo orders two builds of one target directory itself; what the lock adds is
 // the time after a build: the first call of `first_program` holds it while it copies the built
 // file, and the test of the module holds it while it moves the built file aside and back, so that
-// no build runs in those times. The lock belongs to this test file alone. The target directory of
-// the module is not used here.
+// no build runs in those times. The lock belongs to this test file alone. This file uses `building`
+// and `first_program` of the module, and not `target_dir` or `run_building`, which the launcher
+// tests use.
 #[allow(
     dead_code,
     reason = "this file uses `building` and `first_program` of the module and not `target_dir` or `run_building`, which the launcher tests use"
