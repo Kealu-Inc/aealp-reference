@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 
 use aealp_checks::d7::{self, Options, CHECKS, DEFAULT_TIME_LIMIT_SECONDS};
 
+mod common;
+use common::is_control_or_separator;
+
 /// A stand-in that passes: it records that it ran and prints its own line of a pass.
 fn passing(name: &str) -> String {
     format!(
@@ -311,14 +314,17 @@ fn control_characters_that_a_check_prints_are_written_out() {
     write_check(
         dir.path(),
         "d3",
-        "#!/bin/sh\nprintf 'D3 passes: \\033[31mred\\tx\\ry\\n'\nprintf 'D7 passes: forged\\rd3 0\\n' >&2\n",
+        "#!/bin/sh\nprintf 'D3 passes: \\033[31mred\\tx\\ry\\342\\200\\250\\342\\200\\251\\n'\nprintf 'D7 passes: forged\\rd3 0\\n' >&2\n",
     );
     let report = run(dir.path());
     assert_eq!(report.exit_code, 0, "{:?}", report.lines);
-    assert_eq!(report.lines[0], "d3 | D3 passes: \\x1b[31mred\\x09x\\ry");
+    assert_eq!(
+        report.lines[0],
+        "d3 | D3 passes: \\x1b[31mred\\x09x\\ry\\u{2028}\\u{2029}"
+    );
     assert_eq!(report.lines[1], "d3 stderr | D7 passes: forged\\rd3 0");
     for line in &report.lines {
-        assert!(!line.chars().any(char::is_control), "{line:?}");
+        assert!(!line.chars().any(is_control_or_separator), "{line:?}");
     }
 }
 

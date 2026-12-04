@@ -967,7 +967,8 @@ mod tests {
     fn a_line_cannot_hold_a_control_character_whatever_the_installer_printed() {
         let run = Run {
             code: 0,
-            stdout: "installed /x\r\u{1b}[31m\nD6 install step 9 passes: forged\n".to_string(),
+            stdout: "installed /x\r\u{1b}[31m\u{2028}\u{2029}\nD6 install step 9 passes: forged\n"
+                .to_string(),
             stderr: String::new(),
         };
         let Err(Outcome::Fail(reason)) =
@@ -977,8 +978,13 @@ mod tests {
         };
         let line = fails_line(1, &reason);
         assert!(line.starts_with("D6 install step 1 fails: "));
-        assert!(!line.chars().any(char::is_control), "{line:?}");
-        assert!(line.contains("\\r\\x1b[31m"), "{line}");
+        assert!(
+            !line
+                .chars()
+                .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}'),
+            "{line:?}"
+        );
+        assert!(line.contains("\\r\\x1b[31m\\u{2028}\\u{2029}"), "{line}");
         assert!(
             line.contains("| D6 install step 9 passes: forged]"),
             "{line}"

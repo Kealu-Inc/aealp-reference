@@ -660,43 +660,77 @@ mod tests {
     }
 
     /// A name that is not UTF-8 cannot be a name that a listing allows, whether the entry is a
-    /// directory (`only_directories_in`) or a file (`list_entries`). The directory is offered the
-    /// name that its lossy text would be, so that a listing that read the lossy text would allow it.
+    /// directory (`only_directories_in`) or a file (`list_entries`). Each half is offered the name
+    /// whose lossy text a listing that read the lossy text would allow. The directory is named by
+    /// the bytes `61 ff`, whose lossy text is `a` and U+FFFD, the one name that its list allows. The
+    /// file is named by the bytes `ff 2e 6a 73 6f 6e`, whose lossy text is U+FFFD and `.json`: an
+    /// example name, where the lossy text of `61 ff` has no `.json` ending and is unexpected
+    /// whichever way it is read.
     #[test]
     fn a_name_that_is_not_utf_8_is_an_unexpected_entry() {
         use std::os::unix::ffi::OsStringExt;
         let root = std::path::Path::new("/corpus");
-        let name = std::ffi::OsString::from_vec(vec![0x61, 0xff]);
-        let entry = |is_file: bool, is_dir: bool| -> Vec<Taken> {
+        let entry = |bytes: &[u8], is_file: bool, is_dir: bool| -> Vec<Taken> {
+            let name = std::ffi::OsString::from_vec(bytes.to_vec());
+            let path = root.join("examples").join(&name);
             vec![Ok(Seen {
-                path: root.join("examples").join(&name),
-                name: name.clone(),
+                path,
+                name,
                 is_file,
                 is_dir,
             })]
         };
-        let expected = ["unexpected entry examples/a\u{fffd}"];
 
         let mut found = Findings::default();
         only_directories_in(
-            entry(false, true).into_iter(),
+            entry(&[0x61, 0xff], false, true).into_iter(),
             root,
             &["a\u{fffd}"],
             &mut found,
         );
-        assert_eq!(found.failures, expected);
+        assert_eq!(found.failures, ["unexpected entry examples/a\u{fffd}"]);
         assert!(found.unmeasured.is_empty(), "{:?}", found.unmeasured);
 
         let mut found = Findings::default();
         let listing = list_entries(
-            entry(true, false).into_iter(),
+            entry(&[0xff, 0x2e, 0x6a, 0x73, 0x6f, 0x6e], true, false).into_iter(),
             root,
             Kind::Accepted,
             &mut found,
         );
-        assert_eq!(found.failures, expected);
+        assert_eq!(found.failures, ["unexpected entry examples/\u{fffd}.json"]);
         assert!(found.unmeasured.is_empty(), "{:?}", found.unmeasured);
         assert!(listing.is_some_and(|l| l.examples.is_empty() && l.expects.is_empty()));
+    }
+
+    /// `read_dir` gives the entries in the order of the file system, so the failures of a listing
+    /// are recorded in sorted order, whichever order the entries come in.
+    #[test]
+    fn unexpected_entries_are_recorded_in_sorted_order_whatever_the_order_of_the_directory() {
+        let root = std::path::Path::new("/corpus");
+        let stray = |name: &str| -> Taken {
+            Ok(Seen {
+                path: root.join("examples").join(name),
+                name: name.into(),
+                is_file: true,
+                is_dir: false,
+            })
+        };
+        let entries = || ["stray-b.txt", "stray-c.txt", "stray-a.txt"].map(stray);
+        let expected = [
+            "unexpected entry examples/stray-a.txt",
+            "unexpected entry examples/stray-b.txt",
+            "unexpected entry examples/stray-c.txt",
+        ];
+
+        let mut found = Findings::default();
+        let listing = list_entries(entries().into_iter(), root, Kind::Accepted, &mut found);
+        assert!(listing.is_some());
+        assert_eq!(found.failures, expected);
+
+        let mut found = Findings::default();
+        only_directories_in(entries().into_iter(), root, &["exchange-a"], &mut found);
+        assert_eq!(found.failures, expected);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod common;
-use common::repo;
+use common::{is_control_or_separator, repo};
 
 const D6: &str = env!("CARGO_BIN_EXE_d6-install");
 
@@ -51,7 +51,7 @@ echo "$n" >"$runs"
 
 say() {
     if [ "$fault" = forge ]; then
-        printf '%-9s %s\r\033[31m\nD6 install step 4 passes: forged\n' "$1" "$2"
+        printf '%-9s %s\r\033[31m\342\200\250\342\200\251\nD6 install step 4 passes: forged\n' "$1" "$2"
     else
         printf '%-9s %s\n' "$1" "$2"
     fi
@@ -268,7 +268,7 @@ const FAULTS: [(&str, u32, &str); 16] = [
     (
         "forge",
         1,
-        "\\r\\x1b[31m | D6 install step 4 passes: forged",
+        "\\r\\x1b[31m\\u{2028}\\u{2029} | D6 install step 4 passes: forged",
     ),
 ];
 
@@ -320,13 +320,17 @@ fn what_the_installer_prints_cannot_make_a_line_of_its_own() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
     assert!(lines[1].starts_with("D6 install step 1 fails: "), "{text}");
-    assert!(lines[1].contains("\\r\\x1b[31m"), "{text}");
+    assert!(
+        lines[1].contains("\\r\\x1b[31m\\u{2028}\\u{2029}"),
+        "{text}"
+    );
     assert!(
         lines[1].contains("| D6 install step 4 passes: forged]"),
         "{text}"
     );
     assert!(
-        text.lines().all(|l| !l.chars().any(char::is_control)),
+        text.lines()
+            .all(|l| !l.chars().any(is_control_or_separator)),
         "{text:?}"
     );
 }

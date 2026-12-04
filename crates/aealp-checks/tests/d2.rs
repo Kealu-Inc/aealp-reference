@@ -14,7 +14,9 @@ use aealp_checks::d2::{run, Report};
 use serde_json::{json, Value};
 
 mod common;
-use common::{fill_scratch, plant_strays, read_json, repo, write_json, STRAY_PLACES};
+use common::{
+    fill_scratch, is_control_or_separator, plant_strays, read_json, repo, write_json, STRAY_PLACES,
+};
 
 /// A scratch copy of `schemas/`, `examples/` and the two lists of `checks/`.
 fn scratch() -> tempfile::TempDir {
@@ -1799,16 +1801,16 @@ fn a_schema_below_the_root_that_makes_the_validator_ignore_a_sibling_of_a_ref_fa
 // A name or text that holds a control character cannot make a line of its own.
 
 /// A name that holds a newline, then a line that D2 prints only on success, a carriage return, an
-/// escape and a backslash.
-const NASTY: &str = "x\nD2 passes: A 1 accepted 1 refused\r\u{1b}[2J\\n";
+/// escape, a backslash, a line separator and a paragraph separator.
+const NASTY: &str = "x\nD2 passes: A 1 accepted 1 refused\r\u{1b}[2J\\n\u{2028}\u{2029}";
 /// What a line prints of [`NASTY`].
-const NASTY_SHOWN: &str = "x\\nD2 passes: A 1 accepted 1 refused\\r\\x1b[2J\\\\n";
+const NASTY_SHOWN: &str = "x\\nD2 passes: A 1 accepted 1 refused\\r\\x1b[2J\\\\n\\u{2028}\\u{2029}";
 
-/// Asserts that no line of the report holds a control character, and that none begins with a
-/// verdict that D2 did not give.
+/// Asserts that no line of the report holds a control character, U+2028 or U+2029, and that none
+/// begins with a verdict that D2 did not give.
 fn assert_lines_are_safe(report: &Report) {
     for line in &report.lines {
-        assert!(!line.chars().any(char::is_control), "{line:?}");
+        assert!(!line.chars().any(is_control_or_separator), "{line:?}");
     }
     let out = text(report);
     assert!(

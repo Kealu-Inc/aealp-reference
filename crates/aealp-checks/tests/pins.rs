@@ -691,7 +691,7 @@ fn pins_lines(arguments: &[&std::ffi::OsStr]) -> (Option<i32>, Vec<String>) {
 }
 
 #[test]
-fn a_root_whose_name_holds_a_control_character_or_line_separator_is_written_out_in_the_unmeasured_line(
+fn a_root_whose_name_holds_a_backslash_control_character_or_line_separator_is_written_out_in_the_unmeasured_line(
 ) {
     for (c, shown) in WRITTEN_OUT {
         let dir = tempfile::tempdir().unwrap();
@@ -735,8 +735,40 @@ fn a_root_named_with_a_backslash_and_one_named_with_a_newline_print_different_li
     );
 }
 
+/// The line for a case in the report of `pins` on a scratch repository whose `accepted/` of exchange
+/// A holds a copy of `task-original.json` named `name`, which begins with `e`: the one line for
+/// that case.
+fn case_line_of_a_copy_named(name: &str) -> String {
+    let dir = scratch();
+    let accepted = dir.path().join("examples/exchange-a/accepted");
+    fs::copy(accepted.join("task-original.json"), accepted.join(name)).unwrap();
+    let (code, lines) = pins_lines(&["--root".as_ref(), dir.path().as_os_str()]);
+    assert_eq!(code, Some(0), "{name:?}: {lines:?}");
+    let own: Vec<String> = lines
+        .into_iter()
+        .filter(|line| line.starts_with("case examples/exchange-a/accepted/e"))
+        .collect();
+    assert_eq!(own.len(), 1, "{name:?}: {own:?}");
+    own.into_iter().next().unwrap()
+}
+
+/// The last sentence of the paragraph on the lines of the report in `docs/checker.md`: the line for
+/// a case leaves a backslash as it is, so a case file named `e`, a backslash, `n` and `f.json` and
+/// one named `e`, a newline and `f.json` print the same line.
 #[test]
-fn a_corpus_file_whose_name_holds_a_control_character_or_line_separator_is_written_out_in_the_unmeasured_line(
+fn a_case_file_named_with_a_backslash_and_one_named_with_a_newline_print_the_same_case_line() {
+    let with_backslash = case_line_of_a_copy_named("e\\nf.json");
+    let with_newline = case_line_of_a_copy_named("e\nf.json");
+    assert_eq!(with_backslash, with_newline);
+    // The backslash is written once, as it stands in the name, and not doubled.
+    assert!(
+        with_backslash.starts_with("case examples/exchange-a/accepted/e\\nf.json pins "),
+        "{with_backslash}"
+    );
+}
+
+#[test]
+fn a_corpus_file_whose_name_holds_a_backslash_control_character_or_line_separator_is_written_out_in_the_unmeasured_line(
 ) {
     for (c, shown) in WRITTEN_OUT {
         let dir = scratch();
@@ -759,8 +791,8 @@ fn a_corpus_file_whose_name_holds_a_control_character_or_line_separator_is_writt
 }
 
 #[test]
-fn an_argument_with_a_control_character_or_line_separator_is_quoted_in_the_form_the_documents_give()
-{
+fn an_argument_with_a_backslash_control_character_or_line_separator_is_quoted_in_the_form_the_documents_give(
+) {
     for (c, shown) in QUOTED {
         let argument = format!("--x{c}error: forged");
         let (code, lines) = pins_lines(&[argument.as_ref()]);
