@@ -143,21 +143,60 @@ fn the_description_says_when_an_agent_uses_the_skill_and_names_the_checker() {
 #[test]
 fn the_refusal_lines_that_the_skill_quotes_are_the_lines_that_the_checker_prints() {
     let text = skill();
-    for (file, line) in [
+    // A task and a handoff print the codes of exchange A, and a report prints those of exchange B.
+    assert!(
+        text.contains(
+            "These lines are the lines of a task and of a handoff. A report prints the codes of its own table:"
+        ),
+        "the skill does not say which records print the A codes and which print the B codes"
+    );
+    for (exchange, file, line) in [
         (
+            "a",
             "examples/exchange-a/refused/missing-task-id.json",
             "refused: missing A2 task ID",
         ),
         (
+            "a",
             "examples/exchange-a/refused/empty-requirements.json",
             "refused: missing A6 individually identified requirements (empty)",
         ),
         (
+            "a",
             "examples/exchange-a/changed/protocol-version-wrong.json",
             "refused: invalid A1 protocol version: expected the value \"0.1\"",
         ),
+        (
+            "c",
+            "examples/exchange-c/refused/missing-task-id.json",
+            "refused: missing A2 task ID",
+        ),
+        (
+            "c",
+            "examples/exchange-c/refused/empty-requirements.json",
+            "refused: missing A6 individually identified requirements (empty)",
+        ),
+        (
+            "c",
+            "examples/exchange-c/changed/protocol-version-wrong.json",
+            "refused: invalid A1 protocol version: expected the value \"0.1\"",
+        ),
+        (
+            "b",
+            "examples/exchange-b/refused/missing-task-id.json",
+            "refused: missing B1 task ID",
+        ),
+        (
+            "b",
+            "examples/exchange-b/changed/protocol-version-wrong.json",
+            "refused: invalid B protocol version: expected the value \"0.1\"",
+        ),
     ] {
-        assert_eq!(check("a", file), (format!("{line}\n"), Some(1)), "{file}");
+        assert_eq!(
+            check(exchange, file),
+            (format!("{line}\n"), Some(1)),
+            "{file}"
+        );
         assert!(text.contains(&format!("`{line}`")), "{line}");
     }
 }
