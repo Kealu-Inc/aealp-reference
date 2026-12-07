@@ -1,0 +1,62 @@
+name: clone-case
+
+# Evidence run, not for merge: runs the cargo form of step 2 of the skill (skill/aealp/SKILL.md) in a clone of
+# this repository, on one accepted and one refused example of each exchange, and prints the command, the
+# output and the exit code of each run.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_TOOLCHAIN: "1.97.1"
+
+jobs:
+  clone-case:
+    name: cargo form of step 2 of the skill in a clone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+          cargo --version
+
+      - name: Run the cargo form of step 2 of the skill
+        run: |
+          set +e
+          fail=0
+          echo "working folder: $(pwd)"
+          echo "head: $(git rev-parse HEAD)"
+          echo "aealp-check on the PATH: $(command -v aealp-check || echo none)"
+          for entry in \
+            "a examples/exchange-a/accepted/task-original.json 0" \
+            "a examples/exchange-a/refused/empty-expected-evidence.json 1" \
+            "b examples/exchange-b/accepted/report-minimal.json 0" \
+            "b examples/exchange-b/refused/empty-method.json 1" \
+            "c examples/exchange-c/accepted/handoff-derived.json 0" \
+            "c examples/exchange-c/refused/empty-delegated-scope-may-change.json 1"; do
+            set -- $entry
+            exchange="$1"; file="$2"; want="$3"
+            echo "---"
+            echo "file: $file"
+            echo "file sha256: $(sha256sum "$file" | cut -d' ' -f1)"
+            echo "command: cargo run -q -p aealp-check -- --exchange $exchange $file"
+            out=$(cargo run -q -p aealp-check -- --exchange "$exchange" "$file" 2>&1)
+            rc=$?
+            echo "output: $out"
+            echo "exit: $rc (expected $want)"
+            [ "$rc" = "$want" ] || fail=1
+          done
+          echo "---"
+          if [ "$fail" = "0" ]; then echo "RESULT: every run exited as expected"; else echo "RESULT: a run did not exit as expected"; fi
+          exit "$fail"
