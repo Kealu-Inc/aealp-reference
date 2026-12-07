@@ -352,6 +352,6 @@ Check a task with `--exchange a`, a report with `--exchange b` and a handoff wit
 - It does not check that requirement IDs are unique, that `requirement_ids` of `expected_evidence[]` name requirements of the same record, that a reference can be resolved, or that timestamps are in order.
 - It does not check that an immutable reference is immutable.
 - It does not check that a value is real: a placeholder such as `TODO` in `basis`, or a timestamp later than the present time, is accepted.
-- It does not check that the control named in `enforcement.control` exists or runs: any text that holds a character other than a space is accepted.
+- It does not check that the control named in `enforcement.control` exists or runs: any text that holds a character other than white space is accepted.
 - It does not check that a derived task says it is derived: a task that omits `derivation` is read as original.
 - It does not observe behaviour, so it checks none of the rules of behaviour above.
