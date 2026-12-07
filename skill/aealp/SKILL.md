@@ -335,7 +335,7 @@ Section 07 of the site states the rules below as the intended meaning of the fir
 The user names the file that the record goes to. Write the record there as JSON, starting from the template of its exchange (A, B or C above), and check it:
 
 1. Write the record to the file the user names.
-2. Run `aealp-check --exchange a|b|c <file>` when `aealp-check` is on the PATH. When you are in a clone of the repository, run `cargo run -q -p aealp-check -- --exchange a|b|c <file>` instead.
+2. Run `aealp-check --exchange a|b|c <file>` when `aealp-check` is on the PATH. When you are in a clone of the repository, run `cargo run -q -p aealp-check -- --exchange a|b|c <file>` instead. When it is neither on the PATH nor in a clone, look for it where your organization keeps its tools before you decide that no checker can be run.
 3. Fix every refusal line, and run the command again.
 4. Answer only when the command prints `accepted`.
 
