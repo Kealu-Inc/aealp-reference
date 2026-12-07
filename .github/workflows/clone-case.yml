@@ -45,8 +45,7 @@ jobs:
             "b examples/exchange-b/refused/empty-method.json 1" \
             "c examples/exchange-c/accepted/handoff-derived.json 0" \
             "c examples/exchange-c/refused/empty-delegated-scope-may-change.json 1"; do
-            set -- $entry
-            exchange="$1"; file="$2"; want="$3"
+            read -r exchange file want <<< "$entry"
             echo "---"
             echo "file: $file"
             echo "file sha256: $(sha256sum "$file" | cut -d' ' -f1)"
