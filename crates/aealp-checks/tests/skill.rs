@@ -146,9 +146,9 @@ fn the_refusal_lines_that_the_skill_quotes_are_the_lines_that_the_checker_prints
     // A task and a handoff print the codes of exchange A, and a report prints those of exchange B.
     assert!(
         text.contains(
-            "These lines are the lines of a task and of a handoff. A report prints the codes of its own table:"
+            "when its value is wrong. These lines are the lines of a task and of a handoff. A report prints the lines of exchange B: `refused: missing B1 task ID` when its task ID is absent and `refused: invalid B protocol version: expected the value \"0.1\"` when the protocol version that it carries is wrong. A value that breaks a pattern"
         ),
-        "the skill does not say which records print the A codes and which print the B codes"
+        "the skill does not say which records print the A codes and which print the B codes, each with its condition"
     );
     for (exchange, file, line) in [
         (
@@ -175,6 +175,11 @@ fn the_refusal_lines_that_the_skill_quotes_are_the_lines_that_the_checker_prints
             "c",
             "examples/exchange-c/refused/empty-requirements.json",
             "refused: missing A6 individually identified requirements (empty)",
+        ),
+        (
+            "c",
+            "examples/exchange-c/refused/empty-intended-outcome.json",
+            "refused: missing A2 intended outcome (empty)",
         ),
         (
             "c",
