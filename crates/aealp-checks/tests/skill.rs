@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use aealp_checks::d3::build_cli;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 mod common;
 use common::{read_json, repo};
@@ -376,4 +376,395 @@ fn the_command_that_the_skill_names_takes_the_exchange_letters_it_lists() {
     }
     let (_, code) = check("d", "examples/exchange-a/accepted/task-original.json");
     assert_eq!(code, Some(2));
+}
+
+// The statements of the skill about what the checker refuses and accepts. Each test below finds
+// the statement in the skill, so that a change of its words fails the test, and runs the checker
+// on a copy of a template with one value changed, so that a statement that the checker no longer
+// bears out fails it too.
+
+/// The text with each run of white space turned into one space, so that a statement is found
+/// wherever the file breaks its lines.
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The bullet of `part` whose text starts with `start`, as one line.
+fn bullet<'a>(part: &'a str, start: &str) -> &'a str {
+    let head = format!("- {start}");
+    part.lines()
+        .find(|line| line.starts_with(&head))
+        .unwrap_or_else(|| panic!("no bullet starts with {start:?}"))
+}
+
+/// The template of `exchange`, as the skill gives it, with the value at the JSON pointer `pointer`
+/// replaced by `value`.
+fn template_with(exchange: &str, pointer: &str, value: Value) -> Value {
+    let text = skill();
+    let heading = TEMPLATES
+        .iter()
+        .find(|(letter, _, _)| *letter == exchange)
+        .unwrap_or_else(|| panic!("no template for exchange {exchange}"))
+        .1;
+    let mut record: Value =
+        serde_json::from_str(&json_blocks(section(&text, heading)).remove(0)).unwrap();
+    *record.pointer_mut(pointer).unwrap_or_else(|| {
+        panic!("no value at {pointer} in the template of exchange {exchange}")
+    }) = value;
+    record
+}
+
+/// What the checker prints for `record` as a record of `exchange`, and its exit code.
+fn verdict(exchange: &str, record: &Value) -> (String, Option<i32>) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("record.json");
+    fs::write(&file, record.to_string()).unwrap();
+    check_path(exchange, &file)
+}
+
+/// What the checker prints for an accepted record, and its exit code.
+fn accepted() -> (String, Option<i32>) {
+    ("accepted\n".to_owned(), Some(0))
+}
+
+/// What the checker prints for a value that breaks the pattern of an id.
+const SPACE_REFUSED: &str = "does not match the pattern ^\\S+$";
+
+/// A field that the skill lists, with the name that the skill gives it, the exchange of the
+/// template that holds it and the JSON pointer of the field in that template.
+type Field = (&'static str, &'static str, &'static str);
+
+/// The fields that the skill says a task or a handoff takes as one token without a space.
+const ONE_TOKEN_OF_A_TASK: &[Field] = &[
+    ("record_id", "a", "/record_id"),
+    ("task_id", "a", "/task_id"),
+    ("party_id", "a", "/policy_authority/party_id"),
+    ("party_id", "a", "/recipient/party_id"),
+    ("policy_id", "a", "/policy/policy_id"),
+    ("policy.immutable_ref", "a", "/policy/immutable_ref"),
+    ("requirement_id", "a", "/requirements/0/requirement_id"),
+    (
+        "requirement_ids",
+        "a",
+        "/expected_evidence/0/requirement_ids/0",
+    ),
+    ("lineage.parent_task_ref", "c", "/lineage/parent_task_ref"),
+    (
+        "lineage.prior_evidence_refs",
+        "c",
+        "/lineage/prior_evidence_refs/0",
+    ),
+    ("origin.policy_id", "c", "/requirements/0/origin/policy_id"),
+    (
+        "origin.immutable_ref",
+        "c",
+        "/requirements/0/origin/immutable_ref",
+    ),
+    ("origin.task_id", "c", "/requirements/0/origin/task_id"),
+    (
+        "origin.requirement_id",
+        "c",
+        "/requirements/0/origin/requirement_id",
+    ),
+];
+
+/// The fields that the skill says a task or a handoff may hold with spaces.
+const TEXT_OF_A_TASK: &[Field] = &[
+    ("text", "a", "/requirements/0/text"),
+    ("scope", "a", "/requirements/0/scope"),
+    ("reference", "a", "/requirements/0/reference"),
+    ("verification", "a", "/requirements/0/verification"),
+    (
+        "enforcement.control",
+        "a",
+        "/requirements/0/enforcement/control",
+    ),
+];
+
+/// The fields that the skill says a report takes as one token without a space.
+const ONE_TOKEN_OF_A_REPORT: &[Field] = &[
+    ("record_id", "b", "/record_id"),
+    ("task_id", "b", "/task_id"),
+    ("run_id", "b", "/run_id"),
+    ("attempt_id", "b", "/attempt_id"),
+    ("policy_id", "b", "/policy_addressed/policy_id"),
+    ("immutable_ref", "b", "/policy_addressed/immutable_ref"),
+    ("party_id", "b", "/issuer/party_id"),
+    (
+        "requirement_id",
+        "b",
+        "/requirement_statuses/0/requirement_id",
+    ),
+    ("assigned_by", "b", "/requirement_statuses/0/assigned_by"),
+    ("artifact_id", "b", "/input_artifacts/0/artifact_id"),
+    ("digest", "b", "/input_artifacts/0/digest"),
+    ("supporting_record_refs", "b", "/supporting_record_refs/0"),
+    ("parent_evidence_refs", "b", "/parent_evidence_refs/0"),
+    ("input_evidence_refs", "b", "/input_evidence_refs/0"),
+];
+
+/// The fields that the skill says a report may hold with spaces.
+const TEXT_OF_A_REPORT: &[Field] = &[
+    ("issuer.relationship", "b", "/issuer/relationship"),
+    ("method", "b", "/method"),
+    ("basis", "b", "/requirement_statuses/0/basis"),
+    (
+        "exceptions_and_limitations",
+        "b",
+        "/exceptions_and_limitations/0",
+    ),
+];
+
+/// The six lists of a report that the skill says may be empty.
+const SIX_LISTS: [&str; 6] = [
+    "input_artifacts",
+    "output_artifacts",
+    "supporting_record_refs",
+    "exceptions_and_limitations",
+    "parent_evidence_refs",
+    "input_evidence_refs",
+];
+
+/// Each field of `ones` is named in `statement` and is refused by the checker with a space in it,
+/// and each field of `texts` is named in `statement` and is accepted with spaces in it.
+fn spaces_are_refused_and_accepted_as_stated(statement: &str, ones: &[Field], texts: &[Field]) {
+    assert!(
+        statement.contains("The checker refuses a space in any of them."),
+        "{statement}"
+    );
+    assert!(statement.contains("may hold spaces."), "{statement}");
+    for (name, exchange, pointer) in ones {
+        assert!(
+            statement.contains(&format!("`{name}`")),
+            "the statement does not name {name}: {statement}"
+        );
+        let (out, code) = verdict(exchange, &template_with(exchange, pointer, json!("x y")));
+        assert!(
+            code == Some(1) && out.starts_with("refused: invalid ") && out.contains(SPACE_REFUSED),
+            "{name} at {pointer}: {out:?} {code:?}"
+        );
+    }
+    for (name, exchange, pointer) in texts {
+        assert!(
+            statement.contains(&format!("`{name}`")),
+            "the statement does not name {name}: {statement}"
+        );
+        let record = template_with(exchange, pointer, json!("a b c"));
+        assert_eq!(
+            verdict(exchange, &record),
+            accepted(),
+            "{name} at {pointer}"
+        );
+    }
+}
+
+#[test]
+fn a_task_takes_each_listed_id_as_one_token_and_holds_spaces_in_its_text_fields() {
+    let text = skill();
+    let statement = bullet(
+        section(&text, TEMPLATES[0].1),
+        "Write each of these fields as one token without a space:",
+    );
+    spaces_are_refused_and_accepted_as_stated(statement, ONE_TOKEN_OF_A_TASK, TEXT_OF_A_TASK);
+}
+
+#[test]
+fn a_report_takes_each_listed_id_as_one_token_and_holds_spaces_in_its_text_fields() {
+    let text = skill();
+    let statement = bullet(
+        section(&text, TEMPLATES[1].1),
+        "Write each of these fields of a report as one token without a space:",
+    );
+    spaces_are_refused_and_accepted_as_stated(statement, ONE_TOKEN_OF_A_REPORT, TEXT_OF_A_REPORT);
+}
+
+#[test]
+fn six_lists_of_a_report_may_be_empty_and_its_statuses_may_not() {
+    let text = skill();
+    let statement = bullet(section(&text, TEMPLATES[1].1), "Six lists may be empty:");
+    for name in SIX_LISTS {
+        assert!(
+            statement.contains(&format!("`{name}`")),
+            "the statement does not name {name}: {statement}"
+        );
+        let record = template_with("b", &format!("/{name}"), json!([]));
+        assert_eq!(verdict("b", &record), accepted(), "{name}");
+    }
+    assert!(
+        statement.contains(
+            "`requirement_statuses` may not be empty: the checker refuses a report that has no status."
+        ),
+        "{statement}"
+    );
+    let record = template_with("b", "/requirement_statuses", json!([]));
+    assert_eq!(
+        verdict("b", &record),
+        (
+            "refused: missing B5 status for each requirement (empty)\n".to_owned(),
+            Some(1)
+        )
+    );
+}
+
+#[test]
+fn an_output_that_does_not_exist_yet_is_named_by_its_place_with_no_digest() {
+    let text = skill();
+    let statement = flat(bullet(
+        section(&text, TEMPLATES[1].1),
+        "When an output does not exist yet at the time you check the report",
+    ));
+    for stated in [
+        "give it an `artifact_id` that names the place where it will exist, as one token, give no `digest`",
+        "The checker does not check that `exceptions_and_limitations` names the output: it accepts a report whose list is empty.",
+    ] {
+        assert!(statement.contains(stated), "{stated}");
+    }
+    let named = json!([{ "artifact_id": "Kealu-Inc/example-repo#7357/the-review-object-that-holds-this-report" }]);
+    assert_eq!(
+        verdict("b", &template_with("b", "/output_artifacts", named)),
+        accepted()
+    );
+    // The place is one token: a name with spaces is refused.
+    let spaced = json!([{ "artifact_id": "the review that will hold it" }]);
+    let (out, code) = verdict("b", &template_with("b", "/output_artifacts", spaced));
+    assert!(code == Some(1) && out.contains(SPACE_REFUSED), "{out:?}");
+}
+
+#[test]
+fn a_placeholder_and_a_time_in_the_future_are_accepted_as_the_skill_says() {
+    let text = skill();
+    let limits = section(&text, "## Further limits of the checker");
+    let stated = "- It does not check that a value is real: a placeholder such as `TODO` in `basis`, or a timestamp later than the present time, is accepted.";
+    assert!(limits.contains(stated), "{limits}");
+    let mut record = template_with("b", "/requirement_statuses/0/basis", json!("TODO"));
+    record["timestamps"]["completed_at"] = json!("2099-01-01T00:00:00Z");
+    record["timestamps"]["issued_at"] = json!("2099-01-02T00:00:00Z");
+    assert_eq!(verdict("b", &record), accepted());
+    // A time that is not a date and a time is still refused.
+    let (out, code) = verdict(
+        "b",
+        &template_with("b", "/timestamps/issued_at", json!("tomorrow")),
+    );
+    assert!(
+        code == Some(1) && out.starts_with("refused: invalid B7 timestamps"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_control_is_any_text_with_a_character_other_than_white_space_and_a_blank_one_is_refused() {
+    let text = skill();
+    let limits = section(&text, "## Further limits of the checker");
+    let stated = "- It does not check that the control named in `enforcement.control` exists or runs: any text that holds a character other than white space is accepted.";
+    assert!(limits.contains(stated), "{limits}");
+    let pointer = "/requirements/0/enforcement/control";
+    let record = template_with("a", pointer, json!("no such control anywhere"));
+    assert_eq!(verdict("a", &record), accepted());
+    for blank in ["", "  ", "\t", "\n", " \t\n "] {
+        let (out, code) = verdict("a", &template_with("a", pointer, json!(blank)));
+        assert!(
+            code == Some(1)
+                && out.starts_with("refused:")
+                && out.contains("implementing control of a deterministic obligation"),
+            "{blank:?}: {out:?} {code:?}"
+        );
+    }
+}
+
+#[test]
+fn the_refusal_lines_for_an_empty_string_and_an_empty_list_are_the_lines_the_skill_quotes() {
+    let text = flat(&skill());
+    for (pointer, value, line) in [
+        (
+            "/requirements",
+            json!(""),
+            "refused: invalid A6 individually identified requirements: expected array",
+        ),
+        (
+            "/requirements",
+            Value::Null,
+            "refused: invalid A6 individually identified requirements: expected array",
+        ),
+        (
+            "/requirements",
+            json!([]),
+            "refused: missing A6 individually identified requirements (empty)",
+        ),
+        (
+            "/intended_outcome",
+            json!(""),
+            "refused: missing A2 intended outcome (empty)",
+        ),
+    ] {
+        assert_eq!(
+            verdict("a", &template_with("a", pointer, value)),
+            (format!("{line}\n"), Some(1)),
+            "{pointer}"
+        );
+        assert!(text.contains(&format!("`{line}`")), "{line}");
+    }
+    for stated in [
+        "when it is present and is an empty list,",
+        "when `requirements` is not a list, such as an empty string,",
+        "when `intended_outcome` is an empty string,",
+    ] {
+        assert!(text.contains(stated), "{stated}");
+    }
+}
+
+#[test]
+fn an_id_with_a_space_prints_the_pattern_and_an_empty_lineage_prints_the_missing_form() {
+    let text = flat(&skill());
+    let stated = "A value that breaks a pattern prints the pattern, such as `does not match the pattern ^\\S+$` for an id with a space, and a `lineage` that is an empty object prints the missing form without `(empty)`.";
+    assert!(text.contains(stated), "{stated}");
+    let (out, code) = verdict("a", &template_with("a", "/record_id", json!("rec a 1")));
+    assert!(code == Some(1) && out.contains(SPACE_REFUSED), "{out:?}");
+    assert_eq!(
+        verdict("c", &template_with("c", "/lineage", json!({}))),
+        (
+            "refused: missing A8 parent-task or prior-evidence references\n".to_owned(),
+            Some(1)
+        )
+    );
+}
+
+#[test]
+fn the_checks_that_the_skill_says_the_checker_does_not_make_are_not_made() {
+    let text = skill();
+    let limits = section(&text, "## Further limits of the checker");
+    for stated in [
+        "- It does not check that requirement IDs are unique, that `requirement_ids` of `expected_evidence[]` name requirements of the same record, that a reference can be resolved, or that timestamps are in order.",
+        "- It does not check that an immutable reference is immutable.",
+    ] {
+        assert!(limits.contains(stated), "{stated}");
+    }
+    assert!(
+        flat(&text).contains("The checker accepts a label such as `latest` and does not check that a reference is immutable"),
+        "the statement on a label as a reference is not in the skill"
+    );
+    // A requirement id that stands twice.
+    let mut task = template_with("a", "/task_id", json!("task-0001"));
+    let first = task["requirements"][0].clone();
+    task["requirements"].as_array_mut().unwrap().push(first);
+    assert_eq!(verdict("a", &task), accepted(), "a requirement id twice");
+    // An expected evidence that names a requirement that the task does not have.
+    let unknown = template_with(
+        "a",
+        "/expected_evidence/0/requirement_ids/0",
+        json!("req-not-in-the-task"),
+    );
+    assert_eq!(verdict("a", &unknown), accepted(), "an unknown requirement");
+    // A label as the immutable reference, and a reference that nothing can resolve.
+    let label = template_with("a", "/policy/immutable_ref", json!("latest"));
+    assert_eq!(verdict("a", &label), accepted(), "a label");
+    let unresolved = template_with(
+        "a",
+        "/requirements/0/reference",
+        json!("no such document, no such rule"),
+    );
+    assert_eq!(verdict("a", &unresolved), accepted(), "a reference");
+    // Timestamps that are not in order.
+    let mut report = template_with("b", "/timestamps/started_at", json!("2026-11-19T10:09:00Z"));
+    report["timestamps"]["completed_at"] = json!("2026-11-19T10:05:00Z");
+    assert_eq!(verdict("b", &report), accepted(), "timestamps out of order");
 }
