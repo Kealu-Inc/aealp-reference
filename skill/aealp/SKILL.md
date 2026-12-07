@@ -106,6 +106,7 @@ When you write a task:
 - Give each requirement its own `requirement_id`, and say in `mandatory` whether it is mandatory.
 - Give the policy version in `policy.immutable_ref` as a version reference or a digest. The checker accepts a label such as `latest` and does not check that a reference is immutable, so use one that does not move.
 - Write each reference, that is `policy.immutable_ref` and the `reference` of each requirement, so that an authorized recipient can resolve it. A reference does not have to be public. The checker does not check that a reference can be resolved.
+- Write each id and reference as one token without a space: `record_id`, `task_id`, the `party_id` of each party, `policy_id`, `policy.immutable_ref`, each `requirement_id` and each entry of `requirement_ids`, and `lineage.parent_task_ref` and each entry of `lineage.prior_evidence_refs`. The checker refuses a space in any of them. Fields that hold text, such as `text`, `reference` and `verification`, may hold spaces.
 
 When you receive a task:
 
@@ -201,6 +202,8 @@ When you write a report:
 
 - Give one status for each requirement of the task. The checker does not compare the two records, so a requirement left without a status is not caught.
 - Give `assigned_by` and `basis` for each status, so that a reader can see who set it and why.
+- Write each id and reference of a report as one token without a space: `record_id`, `task_id`, `run_id`, `attempt_id`, `policy_id`, `immutable_ref`, `party_id`, each `requirement_id`, each `assigned_by`, each `artifact_id` and `digest`, and each entry of `supporting_record_refs`, `parent_evidence_refs` and `input_evidence_refs`. The checker refuses a space in any of them. `issuer.relationship`, `method`, `basis` and the entries of `exceptions_and_limitations` may hold spaces.
+- When an output does not exist yet at the time you check the report, such as the review that will hold it, give it an `artifact_id` that names the place where it will exist, as one token, give no `digest`, and say in `exceptions_and_limitations` that it did not exist when the report was checked.
 - Where it is relevant, identify a runtime observation or an external issuer separately from the agent that returns the report: name the issuer in `issuer.party_id`, say in `issuer.relationship` how it stands to the work, and give each observation as an entry of `supporting_record_refs`.
 - Six lists may be empty: `input_artifacts`, `output_artifacts`, `supporting_record_refs`, `exceptions_and_limitations`, `parent_evidence_refs` and `input_evidence_refs`. An empty list in one of them states that there are none, so write `[]` when there are none and do not leave the field out. `requirement_statuses` may not be empty: the checker refuses a report that has no status.
 - Name each limit of the work in `exceptions_and_limitations`.
@@ -348,5 +351,7 @@ Check a task with `--exchange a`, a report with `--exchange b` and a handoff wit
 
 - It does not check that requirement IDs are unique, that `requirement_ids` of `expected_evidence[]` name requirements of the same record, that a reference can be resolved, or that timestamps are in order.
 - It does not check that an immutable reference is immutable.
+- It does not check that a value is real: a placeholder such as `TODO` in `basis`, or a timestamp later than the present time, is accepted.
+- It does not check that the control named in `enforcement.control` exists or runs: any string is accepted.
 - It does not check that a derived task says it is derived: a task that omits `derivation` is read as original.
 - It does not observe behaviour, so it checks none of the rules of behaviour above.
