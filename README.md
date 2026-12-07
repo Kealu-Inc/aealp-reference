@@ -172,7 +172,7 @@ A file that cannot be read, is not JSON, or an option the command does not know 
 
 ## Use it with an agent
 
-`skill/aealp/SKILL.md` teaches an agent to follow AEALP 0.1: to write a task with its Policy Package, to return a report with its Evidence Record, and to hand work on with the parent obligations intact, and to follow the rules of behaviour of section 07 of the site. It names the fields of the schemas and the command that checks a record.
+`skill/aealp/SKILL.md` teaches an agent to follow AEALP 0.1: to write a task with its Policy Package, to return a report with its Evidence Record, to hand work on with the parent obligations intact, and to follow the rules of behaviour of section 07 of the site. It names the fields of the schemas and the command that checks a record.
 
 ```
 ./install.sh              # install the skill for Claude Code and Cursor
