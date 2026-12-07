@@ -12,7 +12,8 @@ It tells an agent how to follow AEALP 0.1:
 
 - the task with its Policy Package of eight items (exchange A);
 - the work product with its Evidence Record (exchange B);
-- the handoff, where the child task carries the parent obligations that apply, each with its origin, and cannot weaken them (exchange C, the rule of section 08).
+- the handoff, where the child task carries the parent obligations that apply, each with its origin, and cannot weaken them (exchange C, the rule of section 08);
+- the rules of behaviour of section 07 of the site, which no checker observes.
 
 It names the fields of the schemas in `schemas/` and the command of the checker that checks a record. It does not enforce behaviour at run time. It does not check that work stays within the limits a task states.
 
