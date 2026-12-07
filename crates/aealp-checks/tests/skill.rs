@@ -10,6 +10,7 @@
     reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -379,14 +380,26 @@ fn the_command_that_the_skill_names_takes_the_exchange_letters_it_lists() {
 }
 
 // The statements of the skill about what the checker refuses and accepts. Each test below finds
-// the statement in the skill, so that a change of its words fails the test, and runs the checker
+// the statement in the skill, so that a change of its words fails the test; where the statement
+// lists names, it compares the names on each side of the statement with the table of this file, so
+// that a name added, taken out or moved to the other side fails the test too. It runs the checker
 // on a copy of a template with one value changed, so that a statement that the checker no longer
-// bears out fails it too.
+// bears out fails as well.
 
 /// The text with each run of white space turned into one space, so that a statement is found
 /// wherever the file breaks its lines.
 fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The names that stand in backticks in `part`.
+fn names_in(part: &str) -> BTreeSet<&str> {
+    part.split('`').skip(1).step_by(2).collect()
+}
+
+/// The names of `fields`.
+fn names_of(fields: &[Field]) -> BTreeSet<&'static str> {
+    fields.iter().map(|(name, _, _)| *name).collect()
 }
 
 /// The bullet of `part` whose text starts with `start`, as one line.
@@ -525,19 +538,25 @@ const SIX_LISTS: [&str; 6] = [
     "input_evidence_refs",
 ];
 
-/// Each field of `ones` is named in `statement` and is refused by the checker with a space in it,
-/// and each field of `texts` is named in `statement` and is accepted with spaces in it.
+/// The names that `statement` lists before its refusal sentence are the names of `ones` and no
+/// others, the names that it lists after it are the names of `texts` and no others, and the
+/// checker refuses a space in each field of `ones` and accepts spaces in each field of `texts`.
 fn spaces_are_refused_and_accepted_as_stated(statement: &str, ones: &[Field], texts: &[Field]) {
-    assert!(
-        statement.contains("The checker refuses a space in any of them."),
-        "{statement}"
+    let (before, after) = statement
+        .split_once("The checker refuses a space in any of them.")
+        .unwrap_or_else(|| panic!("the statement has no refusal sentence: {statement}"));
+    assert!(after.contains("may hold spaces."), "{statement}");
+    assert_eq!(
+        names_in(before),
+        names_of(ones),
+        "the names before the refusal sentence: {statement}"
     );
-    assert!(statement.contains("may hold spaces."), "{statement}");
+    assert_eq!(
+        names_in(after),
+        names_of(texts),
+        "the names after the refusal sentence: {statement}"
+    );
     for (name, exchange, pointer) in ones {
-        assert!(
-            statement.contains(&format!("`{name}`")),
-            "the statement does not name {name}: {statement}"
-        );
         let (out, code) = verdict(exchange, &template_with(exchange, pointer, json!("x y")));
         assert!(
             code == Some(1) && out.starts_with("refused: invalid ") && out.contains(SPACE_REFUSED),
@@ -545,10 +564,6 @@ fn spaces_are_refused_and_accepted_as_stated(statement: &str, ones: &[Field], te
         );
     }
     for (name, exchange, pointer) in texts {
-        assert!(
-            statement.contains(&format!("`{name}`")),
-            "the statement does not name {name}: {statement}"
-        );
         let record = template_with(exchange, pointer, json!("a b c"));
         assert_eq!(
             verdict(exchange, &record),
@@ -582,11 +597,16 @@ fn a_report_takes_each_listed_id_as_one_token_and_holds_spaces_in_its_text_field
 fn six_lists_of_a_report_may_be_empty_and_its_statuses_may_not() {
     let text = skill();
     let statement = bullet(section(&text, TEMPLATES[1].1), "Six lists may be empty:");
+    // The names of the first sentence are the six lists and no others.
+    let (lists, _) = statement
+        .split_once('.')
+        .unwrap_or_else(|| panic!("the statement has no sentence: {statement}"));
+    assert_eq!(
+        names_in(lists),
+        BTreeSet::from(SIX_LISTS),
+        "the lists that the statement names: {statement}"
+    );
     for name in SIX_LISTS {
-        assert!(
-            statement.contains(&format!("`{name}`")),
-            "the statement does not name {name}: {statement}"
-        );
         let record = template_with("b", &format!("/{name}"), json!([]));
         assert_eq!(verdict("b", &record), accepted(), "{name}");
     }
