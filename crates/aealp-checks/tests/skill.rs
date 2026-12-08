@@ -414,6 +414,24 @@ fn the_section_on_writing_and_checking_a_record_says_what_to_do_in_order() {
 }
 
 #[test]
+fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_searched_for() {
+    // A file that an agent finds by its name is not one that anyone named as the checker, and
+    // running it runs whatever the name stands on. The skill asks the user for the path instead.
+    let text = skill();
+    let part = flat(section(&text, "## Write and check a record"));
+    for statement in [
+        "When it is neither on the PATH nor in a clone, ask the user where the checker is installed, and run the file at the path that the user gives, `<path>/aealp-check --exchange a|b|c <file>`.",
+        "Do not search for a file named `aealp-check` and run what you find, because a file found by its name is not one that the user has named as the checker.",
+        "If the user names no path, no checker can be run.",
+    ] {
+        assert!(part.contains(statement), "{statement:?} is not in the section");
+    }
+    for old in ["look for a file named", "bin directory of the project"] {
+        assert!(!text.contains(old), "{old:?} is still in the skill");
+    }
+}
+
+#[test]
 fn the_command_that_the_skill_names_takes_the_exchange_letters_it_lists() {
     // `--exchange a|b|c`: each letter is a value that the command takes.
     for (exchange, _, example) in TEMPLATES {
