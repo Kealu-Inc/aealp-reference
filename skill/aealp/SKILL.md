@@ -335,7 +335,7 @@ Section 07 of the site states the rules below as the intended meaning of the fir
 The user names the file that the record goes to. Write the record there as JSON, starting from the template of its exchange (A, B or C above), and check it:
 
 1. Write the record to the file the user names.
-2. Run `aealp-check --exchange a|b|c <file>` when `aealp-check` is on the PATH. When you are in a clone of the repository, run `cargo run -q -p aealp-check -- --exchange a|b|c <file>` instead. When it is neither on the PATH nor in a clone, look for a file named `aealp-check` in the directories where your organization installs its tools, and run it by its full path, `<path>/aealp-check --exchange a|b|c <file>`, before you decide that no checker can be run. Organizations install tools in different places, for example `/usr/local/bin`, `~/.local/bin` or a `bin` directory of the project. If you find no such file, ask the user where the checker is installed.
+2. Run `aealp-check --exchange a|b|c <file>` when `aealp-check` is on the PATH. When you are in a clone of the repository, run `cargo run -q -p aealp-check -- --exchange a|b|c <file>` instead. When it is neither on the PATH nor in a clone, ask the user where the checker is installed, and run the file at the path that the user gives, `<path>/aealp-check --exchange a|b|c <file>`. Do not search for a file named `aealp-check` and run what you find, because a file found by its name is not one that the user has named as the checker. If the user names no path, no checker can be run.
 3. Fix every refusal line, and run the command again.
 4. Answer only when the command prints `accepted`. The paragraph below is the exception to this step.
 
