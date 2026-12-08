@@ -419,15 +419,33 @@ fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_sea
     // running it runs whatever the name stands on. The skill asks the user for the path instead.
     let text = skill();
     let part = flat(section(&text, "## Write and check a record"));
+    let prohibition = "Do not search for a file named `aealp-check` and run what you find, because a file found by its name is not one that the user has named as the checker.";
     for statement in [
-        "When it is neither on the PATH nor in a clone, ask the user where the checker is installed, and run the file at the path that the user gives, `<path>/aealp-check --exchange a|b|c <file>`.",
-        "Do not search for a file named `aealp-check` and run what you find, because a file found by its name is not one that the user has named as the checker.",
-        "If the user names no path, no checker can be run.",
+        "When it is neither on the PATH nor in a clone, ask the user for the path of the checker file, and run that file as `<checker> --exchange a|b|c <file>`, where `<checker>` is the path that the user gives.",
+        prohibition,
+        "If the user names no path, or the file at the path does not start, no checker can be run.",
     ] {
         assert!(part.contains(statement), "{statement:?} is not in the section");
     }
-    for old in ["look for a file named", "bin directory of the project"] {
+    // The words of the instruction that this turn replaced, as they stood on main, backticks
+    // included.
+    for old in [
+        "look for a file named",
+        "in the directories where your organization installs its tools",
+        "a `bin` directory of the project",
+    ] {
         assert!(!text.contains(old), "{old:?} is still in the skill");
+    }
+    // Step 2 holds no search instruction in other words: once the sentence that forbids the
+    // search is taken out, no word of searching and no install directory is left in it.
+    let from = part.find("2. Run `aealp-check").expect("step 2 is in the section");
+    let to = part.find("3. Fix every refusal line").expect("step 3 is in the section");
+    let step = part[from..to].replace(prohibition, "");
+    for word in [
+        "search", "look for", "locate", "scan", "find", "discover", "directories", "/usr/local/bin",
+        "~/.local/bin", "PATH variable",
+    ] {
+        assert!(!step.contains(word), "step 2 holds {word:?} outside the sentence that forbids the search");
     }
 }
 
