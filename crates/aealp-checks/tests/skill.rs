@@ -438,14 +438,29 @@ fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_sea
     }
     // Step 2 holds no search instruction in other words: once the sentence that forbids the
     // search is taken out, no word of searching and no install directory is left in it.
-    let from = part.find("2. Run `aealp-check").expect("step 2 is in the section");
-    let to = part.find("3. Fix every refusal line").expect("step 3 is in the section");
+    let from = part
+        .find("2. Run `aealp-check")
+        .expect("step 2 is in the section");
+    let to = part
+        .find("3. Fix every refusal line")
+        .expect("step 3 is in the section");
     let step = part[from..to].replace(prohibition, "");
     for word in [
-        "search", "look for", "locate", "scan", "find", "discover", "directories", "/usr/local/bin",
-        "~/.local/bin", "PATH variable",
+        "search",
+        "look for",
+        "locate",
+        "scan",
+        "find",
+        "discover",
+        "directories",
+        "/usr/local/bin",
+        "~/.local/bin",
+        "PATH variable",
     ] {
-        assert!(!step.contains(word), "step 2 holds {word:?} outside the sentence that forbids the search");
+        assert!(
+            !step.contains(word),
+            "step 2 holds {word:?} outside the sentence that forbids the search"
+        );
     }
 }
 
