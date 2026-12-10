@@ -730,7 +730,9 @@ fn a_basis_may_name_the_section_of_the_verdict_text_and_the_example_report_shows
     ));
     for stated in [
         "this skill advises that the `basis` may name the section of that text that states it",
+        "for example `Verdict text, section Findings, item 2.`",
         "and need not repeat the text; the site does not require this.",
+        "When a basis names a section, the report names that text among its `output_artifacts`, as the example does.",
         "The checker does not check that the named section exists.",
         "`examples/exchange-b/accepted/report-basis-in-verdict.json` is a report whose bases do this.",
     ] {
@@ -738,7 +740,8 @@ fn a_basis_may_name_the_section_of_the_verdict_text_and_the_example_report_shows
     }
     let example = "examples/exchange-b/accepted/report-basis-in-verdict.json";
     assert_eq!(check("b", example), accepted());
-    // Each basis of the example names a section of the verdict text and does not repeat it.
+    // Each basis of the example starts with the name of the verdict text and a section; the test
+    // reads that prefix and does not compare the basis with any verdict text.
     let report = read_json(&repo().join(example));
     let statuses = report["requirement_statuses"].as_array().unwrap();
     assert!(statuses.len() >= 2, "{statuses:?}");
@@ -746,6 +749,15 @@ fn a_basis_may_name_the_section_of_the_verdict_text_and_the_example_report_shows
         let basis = status["basis"].as_str().unwrap();
         assert!(basis.starts_with("Verdict text, section "), "{basis}");
     }
+    // The text that the bases name is an output of the report.
+    let outputs = report["output_artifacts"].as_array().unwrap();
+    assert!(
+        outputs.iter().any(|o| o["artifact_id"]
+            .as_str()
+            .unwrap()
+            .ends_with("review-verdict")),
+        "{outputs:?}"
+    );
     // A copy with one basis cut is refused, so that the check above measures.
     let mut cut = report.clone();
     cut["requirement_statuses"][1]
