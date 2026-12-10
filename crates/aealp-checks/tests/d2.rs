@@ -35,7 +35,7 @@ fn the_changed_cases_of_a_report_are_not_read() {
     let baseline = run(&repo());
     assert_eq!(baseline.exit_code, 0, "{}", text(&baseline));
     assert!(
-        baseline.lines[0].contains("B 3 accepted 39 refused"),
+        baseline.lines[0].contains("B 4 accepted 39 refused"),
         "{}",
         baseline.lines[0]
     );
