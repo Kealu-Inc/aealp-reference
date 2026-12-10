@@ -1,5 +1,5 @@
 {
-  "record_id": "rec-b-0004",
+  "record_id": "rec-b-0005",
   "task_id": "task-0004",
   "run_id": "run-0004",
   "attempt_id": "attempt-1",
@@ -31,7 +31,7 @@
     },
     {
       "requirement_id": "req-2",
-      "status": "not_met",
+      "status": "unsupported",
       "assigned_by": "agent-reviewer-1",
       "basis": "Verdict text, section Findings, item 2."
     },

@@ -289,6 +289,7 @@ Exchange B:
 - `report-minimal.json` has the items that the schema requires and no optional field.
 - `report-detailed.json` has the optional `protocol_version`, evidence references and a status of `unsupported`.
 - `report-three-entries.json` has three input artifacts, three output artifacts and three statuses.
+- `report-basis-in-verdict.json` has a basis for each status that names a section of the verdict text, and names that text in `output_artifacts` with no digest.
 - Every report names an assigner and a basis for each status. The refused examples `missing-requirement-statuses-0-assigned-by.json` and `missing-requirement-statuses-0-basis.json` are the examples of the two items that the schema requires of a status.
 
 Exchange C:
