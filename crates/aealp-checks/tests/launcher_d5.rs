@@ -1305,7 +1305,7 @@ fn the_launcher_prints_the_pass_line_with_the_four_readings_and_exits_0() {
         .expect("a pass line");
     assert!(
         line.starts_with(
-            "D5 passes: 298 cases (tasks 88, handoffs 67, reports 84, acknowledgements 59), 0 differences, "
+            "D5 passes: 299 cases (tasks 88, handoffs 67, reports 85, acknowledgements 59), 0 differences, "
         ),
         "{line}"
     );

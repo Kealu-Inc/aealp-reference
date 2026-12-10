@@ -168,7 +168,7 @@ fn the_repository_passes_and_counts_every_case() {
     // The examples of D2 are all in the corpus, and the changed cases come on top. The counts of
     // the files, which `pass_line` also derives, are these: a case that is added or lost changes
     // them, and this test with them.
-    assert_eq!(counts(), (6, 78));
+    assert_eq!(counts(), (7, 78));
 }
 
 /// The number of lines that D4 fails with when a checker is wrong on every case: one for each
