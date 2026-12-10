@@ -1,0 +1,59 @@
+{
+  "record_id": "rec-b-0004",
+  "task_id": "task-0004",
+  "run_id": "run-0004",
+  "attempt_id": "attempt-1",
+  "policy_addressed": {
+    "policy_id": "policy-code-review",
+    "immutable_ref": "sha256:2749899c664d4b26c38a80ce62fb45c7a9261fc98e03e6f08369bf9554f76b2f"
+  },
+  "issuer": {
+    "party_id": "agent-reviewer-1",
+    "relationship": "independent reviewer"
+  },
+  "input_artifacts": [
+    {
+      "artifact_id": "docs-site-pull-request-42-at-head-3f9c2a1",
+      "digest": "sha256:c91b5f1a25ef3a9ebfbefb929657f26d187e4fd4a79c4cb1a696a5a739e55eeb"
+    }
+  ],
+  "output_artifacts": [
+    {
+      "artifact_id": "docs-site-pull-request-42-review-verdict"
+    }
+  ],
+  "requirement_statuses": [
+    {
+      "requirement_id": "req-1",
+      "status": "met",
+      "assigned_by": "agent-reviewer-1",
+      "basis": "Verdict text, section Findings, item 1."
+    },
+    {
+      "requirement_id": "req-2",
+      "status": "not_met",
+      "assigned_by": "agent-reviewer-1",
+      "basis": "Verdict text, section Findings, item 2."
+    },
+    {
+      "requirement_id": "req-3",
+      "status": "not_evaluated",
+      "assigned_by": "agent-reviewer-1",
+      "basis": "Verdict text, section Not checked."
+    }
+  ],
+  "method": "The pull request was read at the head named in the input artifact, and the verdict text states the result of each requirement in a section of its own.",
+  "supporting_record_refs": [],
+  "timestamps": {
+    "started_at": "2026-12-10T10:00:00Z",
+    "completed_at": "2026-12-10T10:20:00Z",
+    "issued_at": "2026-12-10T10:21:00Z"
+  },
+  "exceptions_and_limitations": [
+    "The verdict text did not exist when this report was checked, so its artifact has no digest.",
+    "A basis names a section of the verdict text; the checker does not check that the section exists."
+  ],
+  "parent_evidence_refs": [],
+  "input_evidence_refs": [],
+  "protocol_version": "0.1"
+}

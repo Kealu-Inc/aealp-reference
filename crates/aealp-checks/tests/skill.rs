@@ -722,6 +722,51 @@ fn six_lists_of_a_report_may_be_empty_and_its_statuses_may_not() {
 }
 
 #[test]
+fn a_basis_may_name_the_section_of_the_verdict_text_and_the_example_report_shows_it() {
+    let text = skill();
+    let statement = flat(bullet(
+        section(&text, TEMPLATES[1].1),
+        "Give `assigned_by` and `basis` for each status",
+    ));
+    for stated in [
+        "this skill advises that the `basis` may name the section of that text that states it",
+        "and need not repeat the text; the site does not require this.",
+        "The checker does not check that the named section exists.",
+        "`examples/exchange-b/accepted/report-basis-in-verdict.json` is a report whose bases do this.",
+    ] {
+        assert!(statement.contains(stated), "{stated}");
+    }
+    let example = "examples/exchange-b/accepted/report-basis-in-verdict.json";
+    assert_eq!(check("b", example), accepted());
+    // Each basis of the example names a section of the verdict text and does not repeat it.
+    let report = read_json(&repo().join(example));
+    let statuses = report["requirement_statuses"].as_array().unwrap();
+    assert!(statuses.len() >= 2, "{statuses:?}");
+    for status in statuses {
+        let basis = status["basis"].as_str().unwrap();
+        assert!(basis.starts_with("Verdict text, section "), "{basis}");
+    }
+    // A copy with one basis cut is refused, so that the check above measures.
+    let mut cut = report.clone();
+    cut["requirement_statuses"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("basis");
+    assert_eq!(
+        verdict("b", &cut),
+        (
+            "refused: missing B5 status for each requirement: basis\n".to_owned(),
+            Some(1)
+        )
+    );
+    // The section that a basis names is not looked up: one that does not exist is accepted.
+    let mut absent = report;
+    absent["requirement_statuses"][0]["basis"] =
+        json!("Verdict text, section That does not exist.");
+    assert_eq!(verdict("b", &absent), accepted());
+}
+
+#[test]
 fn an_output_that_does_not_exist_yet_is_named_by_its_place_with_no_digest() {
     let text = skill();
     let statement = flat(bullet(
