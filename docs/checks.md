@@ -20,13 +20,13 @@ The value constraints are checked by another program, `pins`. [checker.md](check
 On the repository as it stands, the launchers of D2 to D5 print these pass lines:
 
 ```
-D2 passes: A 3 accepted 46 refused, B 3 accepted 39 refused, C 4 accepted 53 refused, ACK 4 accepted 20 refused; control 158 of 158 accepted with the item restored
+D2 passes: A 3 accepted 46 refused, B 4 accepted 39 refused, C 4 accepted 53 refused, ACK 4 accepted 20 refused; control 158 of 158 accepted with the item restored
 D3 passes: tasks 88 cases (4 accepted, 84 refused), handoffs 67 cases (4 accepted, 63 refused), every required item of A and C has a refusal case, 0 mismatches
-D4 passes: reports 84 cases (6 accepted, 78 refused), every required item of B has a refusal case, bare followed refused, 0 mismatches
-D5 passes: 298 cases (tasks 88, handoffs 67, reports 84, acknowledgements 59), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes
+D4 passes: reports 85 cases (7 accepted, 78 refused), every required item of B has a refusal case, bare followed refused, 0 mismatches
+D5 passes: 299 cases (tasks 88, handoffs 67, reports 85, acknowledgements 59), 0 differences, Rust yes, separate crate yes, manifest independent yes, no source reference yes
 ```
 
-The numbers change when the corpus changes. The corpus is 298 cases: 88 tasks, 67 handoffs, 84 reports and 59 acknowledgements.
+The numbers change when the corpus changes. The corpus is 299 cases: 88 tasks, 67 handoffs, 85 reports and 59 acknowledgements.
 
 ## Running the checks
 

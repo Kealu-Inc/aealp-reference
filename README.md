@@ -12,7 +12,7 @@ The checker looks at what a record says. It takes no position on how the work wa
 
 - **Record formats.** One JSON Schema for each of the three exchanges (A, a task; B, a report; C, a handoff), and one for the acknowledgement that a receiving agent can return about a Policy Package, in `schemas/`.
 - **A checker.** `aealp-check` reads one record. It prints `accepted`, or one line for each item the protocol requires that the record leaves out.
-- **A second checker.** It shares no code with the first and reads the same schemas, has its own `Cargo.lock`, and gives the same verdict as the first on all 298 records in `examples/`.
+- **A second checker.** It shares no code with the first and reads the same schemas, has its own `Cargo.lock`, and gives the same verdict as the first on all 299 records in `examples/`.
 - **A skill for agents** such as Claude Code and Cursor, with an installer. It names the fields of a task, a report and a handoff and the command that checks one.
 - **Examples.** Records that are accepted, records that are refused, and, for each item the protocol requires, a record that lacks exactly that item.
 
