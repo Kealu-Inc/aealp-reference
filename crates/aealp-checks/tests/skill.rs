@@ -237,6 +237,45 @@ fn a_handoff_whose_lineage_holds_either_reference_is_accepted_as_the_skill_says(
 }
 
 #[test]
+fn a_derived_task_without_an_origin_is_accepted_as_a_task_and_refused_as_a_handoff_as_the_skill_says(
+) {
+    let text = skill();
+    // The sentence stands in the section on exchange A, where the rule about `derivation` is: a
+    // reader who learns the exchange there is told which exchange checks a derived task.
+    assert!(
+        section(&text, "## Exchange A: a task with its Policy Package").contains(
+            "\nA task whose `derivation` is `derived` or `delegated` is a handoff: give each of its requirements an `origin`, as the template under \"Exchange C\" shows, and check the record with `--exchange c`, because `--exchange a` accepts such a task when no requirement has an `origin`.\n"
+        ),
+        "the section on exchange A does not say that a derived or delegated task is checked as a handoff"
+    );
+    let file = "examples/exchange-a/accepted/task-derived.json";
+    let record = read_json(&repo().join(file));
+    assert_eq!(record["derivation"], json!("derived"), "{file}");
+    assert!(
+        record["requirements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|requirement| requirement.get("origin").is_none()),
+        "{file} holds a requirement with an origin"
+    );
+    assert_eq!(
+        check("a", file),
+        ("accepted\n".to_owned(), Some(0)),
+        "{file} as a task"
+    );
+    let (printed, code) = check("c", file);
+    assert_eq!(code, Some(1), "{file} as a handoff");
+    assert!(
+        printed.lines().count() >= 1
+            && printed
+                .lines()
+                .all(|line| line == "refused: missing C origin of an inherited requirement"),
+        "{file} as a handoff printed {printed:?}"
+    );
+}
+
+#[test]
 fn the_item_tables_and_the_limits_are_kept() {
     let text = skill();
     for heading in [

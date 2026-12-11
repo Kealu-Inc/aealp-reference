@@ -32,6 +32,8 @@ Each entry of `requirements[]` has `requirement_id`, `text` (the instruction), `
 
 `derivation` (`original`, `derived` or `delegated`) is optional. Absent means original work. When it is `derived` or `delegated`, `lineage` is required, with `parent_task_ref`, `prior_evidence_refs[]` or both.
 
+A task whose `derivation` is `derived` or `delegated` is a handoff: give each of its requirements an `origin`, as the template under "Exchange C" shows, and check the record with `--exchange c`, because `--exchange a` accepts such a task when no requirement has an `origin`.
+
 This task record is one that the checker accepts. Start from it and replace each value with the value of your task. The key `enforcement` is optional, and the first requirement shows it. `derivation` and `lineage` are absent, so the record reads as original work.
 
 ```json
