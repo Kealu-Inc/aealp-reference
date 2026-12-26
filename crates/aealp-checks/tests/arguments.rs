@@ -10,7 +10,7 @@
 //! a program that the manifest gains, or loses, fails it until the two lists say the same. It reads
 //! the main files of `crates/aealp-checks/src/bin/` too, because the manifest has no `autobins =
 //! false` and cargo builds a file there that no table names: a file with no table, or a table with
-//! no file, fails it as well.
+//! no file, fails it as well, and so does a `src/main.rs`, which cargo builds as one more program.
 
 #![cfg(unix)]
 #![expect(
@@ -57,17 +57,22 @@ const MANIFEST: &str = "crates/aealp-checks/Cargo.toml";
 /// `autobins = false`.
 const BIN_DIR: &str = "crates/aealp-checks/src/bin";
 
+/// The one main file of this crate outside `src/bin`. Cargo builds a `src/main.rs` as one more
+/// program of the crate, named as the package, beside the programs of the `[[bin]]` tables, and
+/// `main_files_of` does not read it, so the crate holds none.
+const CRATE_MAIN: &str = "crates/aealp-checks/src/main.rs";
+
 /// The main files of the programs that cargo finds in `dir`, in the order of their names: a `.rs`
 /// file by its name, and a folder that holds a `main.rs` by `folder/main.rs`. A name that begins
-/// with a dot is left out, as cargo leaves it out.
+/// with a dot is left out, as cargo leaves it out. A name that is not UTF-8 is read with U+FFFD in
+/// place of each part that is not, so no `[[bin]]` table names it, and `programs_of` finds its file
+/// as one that no table names.
 fn main_files_of(dir: &Path) -> io::Result<Vec<String>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
             continue;
         }
@@ -301,6 +306,13 @@ fn each_program_of_the_crate_is_in_the_list_or_left_out_with_a_reason() {
     let manifest =
         fs::read_to_string(repo().join(MANIFEST)).expect("the manifest of this crate can be read");
     let files = main_files_of(&repo().join(BIN_DIR)).expect("the folder src/bin can be read");
+    assert!(
+        matches!(
+            fs::metadata(repo().join(CRATE_MAIN)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        ),
+        "{CRATE_MAIN} stands, or cannot be looked up: the build takes it as one more program of the crate that no [[bin]] table names, and the lists do not see it"
+    );
     let programs = programs_of(&manifest, &files).unwrap_or_else(|faults| {
         panic!("the [[bin]] tables of {MANIFEST} and the files of {BIN_DIR} differ: {faults:#?}")
     });
@@ -371,7 +383,8 @@ fn a_program_that_is_in_both_lists_is_found() {
     );
 }
 
-/// The names of main files, as `main_files_of` gives them.
+/// A list of owned names: the main files that `main_files_of` gives, or the programs that
+/// `programs_of` gives.
 fn files(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
@@ -547,5 +560,7 @@ fn the_main_files_of_a_folder_are_the_rs_files_and_the_folders_with_a_main_rs() 
         main_files_of(dir.path()).unwrap(),
         files(&["a.rs", "b.rs", "folder/main.rs"])
     );
-    assert!(main_files_of(&dir.path().join("no_such_folder")).is_err());
+    // A folder that is not there is the error of the file system for it, and not an empty list.
+    let error = main_files_of(&dir.path().join("no_such_folder")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
 }
