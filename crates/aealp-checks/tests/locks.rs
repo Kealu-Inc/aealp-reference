@@ -1116,8 +1116,16 @@ fn a_test_of_another_crate_that_starts_a_program_of_its_own_is_no_start_of_cargo
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, code).unwrap();
     }
-    assert!(!words_of_any_crate().contains(&BUILT_PROGRAM));
-    assert!(words_of_any_crate().contains(&"cargo"));
+    // The words of any crate are the seven of `STARTS_CARGO` but `BUILT_PROGRAM`, each one in turn.
+    let words = words_of_any_crate();
+    for word in STARTS_CARGO {
+        assert_eq!(
+            words.contains(&word),
+            word != BUILT_PROGRAM,
+            "{word} is in the words of any crate only when it is no `BUILT_PROGRAM`"
+        );
+    }
+    assert_eq!(words.len(), STARTS_CARGO.len() - 1, "{words:?}");
     assert_eq!(
         faults_of_other_crates(dir.path()),
         [format!(
@@ -1324,6 +1332,18 @@ fn a_test_of_lint_rs_that_lacks_the_lock_is_found() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_file_in_every_test_that_holds_no_test_is_found() {
+    // The file starts `cargo` and holds the word of its lock, so the one fault is that it holds no
+    // `#[test]`: a file that `EVERY_TEST` names and that loses all its tests is not read as clean.
+    let code =
+        "fn serial() {}\n\nfn helper() {\n    let _serial = serial();\n    let program = \"cargo\";\n}\n";
+    assert_eq!(
+        added_by_lint_rs(code),
+        vec!["lint.rs is in EVERY_TEST and holds no test"]
+    );
 }
 
 #[test]
