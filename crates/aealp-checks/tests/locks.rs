@@ -58,9 +58,7 @@
 //!   by a word of `STARTS_CHECKER`, holds a word of `READ_GUARDS`, the read lock of the tests that
 //!   start the checker or the write lock of the test that builds it, or is in `NO_READ_LOCK` with
 //!   the reason it needs none, and each entry of `NO_READ_LOCK` names such a part. A word of
-//!   `READ_GUARDS` that ends a longer name is no guard. `real_cli` builds the checker once through
-//!   `build_cli(`, before any test holds the path of the checker, and no word of `STARTS_CHECKER`
-//!   names that build.
+//!   `READ_GUARDS` that ends a longer name is no guard.
 //!
 //! The test reads words and not meaning. It does not find:
 //!
@@ -80,6 +78,9 @@
 //! - a start of the checker in a part of `d5.rs` by a word that `STARTS_CHECKER` does not name, such
 //!   as another function of the library that runs it, and a part that takes a guard and lets it go
 //!   before its command: the whole part counts as covered;
+//! - a build of the checker in `d5.rs` through `build_cli(`: `real_cli` calls it once, before any
+//!   test holds the path of the checker, and no word of `STARTS_CHECKER` names that build, so a
+//!   second call of `build_cli(` in another part of `d5.rs` that holds no write lock passes;
 //! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
 //!   `arguments.rs`, `d2_cli.rs`, `d6_install.rs`, `d7.rs`, `locks.rs`, `pins.rs` and
 //!   `rust_version.rs` give none, so a second test of `d6_install.rs` that starts the real
@@ -270,7 +271,7 @@ const NO_READ_LOCK: [(&str, &str, &str); 5] = [
     (
         "d5.rs",
         "a_bad_argument_to_the_program_is_unmeasured",
-        "D5 stops at an argument that it does not know, before it starts any program",
+        "D5 stops at an argument that it does not know, or at an option that has no value, before it starts any program",
     ),
     (
         "d5.rs",
@@ -877,6 +878,21 @@ fn the_lists_name_each_file_once_and_each_exemption_a_reason() {
     assert_eq!(names.len(), count, "a file is listed twice");
     for name in &names {
         assert!(sources.contains_key(*name), "{name} is not a test file");
+    }
+    // `faults_of_read_locks` reads `READ_LOCKED` and `NO_READ_LOCK` only for the files they name,
+    // so an entry of `NO_READ_LOCK` for a file that `READ_LOCKED` does not name would check nothing,
+    // and a file of `READ_LOCKED` that `OTHER` does not name would stand outside the lists above.
+    for file in READ_LOCKED {
+        assert!(
+            OTHER.iter().any(|(other, _, _)| *other == file),
+            "{file} is in READ_LOCKED and not in OTHER"
+        );
+    }
+    for (file, function, _) in NO_READ_LOCK {
+        assert!(
+            READ_LOCKED.contains(&file),
+            "{file}: {function} is in NO_READ_LOCK and its file is not in READ_LOCKED"
+        );
     }
     let reasons = OTHER
         .iter()
@@ -1597,6 +1613,25 @@ fn a_read_lock_taken_out_of_a_function_of_d5_is_found() {
 }
 
 #[test]
+fn a_file_in_read_locked_that_is_not_a_test_file_is_found() {
+    // `d5.rs` is in `OTHER` too, and each entry of `NO_READ_LOCK` names a part of it, so the fault
+    // of `OTHER` and one fault for each entry stand beside the one of `READ_LOCKED`.
+    let found = added_by(|sources| {
+        take_out_file(sources, "d5.rs");
+    });
+    let mut expected = vec![
+        "d5.rs is in OTHER and is not a test file".to_owned(),
+        "d5.rs is in READ_LOCKED and is not a test file".to_owned(),
+    ];
+    expected.extend(NO_READ_LOCK.iter().map(|(file, function, _)| {
+        format!(
+            "{file}: {function} is in NO_READ_LOCK and is not a function that starts a command or the checker with no guard"
+        )
+    }));
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn a_test_of_d5_that_is_renamed_is_read_by_its_new_name_and_its_entry_is_out_of_date() {
     // `an_argument_that_is_not_utf8_is_unmeasured` is in `NO_READ_LOCK`. Under another name it is a
     // part that starts a command and holds no guard, and the entry names no such part.
@@ -1691,16 +1726,20 @@ fn each_word_of_starts_checker_alone_in_a_part_of_d5_is_a_start_and_each_guard_c
 
 #[test]
 fn a_name_that_ends_in_a_guard_is_no_guard_in_d5() {
-    // `not_checker_in_use()` ends in the word of the read lock, and a call of it holds no lock.
-    let found = added_by(|sources| {
-        source_mut(sources, "d5.rs").push_str(
-            "\nfn fixture_start() {\n    let _ = not_checker_in_use();\n    let _ = command.output().unwrap();\n}\n",
+    // `not_checker_in_use()` ends in the word of the read lock and `not_checker_being_built()` in
+    // the word of the write lock, and a call of either holds no lock.
+    for name in ["not_checker_in_use()", "not_checker_being_built()"] {
+        let found = added_by(|sources| {
+            source_mut(sources, "d5.rs").push_str(&format!(
+                "\nfn fixture_start() {{\n    let _ = {name};\n    let _ = command.output().unwrap();\n}}\n"
+            ));
+        });
+        assert_eq!(
+            found,
+            vec![format!("d5.rs: fixture_start {NO_READ_LOCK_FAULT}")],
+            "{name}"
         );
-    });
-    assert_eq!(
-        found,
-        vec![format!("d5.rs: fixture_start {NO_READ_LOCK_FAULT}")]
-    );
+    }
 }
 
 /// One part for each word of `STARTS_COMMAND`, holding that word and no other word of the list.
