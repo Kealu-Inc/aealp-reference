@@ -1729,10 +1729,11 @@ fn a_name_that_ends_in_a_guard_is_no_guard_in_d5() {
     // `not_checker_in_use()` ends in the word of the read lock and `not_checker_being_built()` in
     // the word of the write lock, and a call of either holds no lock.
     for name in ["not_checker_in_use()", "not_checker_being_built()"] {
+        let part = format!(
+            "\nfn fixture_start() {{\n    let _ = {name};\n    let _ = command.output().unwrap();\n}}\n"
+        );
         let found = added_by(|sources| {
-            source_mut(sources, "d5.rs").push_str(&format!(
-                "\nfn fixture_start() {{\n    let _ = {name};\n    let _ = command.output().unwrap();\n}}\n"
-            ));
+            source_mut(sources, "d5.rs").push_str(&part);
         });
         assert_eq!(
             found,
