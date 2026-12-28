@@ -241,6 +241,7 @@ crates/aealp-install/         the installer of the skill
 crates/aealp-checks/          the programs that check this repository against its examples
 checks/                       the data files that the checks read
 trials/prompts/               the three prompts that the agent trials (`d6`) give an agent
+trials/sessions/              the six scenarios of the agent sessions (`d6-sessions`): a prompt and the files for each
 skill/aealp/                  the agent skill
 docs/                         reference documentation
 ```
@@ -248,6 +249,8 @@ docs/                         reference documentation
 `<exchange>` is `exchange-a`, `exchange-b`, `exchange-c` or `exchange-ack`, the last for the acknowledgement. All code is Rust, and the repository holds no shell script.
 
 The repository holds itself to its examples with six checks. Each is a program of `crates/aealp-checks`, named `d2` to `d7` after the number that opens its pass line, as in `D2 passes: ...`, and run from the repository root with `cargo run -q -p aealp-checks --bin d2` and so on. The numbers are names, and there is no `d1`. A program exits 0 when its condition holds, 1 when it does not, and 2 when it cannot measure. A program cannot report its own failed build, so read any exit code other than 0 and 1 as 2: a failed build exits 101, and a `cargo` that the shell cannot find exits 127. `d2` runs the checker library over the accepted and refused examples of the three exchanges and the acknowledgement. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case, the cases of the acknowledgement included, and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker. `d7` runs `d3`, `d4`, `d5` and `d6` in that order and passes when all four pass, so one command, `cargo run -q -p aealp-checks --bin d7`, shows the whole repository at work. It needs the `claude` command, logged in, because it runs `d6`.
+
+The program `d6-sessions` is not one of the six checks either. It runs agent sessions with the skill, as `d6` does, and keeps the text of each session for a reader. It gives no verdict, and it is started with `cargo run -q -p aealp-checks --bin d6-sessions -- --out <dir>`.
 
 The program `lint` is not one of the six checks. It runs the formatting check, clippy and the dependency audit, and exits 0 only when all of them pass. It is started the same way, with `cargo run -q -p aealp-checks --bin lint`.
 
@@ -261,7 +264,7 @@ cargo run -q -p aealp-checks --bin lint
 
 `lint` needs `cargo-audit` installed, and a network connection for the advisory database. It exits 1 when a step fails, as when `cargo-audit` is not installed or the advisory database cannot be fetched, and 2 when a step cannot be measured, as when a step does not end within its time bound. [docs/checks.md](docs/checks.md#the-lint-gate) lists its steps.
 
-[docs/checks.md](docs/checks.md) describes the programs that hold the repository to its examples, including `d7`, [docs/trials.md](docs/trials.md) describes D6, the check that starts agent sessions, and [docs/development.md](docs/development.md) describes the build and the tests.
+[docs/checks.md](docs/checks.md) describes the programs that hold the repository to its examples, including `d7`, [docs/trials.md](docs/trials.md) describes D6, the check that starts agent sessions, [docs/sessions.md](docs/sessions.md) describes `d6-sessions`, which keeps the text of agent sessions, and [docs/development.md](docs/development.md) describes the build and the tests.
 
 ## Licence
 

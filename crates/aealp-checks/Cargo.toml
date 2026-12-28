@@ -57,3 +57,7 @@ path = "src/bin/pins.rs"
 [[bin]]
 name = "d6-install"
 path = "src/bin/d6-install.rs"
+
+[[bin]]
+name = "d6-sessions"
+path = "src/bin/d6-sessions.rs"

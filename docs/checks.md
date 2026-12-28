@@ -2,7 +2,7 @@
 
 This repository holds itself to its examples with six checks, numbered D2 to D7. The number opens the line that a check prints, `D2 passes: ...` or `D2 fails: ...`. This document says what D2 to D5 pass on, what the installer steps of D6 pass on, what D7 passes on, what they print, what their exit statuses mean and what they do not check. It also describes the examples the programs read. [trials.md](trials.md) describes the trials of D6, which start agent sessions.
 
-The programs are in the crate `crates/aealp-checks`. Each check is a program of that crate, from `d2` to `d7`, and `cargo run -q -p aealp-checks --bin <name>` builds it and runs it from the repository root. The installer steps of D6 also run alone, as the program `d6-install`. The lint gate, `lint`, is not a numbered check: it reads no example, and [The lint gate](#the-lint-gate) describes it.
+The programs are in the crate `crates/aealp-checks`. Each check is a program of that crate, from `d2` to `d7`, and `cargo run -q -p aealp-checks --bin <name>` builds it and runs it from the repository root. The installer steps of D6 also run alone, as the program `d6-install`. The program `d6-sessions` is not a numbered check: it runs agent sessions with the skill and keeps their text, and [sessions.md](sessions.md) describes it. The lint gate, `lint`, is not a numbered check either: it reads no example, and [The lint gate](#the-lint-gate) describes it.
 
 | Program | What it checks |
 | --- | --- |
@@ -14,6 +14,7 @@ The programs are in the crate `crates/aealp-checks`. Each check is a program of 
 | `d7` | `d3`, `d4`, `d5` and `d6`, one after the other. [The demonstration](#the-demonstration) describes it. |
 | `lint` | The formatting check, clippy and the dependency audit. [The lint gate](#the-lint-gate) describes it. |
 | `d6-install` | The installer, `cargo run -q -p aealp-install --`, in four steps. |
+| `d6-sessions` | Agent sessions with the skill, whose text it keeps. [sessions.md](sessions.md) describes it. |
 
 The value constraints are checked by another program, `pins`. [checker.md](checker.md#value-constraints) describes it.
 

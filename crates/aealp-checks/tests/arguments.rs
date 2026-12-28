@@ -4,12 +4,13 @@
 //! them a path of that kind is a root that cannot be read; the other six read every argument as
 //! text.
 //!
-//! `d6` takes arguments too and is not started here: `LEFT_OUT` says why. A test compares the programs
-//! of `PROGRAMS` and of `LEFT_OUT` with the `[[bin]]` tables of `crates/aealp-checks/Cargo.toml`, so
-//! a program that the manifest gains, or loses, fails it until the two lists say the same. It reads
-//! the main files of `crates/aealp-checks/src/bin/` too, because the manifest has no `autobins =
-//! false` and cargo builds a file there that no table names: a file with no table, or a table with
-//! no file, fails it as well, and so does a `src/main.rs`, which cargo builds as one more program.
+//! `d6` and `d6-sessions` take arguments too and are not started here: `LEFT_OUT` says why. A test
+//! compares the programs of `PROGRAMS` and of `LEFT_OUT` with the `[[bin]]` tables of
+//! `crates/aealp-checks/Cargo.toml`, so a program that the manifest gains, or loses, fails it until
+//! the two lists say the same. It reads the main files of `crates/aealp-checks/src/bin/` too, because
+//! the manifest has no `autobins = false` and cargo builds a file there that no table names: a file
+//! with no table, or a table with no file, fails it as well, and so does a `src/main.rs`, which cargo
+//! builds as one more program.
 
 #![cfg(unix)]
 #![expect(
@@ -44,10 +45,16 @@ const PROGRAMS: [(&str, &str, bool); 8] = [
 
 /// The programs of the crate that this file does not start, and why each stays out. A program of the
 /// manifest is in `PROGRAMS` or here.
-const LEFT_OUT: [(&str, &str); 1] = [(
-    "d6",
-    "it reads the values of --root, --claude and --checker as paths (`trials::arguments`), so a value that is not UTF-8 is accepted and its run starts: the installer steps, then `claude auth status`, then the trials, and this file starts each program with no stand-in for claude; an argument in the place of an option, which stops it before any run, is held for it by the unit test of `trials::arguments` in src/trials.rs, and its runs are in d6_trials.rs, with a stand-in for claude",
-)];
+const LEFT_OUT: [(&str, &str); 2] = [
+    (
+        "d6",
+        "it reads the values of --root, --claude and --checker as paths (`trials::arguments`), so a value that is not UTF-8 is accepted and its run starts: the installer steps, then `claude auth status`, then the trials, and this file starts each program with no stand-in for claude; an argument in the place of an option, which stops it before any run, is held for it by the unit test of `trials::arguments` in src/trials.rs, and its runs are in d6_trials.rs, with a stand-in for claude",
+    ),
+    (
+        "d6-sessions",
+        "it reads the values of --root, --claude, --checker and --out as paths (`sessions::arguments`), so a value that is not UTF-8 is accepted and its run starts: the check of --out, the installer steps, then `claude auth status`, then the sessions, and this file starts each program with no stand-in for claude; an argument that is not valid UTF-8 in the place of an option, a missing --out and an argument in the place of an option stop it before any run, and the unit test of `sessions::arguments` in src/sessions.rs and a test in d6_sessions.rs hold them, and its runs are in d6_sessions.rs, with a stand-in for claude",
+    ),
+];
 
 /// The manifest of this crate, whose `[[bin]]` tables are its programs.
 const MANIFEST: &str = "crates/aealp-checks/Cargo.toml";
