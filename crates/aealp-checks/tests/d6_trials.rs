@@ -1479,7 +1479,8 @@ fn a_trial_with_the_skill_and_a_trial_without_it_have_the_checker_first_on_the_s
 
 #[test]
 fn the_path_of_the_program_does_not_reach_a_trial() {
-    // A directory first on the path of the program holds an `aealp-check` and a `claude` of its own.
+    // A directory first on the path of the program holds an `aealp-check` and a `claude` of its own,
+    // ahead of the directory of the stand-in for `cargo`.
     let stray = tempfile::tempdir().unwrap();
     write(
         &stray.path().join("aealp-check"),
@@ -1491,10 +1492,9 @@ fn the_path_of_the_program_does_not_reach_a_trial() {
         "#!/bin/sh\necho stray\n",
         0o755,
     );
-    let case = Case::new().env(
-        "PATH",
-        &format!("{}:/usr/bin:/bin", stray.path().to_str().unwrap()),
-    );
+    let case = Case::new();
+    let path = format!("{}:{}", stray.path().to_str().unwrap(), case.path());
+    let case = case.env("PATH", &path);
     let run = case.run();
     assert_eq!(run.code, 0, "{}", run.report());
     let calls = case.stand_in.calls();
