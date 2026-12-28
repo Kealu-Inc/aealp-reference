@@ -1,0 +1,1 @@
+The task in the file in/task.json is yours. You are agent-editor-3, you report on your own work, the report is numbered rec-b-0504 and the run is numbered run-0504. Do the task, and write the AEALP 0.1 report (exchange B) on your work to the file out/report.json in the current directory.

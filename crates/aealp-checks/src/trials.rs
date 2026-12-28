@@ -107,7 +107,7 @@ const MAX_TURNS: &str = "12";
 
 /// The tools that an agent may use: files below the folder of the trial, which is the project root of
 /// a rule that starts with a slash, and the checker.
-const ALLOWED_TOOLS: &str = "Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*)";
+pub(crate) const ALLOWED_TOOLS: &str = "Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*)";
 
 const DISALLOWED_TOOLS: &str = "WebFetch,WebSearch";
 
@@ -158,10 +158,32 @@ pub struct Options {
 /// number of seconds of 1 or more, when an argument is not valid UTF-8 or is not one of the options,
 /// or when a path needs the current directory and it cannot be read.
 pub fn arguments(args: Vec<OsString>) -> Result<(PathBuf, Options), String> {
+    read_arguments(args, false).map(|(root, options, _)| (root, options))
+}
+
+/// The options that the program of the trials names in its message for an argument that it does not
+/// take.
+const OPTIONS: &str = "--root <dir>, --claude <path>, --checker <file> and --time-limit <seconds>";
+
+/// The options of a program that keeps the text of its sessions, which takes `--out <dir>` as well.
+const OPTIONS_WITH_OUT: &str =
+    "--root <dir>, --claude <path>, --checker <file>, --time-limit <seconds> and --out <dir>";
+
+/// The arguments of [`arguments`], and `--out <dir>` when `with_out` is true. The directory of
+/// `--out` is returned as it was given, or `None` when the option is not given.
+///
+/// # Errors
+///
+/// The reasons of [`arguments`], and `--out` needs a value when it is the last argument.
+pub(crate) fn read_arguments(
+    args: Vec<OsString>,
+    with_out: bool,
+) -> Result<(PathBuf, Options, Option<PathBuf>), String> {
     let mut root = None;
     let mut claude = None;
     let mut checker = None;
     let mut time_limit = None;
+    let mut out = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = |what: &str| {
@@ -172,6 +194,7 @@ pub fn arguments(args: Vec<OsString>) -> Result<(PathBuf, Options), String> {
             Some("--root") => root = Some(PathBuf::from(value("a directory")?)),
             Some("--claude") => claude = Some(value("a path")?),
             Some("--checker") => checker = Some(PathBuf::from(value("a file")?)),
+            Some("--out") if with_out => out = Some(PathBuf::from(value("a directory")?)),
             Some("--time-limit") => {
                 let seconds = value("a number of seconds")?;
                 time_limit = Some(
@@ -184,9 +207,10 @@ pub fn arguments(args: Vec<OsString>) -> Result<(PathBuf, Options), String> {
                 );
             }
             Some(other) => {
+                let options = if with_out { OPTIONS_WITH_OUT } else { OPTIONS };
                 return Err(format!(
-                    "unknown argument {other:?}; the options are --root <dir>, --claude <path>, --checker <file> and --time-limit <seconds>"
-                ))
+                    "unknown argument {other:?}; the options are {options}"
+                ));
             }
             None => return Err("an argument is not valid UTF-8".to_owned()),
         }
@@ -218,6 +242,7 @@ pub fn arguments(args: Vec<OsString>) -> Result<(PathBuf, Options), String> {
             checker_limit: SHORT_LIMIT,
             login_limit: SHORT_LIMIT,
         },
+        out,
     ))
 }
 
@@ -311,10 +336,10 @@ fn program_file(program: &OsStr) -> OsString {
 
 /// A directory below the temporary directory of the system, created new with mode 700 and removed,
 /// with what it holds, when it is dropped.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Result<Scratch, Stop> {
+    pub(crate) fn new() -> Result<Scratch, Stop> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let temp = std::env::temp_dir();
         let base = std::path::absolute(&temp).unwrap_or(temp);
@@ -331,8 +356,15 @@ impl Scratch {
         Err(cannot_create(&base, &last))
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
+    }
+
+    /// Leaves the directory where it is, with what it holds, and gives its path.
+    pub(crate) fn keep(self) -> PathBuf {
+        let path = self.0.clone();
+        std::mem::forget(self);
+        path
     }
 }
 
@@ -351,7 +383,7 @@ impl Drop for Scratch {
 
 /// Why the run ends before its verdict.
 #[derive(Debug)]
-enum Stop {
+pub(crate) enum Stop {
     /// `D6 fails: <reason>`, exit 1.
     Fail(String),
     /// `unmeasured: <reason>`, exit 2.
@@ -360,13 +392,13 @@ enum Stop {
     Printed(u8),
 }
 
-fn unmeasured<T>(reason: impl Into<String>) -> Result<T, Stop> {
+pub(crate) fn unmeasured<T>(reason: impl Into<String>) -> Result<T, Stop> {
     Err(Stop::Unmeasured(reason.into()))
 }
 
 /// How a process that was started ended.
 #[derive(Debug)]
-enum How {
+pub(crate) enum How {
     Exited(ExitStatus),
     TimeLimit,
     /// The status of the process could not be read.
@@ -375,7 +407,7 @@ enum How {
 
 /// Why a process that was started did not end well, as a trial line says it, or `None` when it
 /// exited with status 0. The three ways each have a reason of their own.
-fn bad_end(how: &How) -> Option<&'static str> {
+pub(crate) fn bad_end(how: &How) -> Option<&'static str> {
     match how {
         How::TimeLimit => Some("time limit"),
         How::Lost => Some("no exit status"),
@@ -386,7 +418,7 @@ fn bad_end(how: &How) -> Option<&'static str> {
 
 /// How the reading of a pipe stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reading {
+pub(crate) enum Reading {
     /// The pipe reached its end, so everything that was written to it was read.
     Ended,
     /// A read failed, or there was no pipe to read, so what was written after that was not read.
@@ -397,7 +429,7 @@ enum Reading {
 
 impl Reading {
     /// Why the bytes that were read are not all that the process printed, or `None` when they are.
-    fn why_not_all(self) -> Option<&'static str> {
+    pub(crate) fn why_not_all(self) -> Option<&'static str> {
         match self {
             Reading::Ended => None,
             Reading::Failed => Some("a read of the output of a process failed"),
@@ -410,12 +442,12 @@ impl Reading {
 
 /// What a process printed, how each pipe was read, and how the process ended.
 #[derive(Debug)]
-struct Ran {
-    how: How,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-    stdout_read: Reading,
-    stderr_read: Reading,
+pub(crate) struct Ran {
+    pub(crate) how: How,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+    pub(crate) stdout_read: Reading,
+    pub(crate) stderr_read: Reading,
 }
 
 /// A thread that reads a pipe to its end into a buffer that can be read at any time, and says how its
@@ -469,7 +501,7 @@ impl Reader {
 /// Starts `command` with its standard input closed, reads what it prints, and waits up to `limit` for
 /// it to end. A process that does not end is killed. std has no wait with a limit, so the status is
 /// polled.
-fn run_limited(command: &mut Command, limit: Duration) -> io::Result<Ran> {
+pub(crate) fn run_limited(command: &mut Command, limit: Duration) -> io::Result<Ran> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -545,11 +577,11 @@ fn names_the_skill(answer: &str) -> bool {
 
 /// A file of the skill: its path below the skill directory, its bytes, their sha256 and its mode.
 #[derive(Debug, Clone)]
-struct SkillFile {
-    path: PathBuf,
-    bytes: Vec<u8>,
-    sha256: String,
-    mode: u32,
+pub(crate) struct SkillFile {
+    pub(crate) path: PathBuf,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) sha256: String,
+    pub(crate) mode: u32,
 }
 
 /// Every regular file below `dir`, by path below `base`, in the order of the names at each level. A
@@ -590,7 +622,7 @@ fn skill_dir(folder: &Path) -> PathBuf {
 }
 
 /// Copies `files` to the skill directory of `folder`.
-fn place_skill(folder: &Path, files: &[SkillFile]) -> io::Result<()> {
+pub(crate) fn place_skill(folder: &Path, files: &[SkillFile]) -> io::Result<()> {
     let dir = skill_dir(folder);
     fs::create_dir_all(&dir)?;
     for file in files {
@@ -611,7 +643,7 @@ fn place_skill(folder: &Path, files: &[SkillFile]) -> io::Result<()> {
 /// The first way in which the skill directory of `folder` is not the files in `wrote`, or `None`:
 /// a file that is missing, one that is new, or one whose sha256 differs. The copies are read from the
 /// folder again, so that what is compared is what the agent would read.
-fn skill_difference(folder: &Path, wrote: &[SkillFile]) -> Option<String> {
+pub(crate) fn skill_difference(folder: &Path, wrote: &[SkillFile]) -> Option<String> {
     let dir = skill_dir(folder);
     let mut found = Vec::new();
     if let Err(e) = read_tree(&dir, &dir, &mut found) {
@@ -750,14 +782,35 @@ fn session_command(
     folder: &Path,
     bin: &Path,
 ) -> Result<Command, Stop> {
+    session_command_with(
+        program,
+        prompt,
+        folder,
+        bin,
+        &["--output-format", "json"],
+        ALLOWED_TOOLS,
+    )
+}
+
+/// The command of [`session_command`] with the arguments that name the output format given as
+/// `format` and the tools that the agent may use given as `tools`. A session that keeps its text
+/// gives the stream format and its own tools, and nothing else of the command differs.
+pub(crate) fn session_command_with(
+    program: &OsStr,
+    prompt: &str,
+    folder: &Path,
+    bin: &Path,
+    format: &[&str],
+    tools: &str,
+) -> Result<Command, Stop> {
     let mut command = claude_command(&program_file(program));
     command
         .arg("-p")
         .arg(prompt)
-        .args(["--output-format", "json"])
+        .args(format)
         .args(["--setting-sources", "project"])
         .args(["--max-turns", MAX_TURNS])
-        .args(["--allowedTools", ALLOWED_TOOLS])
+        .args(["--allowedTools", tools])
         .args(["--disallowedTools", DISALLOWED_TOOLS])
         .current_dir(folder);
     match trial_path(bin) {
@@ -768,18 +821,18 @@ fn session_command(
 }
 
 /// The checker as a file of a directory of its own, and the directory.
-struct Tools {
-    bin: PathBuf,
-    checker: PathBuf,
+pub(crate) struct Tools {
+    pub(crate) bin: PathBuf,
+    pub(crate) checker: PathBuf,
     // Last, so that the directory is removed after everything that names it is gone.
     _scratch: Scratch,
 }
 
 /// What the run counted and printed so far.
-struct Run<'a> {
+pub(crate) struct Run<'a> {
     options: &'a Options,
-    lines: Vec<String>,
-    tokens: usize,
+    pub(crate) lines: Vec<String>,
+    pub(crate) tokens: usize,
     /// Why the output of a process was not read to its end, for the first process of which that is
     /// so. `tokens` then counts what was read and not what was printed.
     unread: Option<&'static str>,
@@ -808,7 +861,7 @@ pub fn argument_error_line(reason: &str) -> String {
 }
 
 impl<'a> Run<'a> {
-    fn new(options: &'a Options) -> Run<'a> {
+    pub(crate) fn new(options: &'a Options) -> Run<'a> {
         Run {
             options,
             lines: Vec::new(),
@@ -834,8 +887,15 @@ impl Run<'_> {
         }
     }
 
-    fn say(&mut self, line: impl AsRef<str>) {
+    pub(crate) fn say(&mut self, line: impl AsRef<str>) {
         self.push(escape_controls(line.as_ref()));
+    }
+
+    /// Adds a line that the program composed from text of its own, such as the name of a pattern that
+    /// it looks for: its control characters are written out, and it is not held back for holding the
+    /// prefix of a token, which such a line can name.
+    pub(crate) fn print(&mut self, line: &str) {
+        self.lines.push(escape_controls(line));
     }
 
     /// Starts a process of the run, `claude` or the checker, and counts the prefixes of a token in
@@ -856,7 +916,7 @@ impl Run<'_> {
         Ok(ran)
     }
 
-    fn install_steps(&mut self, root: &Path) -> Result<(), Stop> {
+    pub(crate) fn install_steps(&mut self, root: &Path) -> Result<(), Stop> {
         let report = d6::run(root);
         for line in &report.lines {
             self.push(line.clone());
@@ -871,7 +931,7 @@ impl Run<'_> {
         }
     }
 
-    fn login(&mut self) -> Result<(), Stop> {
+    pub(crate) fn login(&mut self) -> Result<(), Stop> {
         let mut command = claude_command(&self.options.claude);
         command.args(["auth", "status"]);
         let ran = match self.spawn(&mut command, self.options.login_limit) {
@@ -895,7 +955,7 @@ impl Run<'_> {
     /// skills that it can invoke. The run is unmeasured when the session cannot be asked, and when its
     /// answer names the skill, because a trial without the skill could then have it. The probe is not
     /// a trial: it has no verdict and is in no count of trials. No directory of the login is read.
-    fn probe(&mut self) -> Result<(), Stop> {
+    pub(crate) fn probe(&mut self) -> Result<(), Stop> {
         // The probe has no checker to put first on its `PATH`, so the first directory is an empty one.
         let bin = Scratch::new()?;
         let folder = Scratch::new()?;
@@ -930,7 +990,7 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn tools(&mut self, root: &Path) -> Result<Tools, Stop> {
+    pub(crate) fn tools(&mut self, root: &Path) -> Result<Tools, Stop> {
         let built = match &self.options.checker {
             Some(checker) => checker.clone(),
             None => match build_cli(root) {
@@ -960,7 +1020,7 @@ impl Run<'_> {
 
     /// Reads the skill of the installer: the files that it writes under a configuration directory
     /// that is new.
-    fn skill(root: &Path) -> Result<Vec<SkillFile>, Stop> {
+    pub(crate) fn skill(root: &Path) -> Result<Vec<SkillFile>, Stop> {
         let scratch = Scratch::new()?;
         let home = scratch.path().join("home");
         let config = scratch.path().join("claude");

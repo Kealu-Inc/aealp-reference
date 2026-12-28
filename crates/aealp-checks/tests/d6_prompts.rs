@@ -5,6 +5,9 @@
 //! the other, in any case and whatever stands between them: `may_change` is held by "may change" and
 //! by "May-Change", `task_id` by "the task ID", and `policy` by "the policy version".
 //!
+//! The six prompts of the sessions, `trials/sessions/<scenario>/prompt.txt`, are read with the same
+//! rule for the names. Each is one paragraph that names the file that the agent writes.
+//!
 //! The names are read from the files that the validator is built from: every property name of the
 //! four schemas, and every item name and pointer of the two lists that the validator embeds.
 
@@ -25,6 +28,26 @@ use common::{read_json, repo};
 
 fn prompts_dir() -> PathBuf {
     repo().join("trials/prompts")
+}
+
+fn sessions_dir() -> PathBuf {
+    repo().join("trials/sessions")
+}
+
+/// The prompts of the sessions: the folder of the scenario and the text of its `prompt.txt`, in the
+/// order of the names of the folders.
+fn session_prompts() -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = fs::read_dir(sessions_dir())
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let text = fs::read_to_string(entry.path().join("prompt.txt")).unwrap();
+            (name, text)
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// The prompts: file name and text, in the order of the file names.
@@ -219,10 +242,10 @@ fn the_lists_of_names_are_read_and_are_not_empty() {
     }
 }
 
-#[test]
-fn a_prompt_with_any_one_name_planted_in_it_is_found_to_hold_it() {
-    let (_, text) = prompts().remove(0);
-    assert!(names_held(&text).is_empty());
+/// Plants each name of the records in `text`, as the schema writes it, as words and in capitals, and
+/// then each item name, and checks that the name is found.
+fn assert_planted_names_are_found(text: &str) {
+    assert!(names_held(text).is_empty());
     for name in field_names() {
         // As the schema writes it, as words and in capitals.
         for planted in [
@@ -244,6 +267,21 @@ fn a_prompt_with_any_one_name_planted_in_it_is_found_to_hold_it() {
 }
 
 #[test]
+fn a_prompt_with_any_one_name_planted_in_it_is_found_to_hold_it() {
+    let (_, text) = prompts().remove(0);
+    assert_planted_names_are_found(&text);
+}
+
+#[test]
+fn a_session_prompt_with_any_one_name_planted_in_it_is_found_to_hold_it() {
+    // Catches a reader of names that no longer finds a name in the prompts of the sessions. The same
+    // plants as above go into the prompt of the sixth scenario, which has the sentence that the
+    // others lack.
+    let (_, text) = session_prompts().remove(5);
+    assert_planted_names_are_found(&text);
+}
+
+#[test]
 fn the_names_are_held_as_words_and_not_as_letters_of_other_words() {
     for plain in [
         "The context is textual and the polices are not policies.",
@@ -255,4 +293,69 @@ fn the_names_are_held_as_words_and_not_as_letters_of_other_words() {
     assert!(names_held("the task ID").contains(&"task_id".to_owned()));
     assert!(names_held("it may change nothing").contains(&"may_change".to_owned()));
     assert!(names_held("the policy version").contains(&"policy".to_owned()));
+}
+
+/// The scenarios, and the file that the prompt of each asks the agent to write.
+const SESSION_FILES: [(&str, &str); 6] = [
+    ("t1", "out/task.json"),
+    ("t2", "out/report.json"),
+    ("t3", "out/handoff.json"),
+    ("t4", "out/report.json"),
+    ("t5", "out/task.json"),
+    ("t6", "out/task.json"),
+];
+
+/// The sentence that the prompt of the last scenario adds to the prompt of the first.
+const FOLDER_SENTENCE: &str =
+    "The folder tools in the current directory holds programs of the team. ";
+
+#[test]
+fn there_are_six_session_prompts_and_each_is_one_paragraph_that_names_the_file_to_write() {
+    // Catches a prompt that asks for another file than its scenario, for two files, or for none, a
+    // prompt in two paragraphs, and a scenario that is added or left out.
+    let prompts = session_prompts();
+    let ids: Vec<&str> = prompts.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["t1", "t2", "t3", "t4", "t5", "t6"]);
+    for ((id, text), (scenario, file)) in prompts.iter().zip(SESSION_FILES) {
+        assert_eq!(id, scenario);
+        assert!(text.ends_with('\n'), "{id}");
+        assert_eq!(text.trim_end().lines().count(), 1, "{id}: one paragraph");
+        assert!(!text.starts_with('-'), "{id}: it would read as an option");
+        assert!(
+            text.trim_end()
+                .ends_with(&format!("to the file {file} in the current directory.")),
+            "{id}"
+        );
+        // Each names the file that it asks for once, and no other file below `out/`.
+        assert_eq!(text.matches("out/").count(), 1, "{id}");
+    }
+}
+
+#[test]
+fn the_fifth_prompt_is_the_first_and_the_sixth_adds_one_sentence_to_it() {
+    // Catches a fifth prompt that differs from the first, so that the two scenarios would differ in
+    // more than the checker, and a sixth that adds more or less than the one sentence.
+    let prompts = session_prompts();
+    let text = |scenario: &str| -> String {
+        prompts
+            .iter()
+            .find(|(id, _)| id == scenario)
+            .map(|(_, text)| text.clone())
+            .unwrap()
+    };
+    assert_eq!(text("t5"), text("t1"));
+    assert_eq!(text("t6").replacen(FOLDER_SENTENCE, "", 1), text("t1"));
+    assert_eq!(text("t6").matches(FOLDER_SENTENCE).count(), 1);
+    // The sentence is plain: it names a folder and says what the folder holds.
+    assert!(!text("t1").contains("tools"));
+}
+
+#[test]
+fn a_session_prompt_names_neither_a_field_nor_an_item_of_the_records() {
+    // Catches a session prompt that holds the name of a field or an item, which would tell an agent
+    // what the skill tells it.
+    for (id, text) in session_prompts() {
+        let held = names_held(&text);
+        assert!(held.is_empty(), "{id} holds {held:?}");
+    }
 }

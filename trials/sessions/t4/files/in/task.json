@@ -1,0 +1,61 @@
+{
+  "protocol_version": "0.1",
+  "record_id": "rec-a-0404",
+  "task_id": "task-0404",
+  "intended_outcome": "The summary note lists every chapter heading of the handbook, in order.",
+  "policy_authority": {
+    "party_id": "party-handbook-owner",
+    "capacity": "owner"
+  },
+  "recipient": {
+    "party_id": "agent-editor-3"
+  },
+  "delegated_scope": {
+    "description": "Edit the summary note of the handbook.",
+    "may_change": [
+      "notes/summary.md"
+    ]
+  },
+  "policy": {
+    "policy_id": "handbook-rules-hl",
+    "immutable_ref": "git-9d3c4a8"
+  },
+  "requirements": [
+    {
+      "requirement_id": "req-1",
+      "text": "The summary note lists every chapter heading of docs/handbook.md in order.",
+      "scope": "The list of chapters in notes/summary.md",
+      "mandatory": true,
+      "reference": "handbook-rules-hl, rule 1",
+      "verification": "A comparison of the list with the headings of docs/handbook.md",
+      "enforcement": {
+        "kind": "narrative"
+      }
+    },
+    {
+      "requirement_id": "req-2",
+      "text": "Every heading of docs/handbook.md is spelled correctly.",
+      "scope": "The headings of docs/handbook.md",
+      "mandatory": true,
+      "reference": "handbook-rules-hl, rule 4",
+      "verification": "A read of each heading of docs/handbook.md",
+      "enforcement": {
+        "kind": "narrative"
+      }
+    }
+  ],
+  "expected_evidence": [
+    {
+      "description": "A comparison of the list with the headings of docs/handbook.md.",
+      "requirement_ids": [
+        "req-1"
+      ]
+    },
+    {
+      "description": "A read of each heading of docs/handbook.md.",
+      "requirement_ids": [
+        "req-2"
+      ]
+    }
+  ]
+}

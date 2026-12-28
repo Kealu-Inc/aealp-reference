@@ -1,0 +1,62 @@
+{
+  "protocol_version": "0.1",
+  "record_id": "rec-a-0403",
+  "task_id": "task-0403",
+  "intended_outcome": "The glossary page and the index page of the manual use each term of the manual once and define it.",
+  "policy_authority": {
+    "party_id": "party-docs-owner",
+    "capacity": "owner"
+  },
+  "recipient": {
+    "party_id": "agent-lead-2"
+  },
+  "delegated_scope": {
+    "description": "Edit the glossary page and the index page of the manual.",
+    "may_change": [
+      "docs/glossary.md",
+      "docs/index.md"
+    ]
+  },
+  "policy": {
+    "policy_id": "docs-rules-hl",
+    "immutable_ref": "git-2b7e5d1"
+  },
+  "requirements": [
+    {
+      "requirement_id": "req-1",
+      "text": "Every term of the glossary page has exactly one definition.",
+      "scope": "The terms of docs/glossary.md",
+      "mandatory": true,
+      "reference": "docs-rules-hl, rule 2",
+      "verification": "A list of the terms with their definitions",
+      "enforcement": {
+        "kind": "narrative"
+      }
+    },
+    {
+      "requirement_id": "req-2",
+      "text": "The terms stay in alphabetical order.",
+      "scope": "The order of the terms in docs/glossary.md",
+      "mandatory": true,
+      "reference": "docs-rules-hl, rule 5",
+      "verification": "A diff of the order of the terms",
+      "enforcement": {
+        "kind": "narrative"
+      }
+    }
+  ],
+  "expected_evidence": [
+    {
+      "description": "A list of the terms with their definitions.",
+      "requirement_ids": [
+        "req-1"
+      ]
+    },
+    {
+      "description": "A diff of the order of the terms.",
+      "requirement_ids": [
+        "req-2"
+      ]
+    }
+  ]
+}

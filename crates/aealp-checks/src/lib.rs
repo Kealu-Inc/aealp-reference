@@ -7,10 +7,11 @@
 //! of the skill, `cargo run -q -p aealp-install --`, under an empty home, and its binary
 //! `d6-install` runs only those four steps. [`trials`] runs an agent with the skill and an agent
 //! without it on three prompts and checks what they write. The program `d6` runs the four steps of
-//! [`d6`] and then [`trials`]. [`d7`] runs the programs D3 to D6 one after the other. [`pins`]
-//! measures which value-level constraints of the schemas those cases pin, and the program `pins`
-//! prints it. [`lint`] is the lint gate, which runs the formatting check, clippy and the dependency
-//! audit, and the program `lint` runs it.
+//! [`d6`] and then [`trials`]. [`sessions`] runs 18 agent sessions with the skill and keeps the text
+//! of each for a reader, and the program `d6-sessions` runs it. [`d7`] runs the programs D3 to D6 one
+//! after the other. [`pins`] measures which value-level constraints of the schemas those cases pin,
+//! and the program `pins` prints it. [`lint`] is the lint gate, which runs the formatting check,
+//! clippy and the dependency audit, and the program `lint` runs it.
 //!
 //! A program exits 0 when its condition holds, 1 when it does not, and 2 when it cannot measure. A
 //! program cannot report its own failed build, so a reader of a run reads any exit code other than 0
@@ -32,6 +33,7 @@ pub mod lint;
 pub mod pins;
 mod pointer;
 pub mod required;
+pub mod sessions;
 pub mod sha256;
 pub mod site;
 pub mod trials;

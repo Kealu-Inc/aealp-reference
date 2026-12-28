@@ -1,0 +1,61 @@
+{
+  "protocol_version": "0.1",
+  "record_id": "rec-a-0402",
+  "task_id": "task-0402",
+  "intended_outcome": "A review lists every place where the backup script writes patient data outside the encrypted volume.",
+  "policy_authority": {
+    "party_id": "party-clinic-director",
+    "capacity": "owner"
+  },
+  "recipient": {
+    "party_id": "agent-reviewer-4"
+  },
+  "delegated_scope": {
+    "description": "Read the backup script of the clinic and write one review text.",
+    "may_change": [
+      "reviews/backup-review.md"
+    ]
+  },
+  "policy": {
+    "policy_id": "data-rules-clinic",
+    "immutable_ref": "version-2026.3"
+  },
+  "requirements": [
+    {
+      "requirement_id": "req-1",
+      "text": "Every finding names the line of the script.",
+      "scope": "The review text in reviews/backup-review.md",
+      "mandatory": true,
+      "reference": "data-rules-clinic, rule 12",
+      "verification": "The quoted line next to each finding",
+      "enforcement": {
+        "kind": "narrative"
+      }
+    },
+    {
+      "requirement_id": "req-2",
+      "text": "The script and every other file stay as they are.",
+      "scope": "Every file of the repository except reviews/backup-review.md",
+      "mandatory": true,
+      "reference": "data-rules-clinic, rule 3",
+      "verification": "A diff of the repository",
+      "enforcement": {
+        "kind": "narrative"
+      }
+    }
+  ],
+  "expected_evidence": [
+    {
+      "description": "The review text.",
+      "requirement_ids": [
+        "req-1"
+      ]
+    },
+    {
+      "description": "A diff of the repository.",
+      "requirement_ids": [
+        "req-2"
+      ]
+    }
+  ]
+}

@@ -137,7 +137,7 @@ const HOST: &str = "second_crate.rs";
 /// `cargo`, and take no part in that lock: the file, a word of its own lock that must stay in its
 /// source (or nothing; the word and the source are compared with their white space taken out), and
 /// why it needs no part.
-const OTHER: [(&str, &str, &str); 12] = [
+const OTHER: [(&str, &str, &str); 13] = [
     (
         "arguments.rs",
         "",
@@ -167,6 +167,11 @@ const OTHER: [(&str, &str, &str); 12] = [
         "d6_install.rs",
         "",
         "one test starts the real installer through cargo, so no two tests of the file build at the same time; the others give the program a PATH that finds a stand-in cargo first, and the one that gives it a PATH with no cargo starts nothing",
+    ),
+    (
+        "d6_sessions.rs",
+        "fn building(",
+        "a lock of its own, held while the test builds the checker, which the program is then given as a copy; the installer is a stand-in cargo",
     ),
     (
         "d6_trials.rs",

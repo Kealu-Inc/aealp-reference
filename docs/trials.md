@@ -4,7 +4,7 @@ The program `d6` measures whether an agent that has the AEALP skill writes a tas
 
 D6 passes when the checker accepts all three tasks that the agents with the skill wrote, and refuses at least one of the three tasks that the agents without it wrote. [What passes](#what-passes) gives the full conditions. This document covers how to run it, what it needs and costs, the order of its steps, the lines it prints, what each outcome means, how it treats the login that `claude` has stored, and what it does not check.
 
-For the four installer steps, see [checks.md](checks.md#the-installer). For the skill, see [installer.md](installer.md#the-skill).
+For the four installer steps, see [checks.md](checks.md#the-installer). For the skill, see [installer.md](installer.md#the-skill). For the program that starts sessions in the same way and keeps their text, see [sessions.md](sessions.md).
 
 ## Run it
 
