@@ -923,7 +923,10 @@ impl Run<'_> {
             ));
         }
         if files.is_empty() {
-            return unmeasured(format!("the installer wrote no file to {}", show_path(&skill)));
+            return unmeasured(format!(
+                "the installer wrote no file to {}",
+                show_path(&skill)
+            ));
         }
         Ok(files)
     }
