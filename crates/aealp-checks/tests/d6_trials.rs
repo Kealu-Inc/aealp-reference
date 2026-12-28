@@ -16,12 +16,13 @@
 //! standard output. The home of each case holds a credential file with a token prefix, which no
 //! step of the program may read.
 //!
-//! Most tests run the program on a scratch repository whose `install.sh` is a stand-in that installs
-//! the skill the way the installer does, with a checker that is a copy of the one built from this
-//! workspace (`--checker`), so that no test but those that name `cargo` builds anything. The two that
-//! run the program on this repository, through the real `install.sh` and with the checker that the
-//! program builds, hold a lock while it runs, as the tests of the launchers do: `cargo build`
-//! replaces the file of a program under `target/`, and the file is gone for a moment.
+//! Most tests run the program on a scratch repository with a `PATH` that finds a stand-in for
+//! `cargo` first, one that answers `run -q -p aealp-install --` and installs the skill the way the
+//! installer does, with a checker that is a copy of the one built from this workspace
+//! (`--checker`), so that no test but those that name `cargo` builds anything. The two that run the
+//! program on this repository, through the real installer and with the checker that the program
+//! builds, hold a lock while it runs: `cargo build` replaces the file of a program under
+//! `target/`, and the file is gone for a moment.
 
 #![expect(
     clippy::unwrap_used,
@@ -69,9 +70,15 @@ fn checker() -> PathBuf {
     .clone()
 }
 
-/// The stand-in for `install.sh`: it installs `skill/aealp` the way the installer does.
+/// The stand-in for `cargo`: it answers `run -q -p aealp-install --` and installs `skill/aealp` of
+/// the directory it is started in the way the installer does.
 const INSTALLER: &str = r#"#!/bin/sh
-here=$(cd "$(dirname "$0")" && pwd)
+if [ "$1 $2 $3 $4 $5" != "run -q -p aealp-install --" ]; then
+    echo "stand-in cargo: unexpected arguments: $*" >&2
+    exit 64
+fi
+shift 5
+here=$(pwd)
 src=$here/skill/aealp
 claude=$CLAUDE_CONFIG_DIR/skills/aealp
 cursor=$HOME/.cursor/skills/aealp
@@ -237,11 +244,11 @@ fn write(path: &Path, text: &str, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// A scratch repository: the stand-in as `install.sh`, a skill of two files and the prompts of this
-/// repository.
+/// A scratch repository: the stand-in for `cargo` in `bin/`, a skill of two files and the prompts of
+/// this repository.
 fn stub_root() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    write(&dir.path().join("install.sh"), INSTALLER, 0o755);
+    write(&dir.path().join("bin/cargo"), INSTALLER, 0o755);
     let skill = dir.path().join("skill/aealp");
     write(
         &skill.join("SKILL.md"),
@@ -413,8 +420,15 @@ impl Case {
         self
     }
 
-    /// The program, started with an environment of its own: a `PATH` of the tools of the system,
-    /// the home and the temporary directory of the case, and the variables of the case.
+    /// The `PATH` of the program: `bin/` of the scratch repository, where the stand-in for `cargo`
+    /// is, and then the tools of the system.
+    fn path(&self) -> String {
+        format!("{}:/usr/bin:/bin", self.root.path().join("bin").display())
+    }
+
+    /// The program, started with an environment of its own: a `PATH` that finds the stand-in for
+    /// `cargo` and the tools of the system, the home and the temporary directory of the case, and
+    /// the variables of the case.
     fn command(&self) -> Command {
         let mut command = Command::new(D6);
         command
@@ -427,7 +441,7 @@ impl Case {
             .args(["--time-limit", &self.limit.to_string()])
             .args(&self.args)
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", self.path())
             .env("HOME", self.home.path())
             .env("TMPDIR", self.tmp.path());
         for (name, value) in &self.env {
@@ -515,7 +529,7 @@ impl Run {
     }
 }
 
-/// The four lines of the installer steps, as the stand-in `install.sh` makes them.
+/// The four lines of the installer steps, as the stand-in for `cargo` makes them.
 fn assert_installer_lines(run: &Run) {
     for (i, line) in run.verdicts().iter().take(4).enumerate() {
         let prefix = format!("D6 install step {} passes: ", i.saturating_add(1));
@@ -601,7 +615,7 @@ fn assert_stopped_before_the_trials(case: &Case, run: &Run, last: &str, how: &st
 #[test]
 fn a_copy_of_the_skill_in_the_configuration_directory_of_the_login_is_unmeasured_and_starts_no_trial(
 ) {
-    // A trial without the skill runs under this directory. A directory, as `install.sh` leaves it, a
+    // A trial without the skill runs under this directory. A directory, as the installer leaves it, a
     // file, and a link that leads nowhere each are a copy.
     for how in ["directory", "file", "dangling link"] {
         let case = Case::new();
@@ -793,7 +807,7 @@ fn a_skill_file_that_differs_from_the_file_install_sh_wrote_exits_1() {
         assert_eq!(run.code, 1, "{n}: {}", run.report());
         assert_eq!(
             run.last(),
-            format!("D6 fails: the skill file in trial folder {n} differs from the file install.sh wrote: SKILL.md has other bytes"),
+            format!("D6 fails: the skill file in trial folder {n} differs from the file the installer wrote: SKILL.md has other bytes"),
             "{n}"
         );
         // The trials after it are not run.
@@ -815,7 +829,7 @@ fn a_trial_with_the_skill_that_was_refused_is_told_after_a_failure_that_stopped_
     assert_eq!(
         lines[lines.len() - 2..],
         [
-            "D6 fails: the skill file in trial folder 2 differs from the file install.sh wrote: SKILL.md has other bytes",
+            "D6 fails: the skill file in trial folder 2 differs from the file the installer wrote: SKILL.md has other bytes",
             "D6 fails: with the skill 0 of 1 completed trials accepted"
         ],
         "{}",
@@ -1208,7 +1222,7 @@ fn the_name_of_a_file_that_an_agent_chose_is_printed_when_it_holds_no_token_pref
         assert_eq!(run.code, 1, "{name}: {}", run.report());
         assert_eq!(
             run.last(),
-            format!("D6 fails: the skill file in trial folder 1 differs from the file install.sh wrote: {name} is new"),
+            format!("D6 fails: the skill file in trial folder 1 differs from the file the installer wrote: {name} is new"),
             "{name}: {}",
             run.report()
         );
@@ -1512,10 +1526,8 @@ fn claude_given_as_a_name_is_started_from_the_path_of_the_program_and_not_from_t
         .to_str()
         .unwrap()
         .to_owned();
-    let case = case
-        .arg("--claude")
-        .arg("claude")
-        .env("PATH", &format!("{dir}:/usr/bin:/bin"));
+    let path = format!("{dir}:{}", case.path());
+    let case = case.arg("--claude").arg("claude").env("PATH", &path);
     let run = case.run();
     assert_eq!(run.code, 0, "{}", run.report());
     let calls = case.stand_in.calls();
@@ -1542,14 +1554,16 @@ fn an_installer_step_that_fails_exits_1_before_any_agent_is_started() {
 }
 
 #[test]
-fn an_installer_that_cannot_be_measured_exits_2_before_any_agent_is_started() {
-    let case = Case::new();
-    fs::remove_file(case.root.path().join("install.sh")).unwrap();
+fn a_cargo_that_cannot_be_started_exits_2_before_any_agent_is_started() {
+    // A `PATH` that holds no `cargo`.
+    let empty = tempfile::tempdir().unwrap();
+    let case = Case::new().env("PATH", empty.path().to_str().unwrap());
     let run = case.run();
     assert_eq!(run.code, 2, "{}", run.report());
     assert_eq!(run.verdicts().len(), 1, "{}", run.report());
     assert!(
-        run.last().starts_with("unmeasured: cannot read "),
+        run.last()
+            .starts_with("unmeasured: cannot start cargo for the installer: "),
         "{}",
         run.last()
     );
@@ -1603,24 +1617,24 @@ fn prompts_that_are_not_three_files_are_unmeasured_and_no_trial_is_started() {
 }
 
 #[test]
-fn a_skill_that_install_sh_does_not_write_for_the_trials_is_unmeasured_and_no_trial_is_started() {
+fn a_skill_that_the_installer_does_not_write_is_unmeasured_and_no_trial_is_started() {
     for (fault, reason) in [
         (
             "exit-code",
-            "unmeasured: install.sh did not exit 0 for the skill of the trials: it exited 3"
+            "unmeasured: the installer did not exit 0 for the skill of the trials: it exited 3"
                 .to_owned(),
         ),
         (
             "no-skill",
-            "unmeasured: cannot read the skill that install.sh wrote to ".to_owned(),
+            "unmeasured: cannot read the skill that the installer wrote to ".to_owned(),
         ),
         (
             "empty",
-            "unmeasured: install.sh wrote no file to ".to_owned(),
+            "unmeasured: the installer wrote no file to ".to_owned(),
         ),
         (
             "link",
-            "unmeasured: cannot read the skill that install.sh wrote to ".to_owned(),
+            "unmeasured: cannot read the skill that the installer wrote to ".to_owned(),
         ),
     ] {
         let case = Case::new().env("STUB_FAULT_SKILL", fault);
@@ -1651,7 +1665,7 @@ fn a_skill_that_cannot_be_read_is_reported_before_prompts_that_cannot_be_read() 
     assert_eq!(run.code, 2, "{}", run.report());
     assert_eq!(
         run.last(),
-        "unmeasured: install.sh did not exit 0 for the skill of the trials: it exited 3"
+        "unmeasured: the installer did not exit 0 for the skill of the trials: it exited 3"
     );
     assert_eq!(case.stand_in.calls().len(), 1);
 }
@@ -1887,12 +1901,12 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
     let stand_in = StandIn::new(true);
     let tmp = tempfile::tempdir().unwrap();
     // A `HOME` of its own, as `Case::command` gives one: the `HOME` of the machine can hold the copy
-    // of the skill that `install.sh` wrote, and the program stops on it. The toolchain stays where the
+    // of the skill that the installer wrote, and the program stops on it. The toolchain stays where the
     // machine has it, because the real checker is built here.
     let home = tempfile::tempdir().unwrap();
     let credentials = plant_credentials(home.path());
     // A `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` of the environment of the program, each holding one
-    // file, that `install.sh` must not write below.
+    // file, that the installer must not write below.
     let own = tempfile::tempdir().unwrap();
     for name in ["config", "data"] {
         write(&own.path().join(name).join("sentinel"), "sentinel\n", 0o644);
@@ -1937,7 +1951,7 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
     let left: Vec<_> = fs::read_dir(tmp.path()).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
     assert_eq!(fs::read_to_string(credentials).unwrap(), CREDENTIALS);
-    // `install.sh` ran for the skill of the trials under a `HOME` of its own: the `HOME` that the
+    // The installer ran for the skill of the trials under a `HOME` of its own: the `HOME` that the
     // program was given holds the credential file alone, and no copy of the skill for another agent.
     assert_eq!(entries(home.path()), CREDENTIALS_ONLY, "{}", run.report());
     for name in ["config", "data"] {
@@ -2245,9 +2259,9 @@ fn three_trials_with_the_skill_that_left_no_task_are_three_that_completed_and_no
 }
 
 #[test]
-fn install_sh_runs_for_the_skill_under_a_home_of_its_own_and_the_home_of_the_run_is_as_it_was() {
+fn the_installer_runs_under_a_home_of_its_own_and_the_home_of_the_run_is_as_it_was() {
     // The installer of the case writes a copy of the skill for another agent below `$HOME`, as the
-    // real one does. A run that gave `install.sh` the home of the run would leave that copy there.
+    // real one does. A run that gave the installer the home of the run would leave that copy there.
     let case = Case::new();
     assert_eq!(case.home_entries(), CREDENTIALS_ONLY);
     let run = case.run();

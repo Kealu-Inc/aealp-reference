@@ -7,7 +7,9 @@
 //!
 //! The repository root is the current directory, or the directory given with `--root`. The binary
 //! is built from the `Cargo.toml` in the current directory with `cargo build`, or is the file given
-//! with `--bin`. The launcher `checks/d3` starts this program from the repository root.
+//! with `--bin`. Start this program from the repository root with `cargo run -q -p aealp-checks
+//! --bin d3`. It cannot report a failed build of itself: a run that exits with a code that is not 0
+//! or 1 is read as exit 2.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

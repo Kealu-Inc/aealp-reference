@@ -1,17 +1,21 @@
 //! Repository checks of a checker for records of the AEALP exchanges (version 0.1, Proposed). Each
-//! check is one binary under `src/bin/`. The checks D2 to D7 are started by a shell launcher under
-//! `checks/`: [`d2`] runs the validator over the examples, [`d3`] runs its command line over the
-//! cases of exchanges A and C, and [`d4`] does the same for the reports of exchange B. [`d5`] runs
-//! a second program, written apart from the first, over the same cases and over those of the
-//! acknowledgement, and compares its verdicts with the checker's. [`d6`] runs the installer of the
-//! skill through `install.sh` under an empty home, and its binary `d6-install` has no launcher
-//! under `checks/`. [`trials`] runs an agent with the skill and an agent without it on three
-//! prompts and checks what they write. The program `d6` runs the four steps of [`d6`] and then
-//! [`trials`], and `checks/d6` starts it. [`d7`] runs the launchers of D3 to D6 one after the
-//! other. [`pins`] measures which value-level constraints of the schemas those cases pin, and the
-//! program `pins` prints it. [`lint`] is the lint gate, which runs the formatting check, clippy, the
-//! dependency audit and shellcheck, and the program `lint` runs it; `checks/lint` starts that
-//! program.
+//! check is one binary under `src/bin/`, started with `cargo run -q -p aealp-checks --bin <name>`
+//! from the repository root: [`d2`] runs the validator over the examples, [`d3`] runs its command
+//! line over the cases of exchanges A and C, and [`d4`] does the same for the reports of exchange B.
+//! [`d5`] runs a second program, written apart from the first, over the same cases and over those
+//! of the acknowledgement, and compares its verdicts with the checker's. [`d6`] runs the installer
+//! of the skill, `cargo run -q -p aealp-install --`, under an empty home, and its binary
+//! `d6-install` runs only those four steps. [`trials`] runs an agent with the skill and an agent
+//! without it on three prompts and checks what they write. The program `d6` runs the four steps of
+//! [`d6`] and then [`trials`]. [`d7`] runs the programs D3 to D6 one after the other. [`pins`]
+//! measures which value-level constraints of the schemas those cases pin, and the program `pins`
+//! prints it. [`lint`] is the lint gate, which runs the formatting check, clippy and the dependency
+//! audit, and the program `lint` runs it.
+//!
+//! A program exits 0 when its condition holds, 1 when it does not, and 2 when it cannot measure. A
+//! program cannot report its own failed build, so a reader of a run reads any exit code other than 0
+//! and 1 as 2: a failed build exits 101.
+//!
 //! What D2 to D5 read the cases with (the listing of a directory, the loading of a file, the
 //! findings and the report) is in the private module `corpus`, and `d2::Report`, `d3::Report`,
 //! `d4::Report` and `d5::Report` are its one report type, which `d7::Report` is as well.

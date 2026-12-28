@@ -362,7 +362,7 @@ pub(crate) fn measure_exchanges(
 /// Reads the cases of the acknowledgement, `examples/exchange-ack/`, into `cases` and counts them
 /// in `tally`. Returns what was read of them, or `None` when a directory could not be listed. D5
 /// reads these cases, with the measurement that D3 and D4 make of theirs. D3 reads the exchanges A
-/// and C, and D4 reads B, so no launcher of them starts the command line on the acknowledgement:
+/// and C, and D4 reads B, so no program of them starts the command line on the acknowledgement:
 /// D2 reads its accepted and refused examples with the library, and D5 reads all three
 /// directories with the command line of both programs.
 pub(crate) fn measure_acknowledgements(

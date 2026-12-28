@@ -4,8 +4,9 @@
 //! measured. Exit 2: unmeasured: no failure was observed and something could not be measured (the
 //! repository cannot be read, a schema does not compile, or a control was refused).
 //!
-//! The repository root is the current directory, or the directory given with `--root`. The
-//! launcher `checks/d2` starts this program from the repository root.
+//! The repository root is the current directory, or the directory given with `--root`. Start this
+//! program from the repository root with `cargo run -q -p aealp-checks --bin d2`. It cannot report
+//! a failed build of itself: a run that exits with a code that is not 0 or 1 is read as exit 2.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

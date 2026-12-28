@@ -1,6 +1,6 @@
 # The installer
 
-`install.sh` copies the AEALP skill into the directories that Claude Code and Cursor read. This document covers what the installer copies and where, what it prints, the list of installed paths, update, uninstall, what it refuses and what it does not do.
+The installer, started with `cargo run -q -p aealp-install --`, copies the AEALP skill into the directories that Claude Code and Cursor read. This document covers what the installer copies and where, what it prints, the list of installed paths, update, uninstall, what it refuses and what it does not do.
 
 For the first use, see [README.md](../README.md#use-it-with-an-agent). [checks.md](checks.md#the-installer) describes the program that runs the installer and checks its four steps.
 
@@ -20,16 +20,14 @@ It names the fields of the schemas in `schemas/` and the command of the checker 
 ## Run it
 
 ```
-./install.sh
-./install.sh --uninstall
-./install.sh --help
+cargo run -q -p aealp-install --
+cargo run -q -p aealp-install -- --uninstall
+cargo run -q -p aealp-install -- --help
 ```
 
-`install.sh` is a launcher. It finds the directory that holds it, enters that directory and runs `cargo run -q -p aealp-install -- <arguments>`. The installer is the crate `crates/aealp-install`. The source is `skill/aealp/` of the repository that holds `install.sh`.
+Run them from the repository root. The installer is the crate `crates/aealp-install`, and `cargo` builds and runs it. Its source is `skill/aealp/` below the current directory, so a current directory that is not the repository root holds no skill, and the installer refuses with a message that says to run it from the repository root.
 
-The launcher needs `cargo`. With no `cargo` on the `PATH` it prints `install.sh: cannot find cargo, which builds and runs the installer` on standard error and exits 1.
-
-The launcher must be the file itself. A symbolic link to it prints `install.sh: cannot find the directory of the launcher` on standard error and exits 1. A path that goes through a symbolic link to a directory is followed.
+The installer exits 0 when it is done and 1 when it refuses or fails, with a message on standard error. It cannot report a failed build of itself, so read any exit code other than 0 and 1 as a run that did not finish: a failed build exits 101, and a `cargo` that the shell cannot find exits 127.
 
 ## Where it copies
 
@@ -120,13 +118,12 @@ The installer exits 1 with a message on standard error, and writes nothing, for:
 - A target that is a symbolic link, dangling or not, or that exists and is not a directory. The installer reads both targets before it writes the first.
 - A source that is missing, is a symbolic link, or holds anything but regular files and directories.
 - An unknown option. The message is `aealp-install: unknown option: <option>; --help lists the options`.
-- A `PATH` without `cargo`, which `install.sh` reports before it starts the installer.
 
 `--help` and `-h` print the usage and exit 0. They need no `HOME`.
 
 ## What it does not do
 
-- It downloads nothing. The skill is copied from the repository that holds `install.sh`.
+- It downloads nothing. The skill is copied from the repository whose root is the current directory.
 - It installs no binary. `cargo run` builds the installer under `target/`, and the skill is the only thing copied.
 - It edits no settings file of Claude Code or Cursor.
 - It does not check that an agent follows the skill, or that the skill is loaded.

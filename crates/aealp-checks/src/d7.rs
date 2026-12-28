@@ -1,26 +1,22 @@
 //! D7: the demonstration. One program runs the checks of D3 to D6, in that order, and passes only
 //! when all four exit 0.
 //!
-//! D7 runs the launchers `checks/d3`, `checks/d4`, `checks/d5` and `checks/d6` of the repository
-//! root as programs, each with the root as its current directory and its standard input closed,
-//! and reads their exit codes and their output. It does not call the library of any of them, so
-//! what it runs is what a person runs by hand.
-//!
-//! Before any check starts, each of the four launchers must be an executable file. A missing or
-//! not executable launcher is `unmeasured:` and nothing is run, because the last check, D6, starts
-//! six agent sessions on the login and no run of it is wanted for a demonstration that cannot end
-//! in a pass.
+//! D7 starts each check as `cargo run -q -p aealp-checks --bin d<n>`, as a program, with the
+//! repository root as its current directory and its standard input closed, and reads its exit code
+//! and its output. It does not call the library of any of them, so what it runs is what a person
+//! runs by hand. A check cannot report that its own build failed: `cargo` exits with 101 then, so
+//! D7 reads any exit code other than 0 and 1 as a check that could not measure.
 //!
 //! The checks run one after the other, and D7 stops at the first check that does not pass. The
-//! verdict of a check is read as the launchers of D3 to D6 read the verdict of their own program:
+//! verdict of a check is read from its exit code and its output:
 //!
 //! - Exit 0 passes when the output holds a line that starts `D<n> passes:` and no line that
 //!   starts `D<n> fails:` or `unmeasured:`.
 //! - Exit 1 fails when the output holds a line that starts `D<n> fails:`.
-//! - Every other result is unmeasured: exit 2, an exit code that is not 0, 1 or 2, an end by a
-//!   signal, a check that does not end within the time limit, a launcher that cannot be started,
-//!   a pipe of its output that cannot be read, exit 0 without its line or with a line of a
-//!   failure, and exit 1 without its line.
+//! - Every other result is unmeasured: exit 2, an exit code that is not 0, 1 or 2 (a failed build
+//!   exits with 101), an end by a signal, a check that does not end within the time limit, a
+//!   `cargo` that cannot be started, a pipe of its output that cannot be read, exit 0 without its
+//!   line or with a line of a failure, and exit 1 without its line.
 //!
 //! Every line that a check printed is printed again with the name of the check in front of it
 //! (`d3 | ` for its standard output, `d3 stderr | ` for its standard error, the lines of the
@@ -34,20 +30,18 @@
 //! A check that has not ended within the time limit is ended with the processes that `ps` shows
 //! below it at that moment, its children, their children and so on: D7 sends the signal TERM to
 //! the check and to them, waits for the grace until the check and they have ended, and then sends
-//! KILL to those that are still running. A launcher removes its temporary files when it gets TERM,
-//! as it does when a person ends it. A process whose parent has ended before the listing, and a
+//! KILL to those that are still running. A process whose parent has ended before the listing, and a
 //! process that starts after it, is not one of them: it is not ended and not counted, and the
 //! line of the reason says nothing of it. A process that a check leaves behind after it has ended
 //! on its own is not ended either; its output is read for the grace and no longer.
 //!
-//! The last line is `D7 passes: d3 0, d4 0, d5 0, d6 0` with exit 0, `D7 fails: checks/d<n>
-//! exited 1` with exit 1, or `unmeasured: <reason>` with exit 2. D7 fixes no date: the program that
+//! The last line is `D7 passes: d3 0, d4 0, d5 0, d6 0` with exit 0, `D7 fails: check d<n> exited 1`
+//! with exit 1, or `unmeasured: <reason>` with exit 2. D7 fixes no date: the program that
 //! runs it prints the date line first, as every check does, and the date of the run is the one that
 //! the output carries.
 
-use std::fs;
+use std::ffi::OsString;
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -57,16 +51,20 @@ use std::time::{Duration, Instant};
 pub use crate::corpus::Report;
 use crate::{after, escape_controls};
 
-/// The checks that D7 runs, in the order that it runs them. Each is the launcher `checks/<name>`.
+/// The checks that D7 runs, in the order that it runs them. Each is the program `<name>` of the
+/// package `aealp-checks`.
 pub const CHECKS: [&str; 4] = ["d3", "d4", "d5", "d6"];
+
+/// The arguments that `cargo` is started with to run a check, before the name of the check.
+const CARGO_ARGS: [&str; 5] = ["run", "-q", "-p", "aealp-checks", "--bin"];
 
 /// The time that one check may take, in seconds, when no limit is given. D6 starts six agent
 /// sessions of up to 300 seconds each, and D3 to D5 may build the workspace first.
 pub const DEFAULT_TIME_LIMIT_SECONDS: u64 = 3600;
 
 /// Two waits of the same length. The output of a check is read for this long after the check has
-/// ended, for both of its streams together, because a process that the launcher left behind can
-/// hold its pipes open. A check that has reached the time limit, and the processes below it, get
+/// ended, for both of its streams together, because a process that the check left behind can hold
+/// its pipes open. A check that has reached the time limit, and the processes below it, get
 /// this long after TERM to end before the KILL.
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -82,17 +80,22 @@ pub struct Options {
     /// The time that one check may take. A check that has not ended by then is ended by D7, with
     /// the processes that `ps` shows below it at that moment.
     pub time_limit: Duration,
+    /// The program that D7 starts to run a check: `cargo`, found on the `PATH`. It is given
+    /// `run -q -p aealp-checks --bin <check>`. The tests of D7 give a stand-in, so that no test
+    /// starts a real check.
+    pub cargo: OsString,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Options {
             time_limit: Duration::from_secs(DEFAULT_TIME_LIMIT_SECONDS),
+            cargo: OsString::from("cargo"),
         }
     }
 }
 
-/// What one launcher did.
+/// What one check did.
 struct Ran {
     code: i32,
     stdout: String,
@@ -114,7 +117,7 @@ enum Verdict {
     Unmeasured(String),
 }
 
-/// Runs `checks/d3` to `checks/d6` of the repository `root` and reports what each did.
+/// Runs the checks d3 to d6 in the repository `root` and reports what each did.
 #[must_use]
 pub fn run(root: &Path, options: &Options) -> Report {
     let root = match std::path::absolute(root) {
@@ -127,11 +130,6 @@ pub fn run(root: &Path, options: &Options) -> Report {
         }
     };
     let root = root.as_path();
-    for name in CHECKS {
-        if let Err(reason) = executable(root, name) {
-            return unmeasured(lines_with_rest(Vec::new(), 0), &reason);
-        }
-    }
     let mut lines = Vec::new();
     let mut codes = Vec::new();
     for (index, name) in CHECKS.into_iter().enumerate() {
@@ -150,7 +148,7 @@ pub fn run(root: &Path, options: &Options) -> Report {
             Verdict::Passes => codes.push(format!("{name} {}", ran.code)),
             Verdict::Fails => {
                 lines = lines_with_rest(lines, rest);
-                lines.push(format!("D7 fails: checks/{name} exited {}", ran.code));
+                lines.push(format!("D7 fails: check {name} exited {}", ran.code));
                 return Report {
                     lines,
                     exit_code: 1,
@@ -196,20 +194,6 @@ fn unmeasured(mut lines: Vec<String>, reason: &str) -> Report {
     }
 }
 
-/// Whether `checks/<name>` of `root` is a file that can be started: a regular file, or a link to
-/// one, with an execute bit.
-fn executable(root: &Path, name: &str) -> Result<(), String> {
-    let path = root.join("checks").join(name);
-    match fs::metadata(&path) {
-        Err(e) => Err(format!("cannot read checks/{name}: {e}")),
-        Ok(meta) if !meta.is_file() => Err(format!("checks/{name} is not a file")),
-        Ok(meta) if meta.permissions().mode() & 0o111 == 0 => {
-            Err(format!("checks/{name} is not executable"))
-        }
-        Ok(_) => Ok(()),
-    }
-}
-
 /// The bytes that a thread has read from a pipe so far, and the error that stopped it, if one did.
 struct Reader {
     bytes: Arc<Mutex<Vec<u8>>>,
@@ -248,7 +232,7 @@ impl Reader {
     }
 
     /// What was read and the error that stopped the read, once the pipe has ended or, when a
-    /// process that the launcher left behind holds it, at the `deadline`.
+    /// process that the check left behind holds it, at the `deadline`.
     fn finish(self, deadline: Instant) -> (String, Option<String>) {
         while !self.thread.is_finished() && Instant::now() < deadline {
             thread::sleep(POLL);
@@ -267,25 +251,28 @@ impl Reader {
     }
 }
 
-/// Starts `checks/<name>` in `root`, which is an absolute path, and waits for it, for at most the
-/// time limit. The error is the reason the check could not be measured, with what it printed.
+/// Starts the check `name` in `root`, which is an absolute path, through `cargo`, and waits for it,
+/// for at most the time limit. The error is the reason the check could not be measured, with what
+/// it printed.
 fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
     let nothing = |reason: String| Unended {
         reason,
         stdout: String::new(),
         stderr: String::new(),
     };
-    let mut child = Command::new(root.join("checks").join(name))
+    let mut child = Command::new(&options.cargo)
+        .args(CARGO_ARGS)
+        .arg(name)
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| nothing(format!("cannot start checks/{name}: {e}")))?;
+        .map_err(|e| nothing(format!("cannot start cargo for {name}: {e}")))?;
     let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
         let notes = end(&mut child);
         return Err(nothing(format!(
-            "checks/{name} has no pipe for its output{notes}"
+            "check {name} has no pipe for its output{notes}"
         )));
     };
     let (stdout, stderr) = (Reader::new(out), Reader::new(err));
@@ -296,14 +283,14 @@ fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
         match child.try_wait() {
             Err(e) => {
                 let notes = end(&mut child);
-                unended = Some(format!("cannot wait for checks/{name}: {e}{notes}"));
+                unended = Some(format!("cannot wait for check {name}: {e}{notes}"));
                 break None;
             }
             Ok(Some(status)) => break Some(status),
             Ok(None) if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
                 let notes = end(&mut child);
                 unended = Some(format!(
-                    "checks/{name} did not end within {} seconds{notes}",
+                    "check {name} did not end within {} seconds{notes}",
                     options.time_limit.as_secs()
                 ));
                 break None;
@@ -324,7 +311,7 @@ fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
     }
     if let Some(e) = out_failure.or(err_failure) {
         return Err(with_output(format!(
-            "cannot read the output of checks/{name}: {e}"
+            "cannot read the output of check {name}: {e}"
         )));
     }
     match status.and_then(|status| status.code()) {
@@ -333,7 +320,7 @@ fn start(root: &Path, name: &str, options: &Options) -> Result<Ran, Unended> {
             stdout,
             stderr,
         }),
-        None => Err(with_output(format!("checks/{name} was ended by a signal"))),
+        None => Err(with_output(format!("check {name} was ended by a signal"))),
     }
 }
 
@@ -486,7 +473,7 @@ fn judge(name: &str, ran: &Ran) -> Verdict {
     let has = |prefix: &str| ran.stdout.lines().any(|line| line.starts_with(prefix));
     match ran.code {
         0 if has(&fails) || has("unmeasured:") => Verdict::Unmeasured(format!(
-            "checks/{name} exited 0 and printed a line of {} as well",
+            "check {name} exited 0 and printed a line of {} as well",
             if has(&fails) {
                 "a failure"
             } else {
@@ -495,14 +482,14 @@ fn judge(name: &str, ran: &Ran) -> Verdict {
         )),
         0 if has(&passes) => Verdict::Passes,
         0 => Verdict::Unmeasured(format!(
-            "checks/{name} exited 0 without a line that starts {passes}"
+            "check {name} exited 0 without a line that starts {passes}"
         )),
         1 if has(&fails) => Verdict::Fails,
         1 => Verdict::Unmeasured(format!(
-            "checks/{name} exited 1 without a line that starts {fails}"
+            "check {name} exited 1 without a line that starts {fails}"
         )),
-        2 => Verdict::Unmeasured(format!("checks/{name} exited 2, which could not measure")),
-        code => Verdict::Unmeasured(format!("checks/{name} exited {code}, which is no verdict")),
+        2 => Verdict::Unmeasured(format!("check {name} exited 2, which could not measure")),
+        code => Verdict::Unmeasured(format!("check {name} exited {code}, which is no verdict")),
     }
 }
 
@@ -543,7 +530,7 @@ mod tests {
     fn the_line_is_the_one_of_the_check_that_ran() {
         assert_eq!(
             reason(judge("d4", &ran(0, "D3 passes: 76 cases\n"))),
-            "checks/d4 exited 0 without a line that starts D4 passes:"
+            "check d4 exited 0 without a line that starts D4 passes:"
         );
     }
 
@@ -551,7 +538,7 @@ mod tests {
     fn a_line_that_holds_the_text_but_does_not_start_with_it_is_no_verdict() {
         assert_eq!(
             reason(judge("d3", &ran(0, "see D3 passes: here\n"))),
-            "checks/d3 exited 0 without a line that starts D3 passes:"
+            "check d3 exited 0 without a line that starts D3 passes:"
         );
     }
 
@@ -559,11 +546,11 @@ mod tests {
     fn exit_0_with_a_line_of_a_failure_or_of_unmeasured_is_unmeasured() {
         assert_eq!(
             reason(judge("d5", &ran(0, "D5 passes: x\nD5 fails: y\n"))),
-            "checks/d5 exited 0 and printed a line of a failure as well"
+            "check d5 exited 0 and printed a line of a failure as well"
         );
         assert_eq!(
             reason(judge("d5", &ran(0, "D5 passes: x\nunmeasured: y\n"))),
-            "checks/d5 exited 0 and printed a line of something it could not measure as well"
+            "check d5 exited 0 and printed a line of something it could not measure as well"
         );
     }
 
@@ -572,7 +559,7 @@ mod tests {
         assert_eq!(reason(judge("d6", &ran(1, "D6 fails: x\n"))), "fails");
         assert_eq!(
             reason(judge("d6", &ran(1, "D6 passes: x\n"))),
-            "checks/d6 exited 1 without a line that starts D6 fails:"
+            "check d6 exited 1 without a line that starts D6 fails:"
         );
     }
 
@@ -580,12 +567,12 @@ mod tests {
     fn exit_2_and_every_other_code_is_unmeasured() {
         assert_eq!(
             reason(judge("d3", &ran(2, "unmeasured: x\n"))),
-            "checks/d3 exited 2, which could not measure"
+            "check d3 exited 2, which could not measure"
         );
         for code in [3, 126, 127, 255, -1] {
             assert_eq!(
                 reason(judge("d3", &ran(code, "D3 passes: x\n"))),
-                format!("checks/d3 exited {code}, which is no verdict")
+                format!("check d3 exited {code}, which is no verdict")
             );
         }
     }

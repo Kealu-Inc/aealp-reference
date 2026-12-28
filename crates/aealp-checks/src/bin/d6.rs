@@ -1,5 +1,5 @@
 //! D6: runs the four installer steps of D6 install, and then the trials: an agent with the skill that
-//! `install.sh` wrote, and an agent without it, on each of the three prompts of `trials/prompts/`,
+//! the installer wrote, and an agent without it, on each of the three prompts of `trials/prompts/`,
 //! with the checker run on the task that each writes.
 //!
 //! Exit 0: passes. Exit 1: fails. Exit 2: unmeasured: the login is missing, `claude` cannot be run,
@@ -11,7 +11,9 @@
 //! <path>` names the program that is started as `claude`, which is `claude` on the `PATH` by default.
 //! `--checker <file>` names the checker, which is built from the workspace of the root by default,
 //! and `--time-limit <seconds>` the time that each trial may take, 300 by default. A run starts six
-//! agent sessions on the stored login, and counts against its usage limit.
+//! agent sessions on the stored login, and counts against its usage limit. Start this program from
+//! the repository root with `cargo run -q -p aealp-checks --bin d6`. It cannot report a failed build
+//! of itself: a run that exits with a code that is not 0 or 1 is read as exit 2.
 
 use std::process::ExitCode;
 

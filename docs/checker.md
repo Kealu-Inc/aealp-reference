@@ -100,7 +100,7 @@ The first characters of a name tell you where the field belongs:
 
 A field of a list entry has one name whatever the index of the entry. `/requirements/3/text` is `A6 individually identified requirements: requirement text`. A list entry that is itself wrong, such as a string where an object is due, is `A6 individually identified requirements: one requirement`.
 
-A name can hold `: `. The reason of an `invalid` line is the text after the name. `checks/d3` and `checks/d4` compare whole lines.
+A name can hold `: `. The reason of an `invalid` line is the text after the name. `d3` and `d4` compare whole lines.
 
 Both files name every field that a schema describes. `cargo test` fails when a field has no name. A pointer that neither file names is printed as the pointer.
 
@@ -154,7 +154,7 @@ aealp_check::validate(exchange, &serde_json::Value) -> Result<(), Vec<Violation>
 | `Checker::embedded` | The checker for the embedded schemas. |
 | `Names::embedded` | The two lists of names, embedded from `checks/` at build time. |
 | `Violation` | One refused item. It holds `pointer` (a JSON pointer, empty for the whole record), `kind`, `message` (the text of the schema validator) and `reason` (the wording of this crate for an `invalid` item, else the `message`). |
-| `Violation::refusal_line` | The line that names the item by its pointer. `checks/d2` prints this form. |
+| `Violation::refusal_line` | The line that names the item by its pointer. `d2` prints this form. |
 | `Violation::item_line(exchange, &Names)` | The line that the command prints. |
 
 The kind of a violation is `Missing`, `Empty` or `Invalid`. A fourth kind, `Schema`, means that the schemas themselves do not compile. Its line is `refused: <message>`.
@@ -168,9 +168,9 @@ How the list of violations is built:
 
 ## Value constraints
 
-`checks/d2` tests that an item is present and, for some items, that it is not empty. A constraint on a value that is present is tested by a record that holds a wrong value. Such a constraint is a type, a constant, a value of an enumeration, a pattern, a minimum length or a format. The changed cases are those records. [checks.md](checks.md#the-changed-cases) says how they are made. A member that the schema of the acknowledgement forbids is not such a constraint: it is refused whatever its value, and no class holds it. The `-present` changed cases and the tests of both programs hold it.
+`d2` tests that an item is present and, for some items, that it is not empty. A constraint on a value that is present is tested by a record that holds a wrong value. Such a constraint is a type, a constant, a value of an enumeration, a pattern, a minimum length or a format. The changed cases are those records. [checks.md](checks.md#the-changed-cases) says how they are made. A member that the schema of the acknowledgement forbids is not such a constraint: it is refused whatever its value, and no class holds it. The `-present` changed cases and the tests of both programs hold it.
 
-A class is one change to the schemas. A case pins a class when the lines that the command prints for the case differ between the schemas and the changed schemas. `checks/d3` and `checks/d4` make that comparison.
+A class is one change to the schemas. A case pins a class when the lines that the command prints for the case differ between the schemas and the changed schemas. `d3` and `d4` make that comparison.
 
 There are two kinds of class:
 
@@ -185,13 +185,13 @@ A class is written `<schema>:<pointer of the keyword in the schema file>`. The s
 
 `checks/constraint-pins.json` lists every class. For each class it says:
 
-- `survives_d2`: whether `checks/d2` would still pass with the class applied.
+- `survives_d2`: whether `d2` would still pass with the class applied.
 - `pinned_by`: cases that pin the class. It lists some of the cases that do, not all.
 - `unpinned`: the reason that no case pins it. A class has `pinned_by` or `unpinned`, not both.
 
 Three classes are pinned by no case: `C:/type`, `C:/properties/requirements/type` and `C:/properties/requirements/items/type`. The schema of A holds the same keyword on the same field, so deleting one of them changes no judgement.
 
-Every class of the schema of B is pinned. It has 52 classes, and 45 of them survive `checks/d2`. Every class of the schema of the acknowledgement is pinned too. It has 30 classes, and 26 of them survive `checks/d2`. The cases of the acknowledgement that pin them are compared by `checks/d5`.
+Every class of the schema of B is pinned. It has 52 classes, and 45 of them survive `d2`. Every class of the schema of the acknowledgement is pinned too. It has 30 classes, and 26 of them survive `d2`. The cases of the acknowledgement that pin them are compared by `d5`.
 
 `cargo test` checks every class against every case. It fails when:
 
@@ -199,7 +199,7 @@ Every class of the schema of B is pinned. It has 52 classes, and 45 of them surv
 - a case that is listed does not pin its class;
 - a class that is listed as pinned by none is pinned by a case.
 
-`survives_d2` applies the rule of `checks/d2` to the changed schemas in memory. It does not run `checks/d2`. `survives_d2_is_what_a_run_of_d2_on_the_changed_schema_says` in `crates/aealp-checks/tests/pins.rs` runs the program of `checks/d2` on a scratch copy with the keyword of each of four classes removed from the schema of A. The exit status must agree with `survives_d2`.
+`survives_d2` applies the rule of `d2` to the changed schemas in memory. It does not run `d2`. `survives_d2_is_what_a_run_of_d2_on_the_changed_schema_says` in `crates/aealp-checks/tests/pins.rs` runs the program `d2` on a scratch copy with the keyword of each of four classes removed from the schema of A. The exit status must agree with `survives_d2`.
 
 ### The `pins` program
 
@@ -228,7 +228,7 @@ The one line in another form is `unmeasured: unknown argument "<argument>"; the 
 
 - It changes the schemas in the two ways above. A change of another kind, such as a pattern replaced by another or a minimum length that is raised, is not swept.
 - A keyword of a definition that many fields share is one class. A case on one field that uses the definition pins it. The other fields that use the definition have their own `$ref` classes and not their own classes for its keywords.
-- A case can pin a class although `checks/d2` passes with the class applied. The lines that `checks/d3` and `checks/d4` compare differ (`refused: missing <item> (empty)` against `refused: invalid <item>: ...`), while `checks/d2` compares the verdict and the pointer of the item. `survives_d2` says which classes `checks/d2` does not notice.
+- A case can pin a class although `d2` passes with the class applied. The lines that `d3` and `d4` compare differ (`refused: missing <item> (empty)` against `refused: invalid <item>: ...`), while `d2` compares the verdict and the pointer of the item. `survives_d2` says which classes `d2` does not notice.
 
 ## What the checker does not check
 

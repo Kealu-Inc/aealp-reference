@@ -1,6 +1,6 @@
 # The trials
 
-`checks/d6` measures whether an agent that has the AEALP skill writes a task that the checker accepts. It runs the four steps of the installer check. It then gives each of three delegation prompts to an agent that has the skill and to an agent that does not. It asks each agent for the task record of exchange A in the file `task.json`, and it runs the checker on each file.
+The program `d6` measures whether an agent that has the AEALP skill writes a task that the checker accepts. It runs the four steps of the installer check. It then gives each of three delegation prompts to an agent that has the skill and to an agent that does not. It asks each agent for the task record of exchange A in the file `task.json`, and it runs the checker on each file.
 
 D6 passes when the checker accepts all three tasks that the agents with the skill wrote, and refuses at least one of the three tasks that the agents without it wrote. [What passes](#what-passes) gives the full conditions. This document covers how to run it, what it needs and costs, the order of its steps, the lines it prints, what each outcome means, how it treats the login that `claude` has stored, and what it does not check.
 
@@ -9,21 +9,18 @@ For the four installer steps, see [checks.md](checks.md#the-installer). For the 
 ## Run it
 
 ```
-./checks/d6
+cargo run -q -p aealp-checks --bin d6
 ```
 
-The launcher works as the launchers of D2 to D5 do. [checks.md](checks.md#running-the-checks) describes them. You can start it from any current directory. It finds the repository from the path that started it, refuses a symbolic link to itself and holds no check of its own. It runs `cargo run -q -p aealp-checks --bin d6` with the arguments you give, and maps the exit status of `cargo` with what was printed:
+Run it from the repository root, or give the root with `--root`. The arguments go after `--`: `cargo run -q -p aealp-checks --bin d6 -- --claude <path>`. [checks.md](checks.md#running-the-checks) describes how the checks are run.
 
-- Status 0 and a line that begins `D6 passes:`: exit 0.
-- Status 1 and a line that begins `D6 fails:`: exit 1.
-- Status 2: exit 2.
-- Any other result, such as a status 0 without a `D6 passes:` line: the launcher prints an `unmeasured:` line and exits 2.
+The program exits 0 and prints a line that begins `D6 passes:`, exits 1 and prints a line that begins `D6 fails:`, or exits 2 and prints a line that begins `unmeasured:`. It cannot report its own failed build, so a reader of a run reads any exit code other than 0 and 1 as 2: a failed build exits 101, and a `cargo` that the shell cannot find exits 127.
 
 ### Options
 
-- `--root <dir>` names the repository to read. The default is the current directory. The launcher starts the program in the repository that holds it.
+- `--root <dir>` names the repository to read. The default is the current directory.
 - `--claude <path>` names the program that the run starts as `claude`. Without it, the run starts the file that `claude` names on your `PATH`. A path that has a slash is read from the current directory.
-- `--checker <file>` names the checker. Without it, the run builds `aealp-check` with `cargo build` in the root, as `checks/d3` does, and takes the executable that cargo names.
+- `--checker <file>` names the checker. Without it, the run builds `aealp-check` with `cargo build` in the root, as D3 does, and takes the executable that cargo names.
 - `--time-limit <seconds>` is the time that each trial may take. It is a whole number of 1 or more, and 300 by default.
 
 Any other argument, and an option without its value, gives an `unmeasured:` line and exit 2:
@@ -35,7 +32,7 @@ Any other argument, and an option without its value, gives an `unmeasured:` line
 
 ### What it needs
 
-- `cargo`, which builds the checker and runs `install.sh`, and the programs `mktemp`, `grep`, `cat` and `rm` that the launcher uses.
+- `cargo`, which builds the checker and runs the installer.
 - The program `claude` on your `PATH`, or the path that you give with `--claude`, and a login that `claude` has stored. `claude auth status` must say that you are logged in.
 - A `HOME` that is set and not empty, with no copy of the skill at `$HOME/.claude/skills/aealp`. [What it does](#what-it-does) says why, in step 3.
 
@@ -62,19 +59,19 @@ The program prints a line with the current time (UTC, RFC 3339), and then the li
    - `unmeasured: cannot read $HOME/.claude/skills/aealp, the place of a copy of the skill: <error>` when the path cannot be looked at.
    - `unmeasured: HOME is not set, so the configuration directory of the login cannot be searched for a copy of the skill` when `HOME` is not set or is empty.
 
-   Each ends the run with exit 2, and no trial starts. The program reads only whether the path exists. It opens no file of the configuration directory, and it does not touch the credential file. If you installed the skill for yourself, move that copy away before you run `checks/d6`.
+   Each ends the run with exit 2, and no trial starts. The program reads only whether the path exists. It opens no file of the configuration directory, and it does not touch the credential file. If you installed the skill for yourself, move that copy away before you run D6.
 
-4. The skill. The program runs `install.sh` with a `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that are fresh, empty directories, and it reads every file of `$CLAUDE_CONFIG_DIR/skills/aealp`. These are the files that `install.sh` wrote, and the next steps copy them.
+4. The skill. The program runs the installer, `cargo run -q -p aealp-install --`, with a `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that are fresh, empty directories, and it reads every file of `$CLAUDE_CONFIG_DIR/skills/aealp`. These are the files that the installer wrote, and the next steps copy them.
 
 5. The prompts and the checker. The files of `trials/prompts/` are the prompts, three files in the order of their names. A directory that does not hold exactly three files gives `unmeasured: trials/prompts holds <n> files, not 3`. The program builds the checker unless you gave `--checker`, and it copies the checker to a file named `aealp-check` in a directory of its own, so that no later build replaces it.
 
-6. The skill in the trial folders. The program makes the folder of each trial with the skill, and puts a copy of the files that `install.sh` wrote under `.claude/skills/aealp/` in it. The copy is of those files, and not of a path that the installer wrote to. The program compares the sha256 of each copy with that of the file that `install.sh` wrote. It compares once the copies are made and again when the agent of that folder has ended. After the first comparison it prints:
+6. The skill in the trial folders. The program makes the folder of each trial with the skill, and puts a copy of the files that the installer wrote under `.claude/skills/aealp/` in it. The copy is of those files, and not of a path that the installer wrote to. The program compares the sha256 of each copy with that of the file that the installer wrote. It compares once the copies are made and again when the agent of that folder has ended. After the first comparison it prints:
 
    ```
    skill file sha256: equal in 3 of 3 folders
    ```
 
-   A difference is `D6 fails: the skill file in trial folder <n> differs from the file install.sh wrote: <which>`, with exit 1. `<which>` is `<file> is missing`, `<file> has other bytes`, `<file> is new` or `cannot read the copy: <error>`. An agent can add a file, so `<file> is new` can name a file that the agent chose.
+   A difference is `D6 fails: the skill file in trial folder <n> differs from the file the installer wrote: <which>`, with exit 1. `<which>` is `<file> is missing`, `<file> has other bytes`, `<file> is new` or `cannot read the copy: <error>`. An agent can add a file, so `<file> is new` can name a file that the agent chose.
 
 7. The trials. For each prompt in order, an agent with the skill runs. After all three, an agent without the skill runs for each prompt in order. Each trial has a fresh folder below the temporary directory of the system. The program creates the folder with mode 700, and the folder is the current directory of the trial. The program removes it when the trial is done. The folder of a trial with the skill holds `.claude/skills/aealp/` and, once the agent writes it, `task.json`. The folder of a trial without the skill holds nothing of AEALP.
 
@@ -147,7 +144,7 @@ D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, wi
 ### Failures
 
 - `D6 fails: installer step <n> did not pass`, when a step of the installer check failed.
-- `D6 fails: the skill file in trial folder <n> differs from the file install.sh wrote: <which>`, when a skill file differs from the one that `install.sh` wrote.
+- `D6 fails: the skill file in trial folder <n> differs from the file the installer wrote: <which>`, when a skill file differs from the one that the installer wrote.
 - `D6 fails: with the skill <k> of 3 accepted`, when a trial with the skill was refused or left no task.
 - `D6 fails: with the skill <a> of <j> completed trials accepted`, when a trial with the skill was refused or left no task and a later trial did not complete or failed. The program prints it after the `unmeasured:` line or the `D6 fails:` line of the stop. `<j>` is the number of trials with the skill that completed before the stop, a trial that left no task among them as one that was not accepted. `<a>` is the number of those that the checker accepted. The trial that stopped the run is not in `<j>`.
 - `D6 fails: the output or the files of the run hold a token prefix`, when the count is above 0. A token prefix is a failure even when a trial did not complete. The run then prints `token prefix count: <n>` and the failure after the `unmeasured:` line.
@@ -161,7 +158,7 @@ D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, wi
 - `unmeasured: a read of the output of a process failed, so the token prefix count of the run is not known` or `unmeasured: the output of a process was still open when the time to read it ran out, so the token prefix count of the run is not known`. The program prints neither `token prefix count: 0` nor `D6 passes:` then. A trial with the skill that was not accepted is a failure that the program observed, so it prints `D6 fails: with the skill <k> of 3 accepted` first and exits 1.
 - A thing that the program cannot read, start, build or make. The line gives the cause, for example:
   - `cannot build the checker: <why>` and `cannot copy the checker <file> to <file>: <error>`.
-  - For `install.sh`: `cannot start <file>: <error>`, `install.sh did not exit 0 for the skill of the trials: <how>`, `cannot read the skill that install.sh wrote to <path>: <error>` and `install.sh wrote no file to <path>`.
+  - For the installer: `cannot start cargo for the installer: <error>`, `the installer did not exit 0 for the skill of the trials: <how>`, `cannot read the skill that the installer wrote to <path>: <error>` and `the installer wrote no file to <path>`.
   - For a prompt: `cannot read <file>: <error>`, `<file> is not a file`, `<file> is not UTF-8` and `<file> is empty`.
   - `cannot create a temporary directory in <dir>: <error>`.
   - `cannot copy the skill to trial folder <n>: <error>`, `cannot read task.json of a trial: <error>` and `cannot run the checker: <error>`.
@@ -184,7 +181,7 @@ The agent runs on the login that `claude` has stored, under the default configur
 
 `HOME` is yours, as is every other variable that is not removed, except that the program sets `PATH` for a trial. The program does not read or copy the credential file or the keychain item of the login. It puts no token in an environment, an argument or a file, and it does not run `claude setup-token`.
 
-A trial without the skill runs under `$HOME/.claude`, because `CLAUDE_CONFIG_DIR` is removed from its environment. `install.sh` puts the skill in `$HOME/.claude/skills/aealp` when `CLAUDE_CONFIG_DIR` is not set. Step 3 of [What it does](#what-it-does) looks at that path for this reason.
+A trial without the skill runs under `$HOME/.claude`, because `CLAUDE_CONFIG_DIR` is removed from its environment. The installer puts the skill in `$HOME/.claude/skills/aealp` when `CLAUDE_CONFIG_DIR` is not set. Step 3 of [What it does](#what-it-does) looks at that path for this reason.
 
 ### The token prefix count
 
@@ -206,9 +203,9 @@ Every line of the report goes through one step. A line that holds `sk-ant-` is n
 - That a task is sensible. A task is accepted when the checker accepts it, so it has the items that the schema of exchange A requires. Nothing checks that its text states what the prompt says, or that its identifiers are the ones that the prompt gave.
 - That an agent used the skill, or that an agent without it lacked the skill. The check reads the verdict of the checker on the file. A task can be refused for a reason that has nothing to do with the skill.
 - That no copy of the skill reaches an agent without it by another way. The folder of a trial without the skill holds none, and the program stops when `$HOME/.claude/skills/aealp` exists. It reads nothing else of the configuration directory of the login, so a skill under another name there, or one that another place holds, is not looked for. Whether `--setting-sources project` keeps a skill of the user out of a session is not measured.
-- That every process ends. The time limit ends the process that the program started, and not the processes that this process started. A signal that is sent to the program alone, such as `kill -TERM`, ends the program with its trial folders still below the temporary directory and its `claude` process still running. The launcher removes only its own temporary files.
+- That every process ends. The time limit ends the process that the program started, and not the processes that this process started. A signal that is sent to the program alone, such as `kill -TERM`, ends the program with its trial folders still below the temporary directory and its `claude` process still running.
 - That the tools that the program allows are the ones that the agent wants. An agent that asks for another tool is refused it, which can leave no `task.json`.
-- That the environment of a `claude` process holds only what it needs. The program removes the variables that [Custody of the login](#custody-of-the-login) lists and passes every other variable of its caller on, except `PATH`. A variable such as `GH_TOKEN` reaches the agent and the programs that it starts. The one `Bash` rule is for `aealp-check`, and the program does not measure which other commands `claude` runs without a rule. It does not measure which files the agent reads, either: the working directory of the session bounds them, and `claude` applies that bound. Start `checks/d6` from a shell that holds no credential that the trials do not need.
+- That the environment of a `claude` process holds only what it needs. The program removes the variables that [Custody of the login](#custody-of-the-login) lists and passes every other variable of its caller on, except `PATH`. A variable such as `GH_TOKEN` reaches the agent and the programs that it starts. The one `Bash` rule is for `aealp-check`, and the program does not measure which other commands `claude` runs without a rule. It does not measure which files the agent reads, either: the working directory of the session bounds them, and `claude` applies that bound. Start D6 from a shell that holds no credential that the trials do not need.
 - That nothing printed or written holds a credential. The count is of the prefix `sk-ant-`. A key or a token of another form that a process printed or an agent wrote is not counted, and a line that holds one is printed.
 - The `PATH` that a command of the agent sees. The program sets the `PATH` of the `claude` process, and it does not read what `claude` and the shell that it starts do with it.
 - The model, which is the default of the login, and the version of `claude`.

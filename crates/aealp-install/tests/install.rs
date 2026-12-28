@@ -1089,7 +1089,10 @@ fn help_prints_the_usage_and_exits_0() {
         assert_eq!(code(&output), 0, "{}", report(&output));
         let text = stdout(&output);
         assert!(text.starts_with("Installs the AEALP agent skill"), "{text}");
-        assert!(text.contains("install.sh [--uninstall] [-h | --help]"));
+        assert!(
+            text.contains("aealp-install [--uninstall] [-h | --help]"),
+            "{text}"
+        );
         assert_eq!(stderr(&output), "");
     }
     // It needs neither a HOME nor a skill to print.
@@ -1306,7 +1309,7 @@ const USAGE_TEXT: &str = "\
 Installs the AEALP agent skill from skill/aealp/ of this repository into the
 directories Claude Code and Cursor read.
 
-  install.sh [--uninstall] [-h | --help]
+  aealp-install [--uninstall] [-h | --help]
 
   --uninstall  remove the skill paths an earlier run recorded, and nothing else
   -h, --help   print this text and exit

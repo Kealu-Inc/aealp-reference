@@ -180,8 +180,8 @@ fn every_case_and_the_pair() -> usize {
 
 #[test]
 fn a_scratch_copy_passes_too_without_the_other_files_of_the_repository_and_reads_none_of_checks() {
-    // D4 reads `schemas/` and `examples/` and nothing of `checks/`: not the lists, not the
-    // launchers and not the pins.
+    // D4 reads `schemas/` and `examples/` and nothing of `checks/`: not the lists and not the
+    // pins.
     let dir = scratch();
     let mut kept: Vec<_> = fs::read_dir(dir.path())
         .unwrap()
@@ -2033,10 +2033,10 @@ fn an_entry_in_the_accepted_directory_is_one_line() {
     );
 }
 
-// What a launcher passes on.
+// What D7 and the tests of D5 read of the line.
 
 #[test]
-fn the_pass_line_has_the_form_that_the_launcher_and_the_card_look_for() {
+fn the_pass_line_has_the_form_that_d7_and_the_tests_of_d5_look_for() {
     let report = run_real(&repo());
     let line = &report.lines[0];
     assert!(line.starts_with("D4 passes: reports "), "{line}");

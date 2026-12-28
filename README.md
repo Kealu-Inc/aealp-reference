@@ -175,11 +175,11 @@ A file that cannot be read, is not JSON, or an option the command does not know 
 `skill/aealp/SKILL.md` teaches an agent to follow AEALP 0.1: to write a task with its Policy Package, to return a report with its Evidence Record, to hand work on with the parent obligations intact, and to follow the rules of behaviour of section 07 of the site. It names the fields of the schemas and the command that checks a record.
 
 ```
-./install.sh              # install the skill for Claude Code and Cursor
-./install.sh --uninstall  # remove it
+cargo run -q -p aealp-install --              # install the skill for Claude Code and Cursor
+cargo run -q -p aealp-install -- --uninstall  # remove it
 ```
 
-The installer copies the skill to `~/.claude/skills/aealp` (or `$CLAUDE_CONFIG_DIR/skills/aealp`) and to `~/.cursor/skills/aealp`, prints `installed`, `updated` or `unchanged` for each path, changes nothing when you run it twice, and removes only its own paths with `--uninstall`. [docs/installer.md](docs/installer.md) has the details.
+Run them from the repository root. The installer copies the skill to `~/.claude/skills/aealp` (or `$CLAUDE_CONFIG_DIR/skills/aealp`) and to `~/.cursor/skills/aealp`, prints `installed`, `updated` or `unchanged` for each path, changes nothing when you run it twice, and removes only its own paths with `--uninstall`. [docs/installer.md](docs/installer.md) has the details.
 
 ## What the checker does not do
 
@@ -239,28 +239,27 @@ crates/aealp-check/           the checker: a library and a command
 crates/aealp-second-check/    the second checker, which shares no code with the first; outside the workspace, with its own Cargo.lock
 crates/aealp-install/         the installer of the skill
 crates/aealp-checks/          the programs that check this repository against its examples
-checks/                       launchers for the six checks (`d2` to `d7`) and for the lint gate (`lint`), and their data files
+checks/                       the data files that the checks read
 trials/prompts/               the three prompts that the agent trials (`d6`) give an agent
 skill/aealp/                  the agent skill
-install.sh                    the launcher of the installer
 docs/                         reference documentation
 ```
 
-`<exchange>` is `exchange-a`, `exchange-b`, `exchange-c` or `exchange-ack`, the last for the acknowledgement. All code is Rust. `install.sh` and the executables under `checks/` are shell launchers that start Rust programs.
+`<exchange>` is `exchange-a`, `exchange-b`, `exchange-c` or `exchange-ack`, the last for the acknowledgement. All code is Rust, and the repository holds no shell script.
 
-The repository holds itself to its examples with six checks. Each has a launcher under `checks/`, named `d2` to `d7` after the number that opens its pass line, as in `D2 passes: ...`. The numbers are names, and there is no `d1`. `d2` runs the checker library over the accepted and refused examples of the three exchanges and the acknowledgement. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case, the cases of the acknowledgement included, and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker. `d7` runs `d3`, `d4`, `d5` and `d6` in that order and passes when all four pass, so one command, `./checks/d7`, shows the whole repository at work. It needs the `claude` command, logged in, because it runs `d6`.
+The repository holds itself to its examples with six checks. Each is a program of `crates/aealp-checks`, named `d2` to `d7` after the number that opens its pass line, as in `D2 passes: ...`, and run from the repository root with `cargo run -q -p aealp-checks --bin d2` and so on. The numbers are names, and there is no `d1`. A program exits 0 when its condition holds, 1 when it does not, and 2 when it cannot measure. A program cannot report its own failed build, so read any exit code other than 0 and 1 as 2: a failed build exits 101, and a `cargo` that the shell cannot find exits 127. `d2` runs the checker library over the accepted and refused examples of the three exchanges and the acknowledgement. `d3` and `d4` run the command of the checker over the cases of exchanges A and C, and of exchange B. `d5` runs the second checker over every case, the cases of the acknowledgement included, and compares the verdicts. `d6` installs the skill and starts agent sessions, with the skill and without it, to see whether the records they write pass the checker. `d7` runs `d3`, `d4`, `d5` and `d6` in that order and passes when all four pass, so one command, `cargo run -q -p aealp-checks --bin d7`, shows the whole repository at work. It needs the `claude` command, logged in, because it runs `d6`.
 
-The launcher `lint` is not one of the six checks. It runs the formatting check, clippy, the dependency audit and shellcheck, and exits 0 only when all of them pass.
+The program `lint` is not one of the six checks. It runs the formatting check, clippy and the dependency audit, and exits 0 only when all of them pass. It is started the same way, with `cargo run -q -p aealp-checks --bin lint`.
 
 ## Build and test
 
 ```
 cargo build --workspace
 cargo test --workspace
-./checks/lint
+cargo run -q -p aealp-checks --bin lint
 ```
 
-`./checks/lint` needs `cargo-audit` and `shellcheck` installed, and a network connection for the advisory database. It exits 1 when a step fails, as when `cargo-audit` is not installed or the advisory database cannot be fetched, and 2 when a step cannot be measured, as when `shellcheck` is not installed. [docs/checks.md](docs/checks.md#the-lint-gate) lists its steps.
+`lint` needs `cargo-audit` installed, and a network connection for the advisory database. It exits 1 when a step fails, as when `cargo-audit` is not installed or the advisory database cannot be fetched, and 2 when a step cannot be measured, as when a step does not end within its time bound. [docs/checks.md](docs/checks.md#the-lint-gate) lists its steps.
 
 [docs/checks.md](docs/checks.md) describes the programs that hold the repository to its examples, including `d7`, [docs/trials.md](docs/trials.md) describes D6, the check that starts agent sessions, and [docs/development.md](docs/development.md) describes the build and the tests.
 

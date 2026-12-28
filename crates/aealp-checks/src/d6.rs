@@ -1,9 +1,9 @@
-//! D6 install: the four steps of the installer of the AEALP skill, run by `install.sh` under an empty
-//! `HOME` and an empty `CLAUDE_CONFIG_DIR`.
+//! D6 install: the four steps of the installer of the AEALP skill, run by
+//! `cargo run -q -p aealp-install --` under an empty `HOME` and an empty `CLAUDE_CONFIG_DIR`.
 //!
 //! The check creates three temporary directories, for `HOME`, `CLAUDE_CONFIG_DIR` and `XDG_DATA_HOME`,
-//! and starts `<root>/install.sh` with those three set. It touches no real home, and removes the
-//! directories when it ends. The steps run in this order, and the run stops at the first that fails:
+//! and starts the installer in `<root>` with those three set. It touches no real home, and removes
+//! the directories when it ends. The steps run in this order, and the run stops at the first that fails:
 //!
 //! 1. The first run prints `installed` for the Claude path and for the Cursor path, in that order;
 //!    each path then holds the files of `skill/aealp/` byte for byte, and the list file holds both
@@ -19,7 +19,7 @@
 //!
 //! Every line that the check prints for a step begins `D6 install step <n> passes:` or
 //! `D6 install step <n> fails:`. Exit 0: all four pass. Exit 1: a step failed. Exit 2: the check
-//! cannot measure, as when `install.sh` cannot be started or the source cannot be read; no failure
+//! cannot measure, as when `cargo` cannot be started or the source cannot be read; no failure
 //! was observed.
 //!
 //! Every file name and path that a line holds is written with its control characters escaped
@@ -49,8 +49,7 @@ pub struct Report {
     pub exit_code: u8,
 }
 
-/// The repository root: the directory given with `--root`, or the current directory. The launcher
-/// that the trials card adds starts the program in the repository root.
+/// The repository root: the directory given with `--root`, or the current directory.
 ///
 /// # Errors
 ///
@@ -353,10 +352,14 @@ fn installer_env(home: &Path, claude_config: &Path, xdg: &Path) -> Vec<(OsString
     env
 }
 
+/// The arguments that `cargo` is started with to run the installer, before the arguments of the
+/// installer itself. D6 install and the trials of D6 both start the installer so, in the repository
+/// root.
+pub const INSTALLER_ARGS: [&str; 5] = ["run", "-q", "-p", "aealp-install", "--"];
+
 /// Everything the four steps share.
 struct Setup {
     root: PathBuf,
-    launcher: PathBuf,
     source: Snapshot,
     /// The file of the source that step 3 edits: the first regular file in path order.
     edit: PathBuf,
@@ -372,9 +375,6 @@ struct Setup {
 
 impl Setup {
     fn new(root: &Path) -> Result<Setup, String> {
-        let launcher = root.join("install.sh");
-        fs::metadata(&launcher)
-            .map_err(|e| format!("cannot read {}: {e}", show_path(&launcher)))?;
         let source_dir = root.join("skill").join("aealp");
         let source = snapshot(&source_dir)
             .map_err(|e| format!("cannot read {}: {e}", show_path(&source_dir)))?;
@@ -395,7 +395,6 @@ impl Setup {
         let env = installer_env(&home, &claude_config, &xdg);
         Ok(Setup {
             root: root.to_path_buf(),
-            launcher,
             source,
             edit,
             claude: claude_config.join("skills").join("aealp"),
@@ -424,16 +423,21 @@ struct Run {
     stderr: String,
 }
 
-/// Starts `install.sh` in the repository root with the three variables of the scratch directories.
+/// Starts the installer through `cargo` in the repository root with the three variables of the
+/// scratch directories.
 fn start(setup: &Setup, args: &[&str]) -> Result<Run, Outcome> {
-    let mut command = Command::new(&setup.launcher);
-    command.args(args).current_dir(&setup.root);
+    let mut command = Command::new("cargo");
+    command
+        .args(INSTALLER_ARGS)
+        .args(args)
+        .current_dir(&setup.root);
     for (variable, value) in &setup.env {
         command.env(variable, value);
     }
-    let output = command.output().map_err(|e| {
-        Outcome::Unmeasured(format!("cannot start {}: {e}", show_path(&setup.launcher)))
-    })?;
+    let output = match command.output() {
+        Ok(output) => output,
+        Err(e) => return unmeasured(format!("cannot start cargo for the installer: {e}")),
+    };
     let Some(code) = output.status.code() else {
         return fail("the installer was ended by a signal");
     };
@@ -1010,7 +1014,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_launcher_or_source_cannot_be_measured() {
+    fn a_missing_or_empty_source_cannot_be_measured() {
         let scratch = temp();
         let mut lines = Vec::new();
         assert_eq!(measure(&scratch.0, &mut lines), 2);
@@ -1019,9 +1023,6 @@ mod tests {
             lines[0].starts_with("unmeasured: cannot read "),
             "{lines:?}"
         );
-        file(&scratch.0.join("install.sh"), "#!/bin/sh\n");
-        let mut lines = Vec::new();
-        assert_eq!(measure(&scratch.0, &mut lines), 2);
         assert!(lines[0].contains("skill/aealp"), "{lines:?}");
         fs::create_dir_all(scratch.0.join("skill/aealp/empty")).unwrap();
         let mut lines = Vec::new();

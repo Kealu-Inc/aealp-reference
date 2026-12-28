@@ -9,8 +9,9 @@
 //! program is built from the `Cargo.toml` in the current directory with `cargo build`, or is the
 //! file given with `--bin`. The second is the crate in the directory given with `--second`
 //! (`crates/aealp-second-check` below the root by default), built with `cargo build`, or the file
-//! given with `--second-bin`, which is started as it is and not built. The launcher `checks/d5`
-//! starts this program from the repository root.
+//! given with `--second-bin`, which is started as it is and not built. Start this program from the
+//! repository root with `cargo run -q -p aealp-checks --bin d5`. It cannot report a failed build of
+//! itself: a run that exits with a code that is not 0 or 1 is read as exit 2.
 
 use std::ffi::OsString;
 use std::path::PathBuf;

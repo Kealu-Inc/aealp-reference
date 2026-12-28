@@ -21,8 +21,8 @@
 //! things of the test files of this crate:
 //!
 //! - A file that starts `cargo` is in `LOCKED` or in `OTHER`. A new file that starts `cargo` and is
-//!   in neither list fails, whether or not it takes `launcher_support`.
-//! - A file in `LOCKED` takes `launcher_support`, and each part of it that starts a command or the
+//!   in neither list fails, whether or not it takes `build_support`.
+//! - A file in `LOCKED` takes `build_support`, and each part of it that starts a command or the
 //!   build, a function or a type with its methods, holds the lock, gives the command a `PATH` of
 //!   its own that holds a stand-in `cargo` or none, names a toolchain that is not installed so that
 //!   `cargo` stops before it builds, or is in `EXEMPT` with the reason it needs none. `building()`
@@ -33,7 +33,7 @@
 //!   or not the other command builds, unless the part passes in one of the other ways above: a
 //!   `PATH` of its own, a toolchain that is not installed, or `EXEMPT`. Such a part runs the other
 //!   command through `run_building` too, or it takes `building()` and starts each of its commands
-//!   itself. Two functions of `launcher_support` take
+//!   itself. Two functions of `build_support` take
 //!   the lock themselves: `run_building` on each call, and `first_program` on its first call in a
 //!   test binary, when it builds the checker. A part that takes `building()` runs none through
 //!   `run_building`, and gets the copy of the checker before it takes the guard, as
@@ -44,9 +44,7 @@
 //!   that call waits for the lock that the part holds. The tests of a binary run at the same time,
 //!   so no part can count on its own call being a later one, and a part makes no call of
 //!   `first_program` after it takes `building()`. A helper of the file that calls either function
-//!   does the same for its caller, such as `run_launcher` of `launcher_d3.rs`, which runs its
-//!   command through `run_building`, and `launcher_with_the_copy` of that file and `checker` of
-//!   `skill.rs`, which call `first_program`.
+//!   does the same for its caller, such as `checker` of `skill.rs`, which calls `first_program`.
 //! - A file in `OTHER` starts `cargo`, or a program of this crate, and names the reason it needs no
 //!   part in that lock, and where the file has a lock of its own, a word of that lock is still in
 //!   its source. The word and the source are compared with their white space taken out, so a chain
@@ -62,10 +60,10 @@
 //!
 //! The test reads words and not meaning. It does not find:
 //!
-//! - a start of `cargo` that no word of `STARTS_CARGO` names, such as a launcher path that is built
+//! - a start of `cargo` that no word of `STARTS_CARGO` names, such as a program name that is built
 //!   from two pieces, or a function of the library that builds and that no word names;
 //! - a test file that the manifest names with a `[[test]]` table, and the files that a test file
-//!   takes with `mod`, such as `common/mod.rs` and `launcher_support/mod.rs`;
+//!   takes with `mod`, such as `common/mod.rs` and `build_support/mod.rs`;
 //! - a second command in a part that holds the lock with `building()` or names a `PATH` or a
 //!   toolchain: the whole part counts as covered, so a lock that the part takes and lets go before
 //!   its command, and a `PATH` that holds the real `cargo`, are not found;
@@ -84,7 +82,7 @@
 //! - whether the reason of a file in `OTHER` that gives no word of a lock is still true.
 //!   `arguments.rs`, `d2_cli.rs`, `d6_install.rs`, `d7.rs`, `locks.rs`, `pins.rs` and
 //!   `rust_version.rs` give none, so a second test of `d6_install.rs` that starts the real
-//!   `install.sh`, a start of `lint` in `arguments.rs` with an argument that is valid UTF-8, a
+//!   installer, a start of `lint` in `arguments.rs` with an argument that is valid UTF-8, a
 //!   program `d2` or `pins` that gains a start of a command, or a test of one of the other five
 //!   that builds, is not found.
 //!
@@ -127,24 +125,19 @@ use std::path::{Path, PathBuf};
 mod common;
 use common::repo;
 
-/// The test files that take `launcher_support` and hold its lock whenever they start the real
-/// `cargo`, itself or through a launcher.
-const LOCKED: [&str; 8] = [
-    "launcher.rs",
-    "launcher_d3.rs",
-    "launcher_d4.rs",
-    "launcher_d5.rs",
-    "launcher_d6.rs",
-    "launcher_d7.rs",
-    "second_crate.rs",
-    "skill.rs",
-];
+/// The test files that take `build_support` and hold its lock whenever they start the real
+/// `cargo`.
+const LOCKED: [&str; 2] = ["second_crate.rs", "skill.rs"];
+
+/// The file of `LOCKED` that the tests below add their fixtures of parts to: a part that is added
+/// to a file that takes `build_support` is read as the parts of that file are.
+const HOST: &str = "second_crate.rs";
 
 /// The test files that start `cargo`, or a program of this crate, whether or not that program starts
 /// `cargo`, and take no part in that lock: the file, a word of its own lock that must stay in its
 /// source (or nothing; the word and the source are compared with their white space taken out), and
 /// why it needs no part.
-const OTHER: [(&str, &str, &str); 13] = [
+const OTHER: [(&str, &str, &str); 12] = [
     (
         "arguments.rs",
         "",
@@ -173,7 +166,7 @@ const OTHER: [(&str, &str, &str); 13] = [
     (
         "d6_install.rs",
         "",
-        "one test starts the real install.sh, so no two tests of the file build at the same time; the others give the program a stand-in install.sh",
+        "one test starts the real installer through cargo, so no two tests of the file build at the same time; the others give the program a PATH that finds a stand-in cargo first, and the one that gives it a PATH with no cargo starts nothing",
     ),
     (
         "d6_trials.rs",
@@ -183,17 +176,12 @@ const OTHER: [(&str, &str, &str); 13] = [
     (
         "d7.rs",
         "",
-        "its checks/d3 to checks/d6 are stand-in scripts in scratch repositories, and each start of the program d7, from a copy of it, has a scratch repository as its root, or stops at its arguments or at an empty root before it starts a check, so no test starts cargo",
-    ),
-    (
-        "install_launcher.rs",
-        "_guard = ONE_AT_A_TIME.lock()",
-        "a lock of its own, held for each run of the real install.sh, which starts cargo run",
+        "its cargo is a stand-in script in a scratch repository, which starts stand-in scripts for the checks, and each start of the program d7, from a copy of it, has a PATH that finds that stand-in first, or stops at its arguments or at an empty root before it starts a check, so no test starts the real cargo",
     ),
     (
         "lint.rs",
         "let _serial = serial();",
-        "every start of the program or of the launcher gets a PATH of its own that holds stand-ins for cargo and shellcheck, so no test starts the real cargo or builds; the two starts without it stop at the launcher's own refusal, for a symbolic link to it and for a copy in a folder that holds no lint, before cargo; the tests also hold a lock of their own, one at a time, so that a script a test has just written is not refused as busy by a process that another test starts",
+        "every start of the program gets a PATH of its own that holds a stand-in for cargo, so no test starts the real cargo or builds; the tests also hold a lock of their own, one at a time, so that a script a test has just written is not refused as busy by a process that another test starts",
     ),
     (
         "locks.rs",
@@ -218,18 +206,11 @@ const EVERY_TEST: [&str; 1] = ["lint.rs"];
 
 /// The functions of a file in `LOCKED` that start a command or the build with no lock, no `PATH`
 /// of their own and no unknown toolchain: the file, the function and why none is needed.
-const EXEMPT: [(&str, &str, &str); 2] = [
-    (
-        "launcher_d7.rs",
-        "the_launcher_refuses_a_symbolic_link_to_itself",
-        "the launcher stops at the link, before it starts cargo",
-    ),
-    (
-        "skill.rs",
-        "check_path",
-        "it starts the copy of the checker, which no build replaces, and not cargo",
-    ),
-];
+const EXEMPT: [(&str, &str, &str); 1] = [(
+    "skill.rs",
+    "check_path",
+    "it starts the copy of the checker, which no build replaces, and not cargo",
+)];
 
 /// The files of `OTHER` with a read-write lock of their own whose every part that starts a command
 /// or the checker holds one of the guards in `READ_GUARDS`: `d5.rs`, where each test that starts the
@@ -294,18 +275,9 @@ const NO_READ_LOCK: [(&str, &str, &str); 5] = [
 const BUILT_PROGRAM: &str = "CARGO_BIN_EXE_";
 
 /// The words that show a test file starts `cargo`, outside its comment lines: the program, the
-/// variable `CARGO`, the library function that builds the checker, a launcher, the installer, the
-/// lint gate by its launcher, and the start of the path of any program of this crate
-/// (`BUILT_PROGRAM`), because the programs that start `cargo` are among them.
-const STARTS_CARGO: [&str; 7] = [
-    "cargo",
-    "\"CARGO\"",
-    "build_cli(",
-    "checks/d",
-    "\"install.sh\"",
-    "checks/lint",
-    BUILT_PROGRAM,
-];
+/// variable `CARGO`, the library function that builds the checker, and the start of the path of any
+/// program of this crate (`BUILT_PROGRAM`), because the programs that start `cargo` are among them.
+const STARTS_CARGO: [&str; 4] = ["cargo", "\"CARGO\"", "build_cli(", BUILT_PROGRAM];
 
 /// The words of `STARTS_CARGO` that name a start of `cargo` in a test of any crate, which are all of
 /// them but `BUILT_PROGRAM`: the programs of another crate are not the programs that `LOCKED` and
@@ -548,7 +520,7 @@ fn faults_with(
             || other.iter().any(|(file, _, _)| *file == name.as_str());
         if !listed && starts_cargo(code) {
             faults.push(format!(
-                "{name} starts cargo and is in neither LOCKED nor OTHER: take launcher_support and hold its lock, or list it in OTHER with the reason it needs none"
+                "{name} starts cargo and is in neither LOCKED nor OTHER: take build_support and hold its lock, or list it in OTHER with the reason it needs none"
             ));
         }
     }
@@ -557,8 +529,8 @@ fn faults_with(
             faults.push(format!("{file} is in LOCKED and is not a test file"));
             continue;
         };
-        if !code.contains("mod launcher_support;") {
-            faults.push(format!("{file} is in LOCKED and takes no launcher_support"));
+        if !code.contains("mod build_support;") {
+            faults.push(format!("{file} is in LOCKED and takes no build_support"));
         }
         for part in parts(code) {
             let exempt = EXEMPT
@@ -566,7 +538,7 @@ fn faults_with(
                 .any(|(f, name, _)| *f == file && function_name(&part) == Some(*name));
             if starts_without_a_lock(&part) && !exempt {
                 faults.push(format!(
-                    "{file}: {} starts a command or the build and does not hold the lock of launcher_support",
+                    "{file}: {} starts a command or the build and does not hold the lock of build_support",
                     label(&part)
                 ));
             }
@@ -753,33 +725,6 @@ fn add_file(sources: &mut BTreeMap<String, String>, name: &str, code: &str) {
     );
 }
 
-/// The part of the real source `file` that declares `function`.
-fn part_of(file: &str, function: &str) -> String {
-    let code = sources()
-        .remove(file)
-        .unwrap_or_else(|| panic!("{file} is not a test file"));
-    parts(&code)
-        .into_iter()
-        .find(|part| function_name(part) == Some(function))
-        .unwrap_or_else(|| panic!("{file} has no function {function}"))
-}
-
-/// What the tests that change `run_launcher` of `launcher_d3.rs` rest on: the function holds no word
-/// of `STARTS_COMMAND`, because it runs its command through `run_building`. The word that a test
-/// puts in its place is then the one start of the part, and the fault that the test expects is the
-/// only one.
-fn assert_run_launcher_of_d3_holds_no_start() {
-    let part = part_of("launcher_d3.rs", "run_launcher");
-    let held: Vec<&str> = STARTS_COMMAND
-        .into_iter()
-        .filter(|word| part.contains(word))
-        .collect();
-    assert!(
-        held.is_empty(),
-        "run_launcher of launcher_d3.rs holds {held:?}, and the tests that change it rest on its holding none"
-    );
-}
-
 /// The files under `dir` that hold a word of `words` outside their comment lines, and the number of
 /// files read, folders included. A file that cannot be read stops the test with its path.
 fn files_that_start_cargo(dir: &Path, words: &[&str]) -> (Vec<String>, usize) {
@@ -859,8 +804,12 @@ fn rs_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-const UNLOCKED: &str =
-    "starts a command or the build and does not hold the lock of launcher_support";
+const UNLOCKED: &str = "starts a command or the build and does not hold the lock of build_support";
+
+/// The text of a function that a test adds to `HOST` as a fixture: a helper of one statement, `body`.
+fn helper(body: &str) -> String {
+    format!("\nfn fixture_helper(command: &mut Command) -> Output {{\n    {body}\n}}\n")
+}
 
 #[test]
 fn each_test_file_that_starts_cargo_holds_the_lock_or_says_why_it_needs_none() {
@@ -933,20 +882,17 @@ fn the_files_of_other_that_give_no_word_of_a_lock_are_the_seven_the_head_names()
 
 #[test]
 fn a_hold_taken_out_of_a_helper_is_found() {
-    // The helper of `checks/d3` runs the launcher through the lock; the same helper that runs it
+    // A helper that runs its command through the lock is no fault; the same helper that runs it
     // itself starts the real cargo with no lock.
-    let found = added_by(|sources| {
-        replace_once(
-            sources,
-            "launcher_d3.rs",
-            "run_building(&mut command)",
-            "command.output().unwrap()",
-        );
+    let base = sources();
+    let held = added_to(&base, |sources| {
+        source_mut(sources, HOST).push_str(&helper("run_building(command)"));
     });
-    assert_eq!(
-        found,
-        vec![format!("launcher_d3.rs: run_launcher {UNLOCKED}")]
-    );
+    assert_eq!(held, Vec::<String>::new());
+    let found = added_to(&base, |sources| {
+        source_mut(sources, HOST).push_str(&helper("command.output().unwrap()"));
+    });
+    assert_eq!(found, vec![format!("{HOST}: fixture_helper {UNLOCKED}")]);
 }
 
 #[test]
@@ -954,21 +900,13 @@ fn a_second_command_beside_run_building_is_found() {
     // `run_building` holds the lock for the one command that it runs and not for the part. The
     // second command is a fault though it starts no `cargo`, because the reader sees words only.
     // This test fails when `run_building(` is read as a hold word, as it would be if `GUARD` were
-    // `building(`. `a_hold_taken_out_of_a_helper_is_found` does not fail then: it takes
-    // `run_building(` out of the part, so the part holds no hold word whichever way it is read.
-    assert_run_launcher_of_d3_holds_no_start();
+    // `building(`. `a_hold_taken_out_of_a_helper_is_found` does not fail then: its second part
+    // takes `run_building(` out, so that part holds no hold word whichever way it is read.
+    let part = helper("run_building(command);\n    Command::new(\"sh\").output().unwrap()");
     let found = added_by(|sources| {
-        replace_once(
-            sources,
-            "launcher_d3.rs",
-            "run_building(&mut command)",
-            "run_building(&mut command);\n    Command::new(\"sh\").output().unwrap()",
-        );
+        source_mut(sources, HOST).push_str(&part);
     });
-    assert_eq!(
-        found,
-        vec![format!("launcher_d3.rs: run_launcher {UNLOCKED}")]
-    );
+    assert_eq!(found, vec![format!("{HOST}: fixture_helper {UNLOCKED}")]);
 }
 
 #[test]
@@ -999,19 +937,19 @@ fn a_guard_above_a_locked_call_hides_the_part_and_the_same_part_without_it_is_a_
         ),
         (
             "through_a_helper_and_two_commands",
-            "    launcher_with_the_copy(&repo()).output().unwrap();\n    Command::new(\"sh\").output().unwrap();\n",
+            "    checker_with_the_copy(&repo()).output().unwrap();\n    Command::new(\"sh\").output().unwrap();\n",
         ),
     ] {
         let guarded = added_to(&base, |sources| {
-            source_mut(sources, "launcher_d3.rs").push_str(&part(name, lines, true));
+            source_mut(sources, HOST).push_str(&part(name, lines, true));
         });
         assert_eq!(guarded, Vec::<String>::new(), "{name} with the guard");
         let unguarded = added_to(&base, |sources| {
-            source_mut(sources, "launcher_d3.rs").push_str(&part(name, lines, false));
+            source_mut(sources, HOST).push_str(&part(name, lines, false));
         });
         assert_eq!(
             unguarded,
-            vec![format!("launcher_d3.rs: {name} {UNLOCKED}")],
+            vec![format!("{HOST}: {name} {UNLOCKED}")],
             "{name} without the guard"
         );
     }
@@ -1022,15 +960,15 @@ fn a_hold_taken_out_of_a_test_is_found() {
     let found = added_by(|sources| {
         replace_once(
             sources,
-            "launcher_d3.rs",
-            "run_building(launcher_with_the_copy(&repo()).current_dir(std::env::temp_dir()))",
-            "launcher_with_the_copy(&repo()).current_dir(std::env::temp_dir()).output().unwrap()",
+            HOST,
+            ".env(\"CARGO_TARGET_DIR\", target_dir()),\n    );",
+            ".env(\"CARGO_TARGET_DIR\", target_dir())\n            .output()\n            .unwrap(),\n    );",
         );
     });
     assert_eq!(
         found,
         vec![format!(
-            "launcher_d3.rs: the_launcher_runs_from_any_current_directory {UNLOCKED}"
+            "{HOST}: the_tests_of_the_second_crate_pass {UNLOCKED}"
         )]
     );
 }
@@ -1058,23 +996,15 @@ fn a_function_declared_in_another_way_is_read() {
     // The first fault again, in a function that is `pub(crate)`, `async`, `const` or `unsafe`.
     let base = sources();
     for declaration in ["pub(crate) fn", "async fn", "const fn", "unsafe fn"] {
+        let part = format!(
+            "\n{declaration} fixture_helper(command: &mut Command) -> Output {{\n    command.output().unwrap()\n}}\n"
+        );
         let found = added_to(&base, |sources| {
-            replace_once(
-                sources,
-                "launcher.rs",
-                "fn run_launcher(root: &Path) -> Output {",
-                &format!("{declaration} run_launcher(root: &Path) -> Output {{"),
-            );
-            replace_once(
-                sources,
-                "launcher.rs",
-                "run_building(&mut command)",
-                "command.output().unwrap()",
-            );
+            source_mut(sources, HOST).push_str(&part);
         });
         assert_eq!(
             found,
-            vec![format!("launcher.rs: run_launcher {UNLOCKED}")],
+            vec![format!("{HOST}: fixture_helper {UNLOCKED}")],
             "{declaration}"
         );
     }
@@ -1083,40 +1013,35 @@ fn a_function_declared_in_another_way_is_read() {
 #[test]
 fn a_method_in_an_impl_is_read() {
     let found = added_by(|sources| {
-        source_mut(sources, "launcher_d3.rs").push_str(
-            "\nstruct FixtureStarter;\n\nimpl FixtureStarter {\n    fn run(&self) -> Output {\n        Command::new(repo().join(\"checks/d3\")).env(\"CARGO_TARGET_DIR\", target_dir()).output().unwrap()\n    }\n}\n",
+        source_mut(sources, HOST).push_str(
+            "\nstruct FixtureStarter;\n\nimpl FixtureStarter {\n    fn run(&self) -> Output {\n        Command::new(\"cargo\").env(\"CARGO_TARGET_DIR\", target_dir()).output().unwrap()\n    }\n}\n",
         );
     });
     assert_eq!(
         found,
-        vec![format!("launcher_d3.rs: impl FixtureStarter {{ {UNLOCKED}")]
+        vec![format!("{HOST}: impl FixtureStarter {{ {UNLOCKED}")]
     );
 }
 
 #[test]
-fn a_test_file_that_takes_no_launcher_support_is_found() {
+fn a_test_file_that_takes_no_build_support_is_found() {
     let found = added_by(|sources| {
-        replace_once(
-            sources,
-            "launcher_d4.rs",
-            "mod launcher_support;",
-            "mod something_else;",
-        );
+        replace_once(sources, HOST, "mod build_support;", "mod something_else;");
     });
     assert_eq!(
         found,
-        vec!["launcher_d4.rs is in LOCKED and takes no launcher_support"]
+        vec![format!("{HOST} is in LOCKED and takes no build_support")]
     );
 }
 
 #[test]
 fn a_file_in_locked_that_is_not_a_test_file_is_found() {
     let found = added_by(|sources| {
-        take_out_file(sources, "launcher_d4.rs");
+        take_out_file(sources, HOST);
     });
     assert_eq!(
         found,
-        vec!["launcher_d4.rs is in LOCKED and is not a test file"]
+        vec![format!("{HOST} is in LOCKED and is not a test file")]
     );
 }
 
@@ -1131,14 +1056,14 @@ fn a_file_in_other_that_is_not_a_test_file_is_found() {
 #[test]
 fn a_file_in_both_lists_is_found() {
     // The constants cannot be changed in memory, so this takes `faults_with` and the two lists with
-    // one fixture added to each. The fixture takes `launcher_support`, holds a word of
+    // one fixture added to each. The fixture takes `build_support`, holds a word of
     // `STARTS_CARGO` and starts no command, so the list fault is the only one.
     let mut sources = sources();
     let before = faults(&sources);
     add_file(
         &mut sources,
         "fixture_both.rs",
-        "mod launcher_support;\n\nfn fixture() {\n    let program = \"cargo\";\n}\n",
+        "mod build_support;\n\nfn fixture() {\n    let program = \"cargo\";\n}\n",
     );
     let mut locked = LOCKED.to_vec();
     locked.push("fixture_both.rs");
@@ -1152,17 +1077,17 @@ fn a_file_in_both_lists_is_found() {
     assert_eq!(found, vec!["fixture_both.rs is in both LOCKED and OTHER"]);
 }
 
-const NEW_FILE_FAULT: &str = "starts cargo and is in neither LOCKED nor OTHER: take launcher_support and hold its lock, or list it in OTHER with the reason it needs none";
+const NEW_FILE_FAULT: &str = "starts cargo and is in neither LOCKED nor OTHER: take build_support and hold its lock, or list it in OTHER with the reason it needs none";
 
 #[test]
 fn a_new_test_file_that_starts_cargo_with_no_lock_is_found() {
-    // A file that takes no `launcher_support`, whose helper runs the real launcher in the target
+    // A file that takes no `build_support`, whose helper runs the real `cargo` in the target
     // directory of the workspace.
     let found = added_by(|sources| {
         add_file(
             sources,
             "fixture_without_lock.rs",
-            "mod common;\nuse common::repo;\n\nfn run_launcher() -> std::process::Output {\n    let mut command = Command::new(repo().join(\"checks/d8\"));\n    command.env(\"CARGO_TARGET_DIR\", repo().join(\"target\"));\n    command.output().unwrap()\n}\n",
+            "mod common;\nuse common::repo;\n\nfn run_cargo() -> std::process::Output {\n    let mut command = Command::new(\"cargo\");\n    command.env(\"CARGO_TARGET_DIR\", repo().join(\"target\"));\n    command.output().unwrap()\n}\n",
         );
     });
     assert_eq!(
@@ -1187,19 +1112,15 @@ fn a_new_test_file_that_starts_cargo_in_a_longer_text_is_found() {
 }
 
 #[test]
-fn a_new_test_file_that_starts_cargo_by_its_variable_the_installer_or_the_library_is_found() {
+fn a_new_test_file_that_starts_cargo_by_its_variable_or_the_library_is_found() {
     // Each file holds one word of `STARTS_CARGO` and no other: `"CARGO"` is the variable that cargo
-    // sets to its own path, `"install.sh"` is the installer, which starts `cargo run`, and
-    // `build_cli(` is the function of the library that builds the checker.
+    // sets to its own path, and `build_cli(` is the function of the library that builds the
+    // checker.
     let base = sources();
     for (name, code) in [
         (
             "fixture_cargo_variable.rs",
             "fn build() {\n    Command::new(std::env::var_os(\"CARGO\").unwrap()).arg(\"build\").output().unwrap();\n}\n",
-        ),
-        (
-            "fixture_installer.rs",
-            "fn install() {\n    Command::new(repo().join(\"install.sh\")).output().unwrap();\n}\n",
         ),
         (
             "fixture_library_build.rs",
@@ -1214,7 +1135,7 @@ fn a_new_test_file_that_starts_cargo_by_its_variable_the_installer_or_the_librar
 #[test]
 fn a_new_test_file_that_starts_a_program_of_the_crate_is_found_until_it_is_listed() {
     // The one word of each file is the start of the path of a program of this crate: `d6-install`,
-    // which starts `cargo` through `install.sh`, and `d2` and `pins`, which start nothing. The
+    // which starts `cargo` to run the installer, and `d2` and `pins`, which start nothing. The
     // word stands for every program, so each file is in neither list and is a fault, and with an
     // entry in `OTHER` for it, which the constants cannot be changed to hold, the fault is gone.
     let base = sources();
@@ -1254,7 +1175,7 @@ fn a_test_of_another_crate_that_starts_a_program_of_its_own_is_no_start_of_cargo
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, code).unwrap();
     }
-    // The words of any crate are the seven of `STARTS_CARGO` but `BUILT_PROGRAM`, each one in turn.
+    // The words of any crate are those of `STARTS_CARGO` but `BUILT_PROGRAM`, each one in turn.
     let words = words_of_any_crate();
     for word in STARTS_CARGO {
         assert_eq!(
@@ -1276,7 +1197,7 @@ fn a_test_of_another_crate_that_starts_a_program_of_its_own_is_no_start_of_cargo
 }
 
 /// One file for each word of `STARTS_CARGO`, holding that word and no other word of the list.
-const CARGO_FILES: [(&str, &str); 7] = [
+const CARGO_FILES: [(&str, &str); 4] = [
     (
         "cargo",
         "fn build() {\n    let program = \"cargo build\";\n}\n",
@@ -1288,18 +1209,6 @@ const CARGO_FILES: [(&str, &str); 7] = [
     (
         "build_cli(",
         "fn build() {\n    let built = build_cli(&repo());\n}\n",
-    ),
-    (
-        "checks/d",
-        "fn build() {\n    let launcher = repo().join(\"checks/d8\");\n}\n",
-    ),
-    (
-        "\"install.sh\"",
-        "fn build() {\n    let installer = repo().join(\"install.sh\");\n}\n",
-    ),
-    (
-        "checks/lint",
-        "fn build() {\n    let launcher = repo().join(\"checks/lint\");\n}\n",
     ),
     (
         "CARGO_BIN_EXE_",
@@ -1381,39 +1290,6 @@ fn a_file_in_other_that_loses_its_own_lock_is_found() {
         found,
         vec!["d6_trials.rs is in OTHER for its own lock, and `fn building(` is not in it"]
     );
-}
-
-#[test]
-fn a_statement_of_install_launcher_that_keeps_the_binding_and_takes_no_lock_is_found() {
-    // Each copy changes the statement of the lock so that it takes no lock: the statement without
-    // the call, `let _` for `let _guard`, a read of the poison in place of the call, and a try whose
-    // result is dropped.
-    let base = sources();
-    for (what, old, new) in [
-        (
-            "the lock taken out",
-            "let _guard = ONE_AT_A_TIME",
-            "let _guard = ()",
-        ),
-        (
-            "no guard bound",
-            "let _guard = ONE_AT_A_TIME",
-            "let _ = ONE_AT_A_TIME",
-        ),
-        ("a read of the poison", ".lock()", ".is_poisoned()"),
-        ("a try that drops its result", ".lock()", ".try_lock().ok()"),
-    ] {
-        let found = added_to(&base, |sources| {
-            replace_once(sources, "install_launcher.rs", old, new);
-        });
-        assert_eq!(
-            found,
-            vec![
-                "install_launcher.rs is in OTHER for its own lock, and `_guard = ONE_AT_A_TIME.lock()` is not in it"
-            ],
-            "{what}"
-        );
-    }
 }
 
 /// The fault that a test of `lint.rs` named `name` gives when it lacks the lock of its file.
@@ -1565,10 +1441,10 @@ fn a_file_in_other_that_starts_no_cargo_is_found() {
     let found = added_by(|sources| {
         let code = source_mut(sources, "d7.rs");
         assert!(
-            code.contains("checks/d") && code.contains(BUILT_PROGRAM),
+            code.contains("cargo") && code.contains(BUILT_PROGRAM),
             "d7.rs is in OTHER for these words"
         );
-        *code = code.replace("checks/d", "checks/x");
+        *code = code.replace("cargo", "c4rgo");
         *code = code.replace(BUILT_PROGRAM, "CARGO_BIN_EXE");
     });
     assert_eq!(found, vec!["d7.rs is in OTHER and starts no cargo"]);
@@ -1756,7 +1632,7 @@ const START_PARTS: [(&str, &str); 7] = [
 
 #[test]
 fn each_word_of_starts_command_alone_in_a_part_is_a_start() {
-    // The part is added to `launcher_d4.rs`, which takes `launcher_support`. A word added to
+    // The part is added to `second_crate.rs`, which takes `build_support`. A word added to
     // `STARTS_COMMAND` fails here until it has a part in `START_PARTS`, and a word taken out of the
     // list fails here because its part is no longer a start.
     for word in STARTS_COMMAND {
@@ -1774,7 +1650,7 @@ fn each_word_of_starts_command_alone_in_a_part_is_a_start() {
             );
         }
         let found = added_to(&base, |sources| {
-            source_mut(sources, "launcher_d4.rs").extend([
+            source_mut(sources, HOST).extend([
                 "\nfn fixture_start() {\n    ",
                 code,
                 "\n}\n",
@@ -1782,7 +1658,7 @@ fn each_word_of_starts_command_alone_in_a_part_is_a_start() {
         });
         assert_eq!(
             found,
-            vec![format!("launcher_d4.rs: fixture_start {UNLOCKED}")],
+            vec![format!("{HOST}: fixture_start {UNLOCKED}")],
             "{word}"
         );
     }
@@ -1790,26 +1666,21 @@ fn each_word_of_starts_command_alone_in_a_part_is_a_start() {
 
 #[test]
 fn a_command_started_with_status_or_spawn_is_found() {
-    // The helper of `checks/d3` again, with the start written as `.status()` and as `.spawn()`.
+    // The helper of the first test again, with the start written as `.status()` and as `.spawn()`.
     // The helper holds no other word of `STARTS_COMMAND`, so the word of the form is the one that
     // finds it.
-    assert_run_launcher_of_d3_holds_no_start();
     let base = sources();
     for start in [
         "command.status().unwrap()",
         "command.spawn().unwrap().wait_with_output().unwrap()",
     ] {
+        let part = helper(start);
         let found = added_to(&base, |sources| {
-            replace_once(
-                sources,
-                "launcher_d3.rs",
-                "run_building(&mut command)",
-                start,
-            );
+            source_mut(sources, HOST).push_str(&part);
         });
         assert_eq!(
             found,
-            vec![format!("launcher_d3.rs: run_launcher {UNLOCKED}")],
+            vec![format!("{HOST}: fixture_helper {UNLOCKED}")],
             "{start}"
         );
     }
@@ -2059,20 +1930,20 @@ fn a_function_whose_name_ends_in_building_is_no_guard() {
     };
     for name in ["rebuilding", "through_run_building", "phase2building"] {
         let longer = added_to(&base, |sources| {
-            source_mut(sources, "launcher_d4.rs").push_str(&part(&format!("{name}()"), ""));
+            source_mut(sources, HOST).push_str(&part(&format!("{name}()"), ""));
         });
         assert_eq!(
             longer,
-            vec![format!("launcher_d4.rs: {name} {UNLOCKED}")],
+            vec![format!("{HOST}: {name} {UNLOCKED}")],
             "{name}"
         );
     }
     for guard in [
         "    let _building = building();\n",
-        "    let _building = launcher_support::building();\n",
+        "    let _building = build_support::building();\n",
     ] {
         let guarded = added_to(&base, |sources| {
-            source_mut(sources, "launcher_d4.rs").push_str(&part("guarded()", guard));
+            source_mut(sources, HOST).push_str(&part("guarded()", guard));
         });
         assert_eq!(guarded, Vec::<String>::new(), "{guard}");
     }

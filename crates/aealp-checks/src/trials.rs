@@ -1,4 +1,4 @@
-//! D6 trials: an agent with the skill that `install.sh` wrote, and an agent without it, are each given
+//! D6 trials: an agent with the skill that the installer wrote, and an agent without it, are each given
 //! the three delegation prompts of `trials/prompts/` and asked for the task record of exchange A. The
 //! checker is run on each `task.json` that they write.
 //!
@@ -11,11 +11,12 @@
 //! 3. The configuration directory of the login holds no copy of the skill: `$HOME/.claude/skills/aealp`
 //!    does not exist, not even as a symbolic link. A trial without the skill runs under that directory,
 //!    and a copy there is a skill that it was meant to leave out. Only the existence is read.
-//! 4. The skill: `install.sh` runs with a `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that
-//!    are fresh directories, and every file of `$CLAUDE_CONFIG_DIR/skills/aealp` is read. Each trial
-//!    folder with the skill gets a copy of those files under `.claude/skills/aealp/`, and the sha256 of
-//!    each copy is compared with the sha256 of the file that `install.sh` wrote. A trial folder is
-//!    compared again when its trial has ended, since the agent could write there.
+//! 4. The skill: the installer, started with `cargo run -q -p aealp-install --`, runs with a
+//!    `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that are fresh directories, and every
+//!    file of `$CLAUDE_CONFIG_DIR/skills/aealp` is read. Each trial folder with the skill gets a copy of those
+//!    files under `.claude/skills/aealp/`, and the sha256 of each copy is compared with the sha256 of
+//!    the file that the installer wrote. A trial folder is compared again when its trial has ended,
+//!    since the agent could write there.
 //! 5. The trials: for each prompt, an agent with the skill, and then, after all three, an agent
 //!    without it. Each trial has a fresh folder below the temporary directory, which is its current
 //!    directory and is removed when the trial is done. A trial with the skill and a trial without it
@@ -602,16 +603,16 @@ fn skill_difference(folder: &Path, wrote: &[SkillFile]) -> Option<String> {
         .map(|have| format!("{} is new", show_path(&have.path)))
 }
 
-/// The failure of a trial folder whose skill is not what `install.sh` wrote, with the first
+/// The failure of a trial folder whose skill is not what the installer wrote, with the first
 /// difference that [`skill_difference`] found.
 fn skill_differs(n: usize, difference: &str) -> Stop {
     Stop::Fail(format!(
-        "the skill file in trial folder {n} differs from the file install.sh wrote: {difference}"
+        "the skill file in trial folder {n} differs from the file the installer wrote: {difference}"
     ))
 }
 
-/// Places the skill in the folder `folder` of trial `n` and compares the copy with what `install.sh`
-/// wrote.
+/// Places the skill in the folder `folder` of trial `n` and compares the copy with what the
+/// installer wrote.
 fn prepare_folder(n: usize, folder: &Path, wrote: &[SkillFile]) -> Result<(), Stop> {
     if let Err(e) = place_skill(folder, wrote) {
         return unmeasured(format!("cannot copy the skill to trial folder {n}: {e}"));
@@ -825,7 +826,7 @@ impl Run<'_> {
     }
 
     /// A trial without the skill runs under the configuration directory of the login, which is where
-    /// `install.sh` puts the skill. A copy there is a skill that the trial was meant to leave out, so
+    /// the installer puts the skill. A copy there is a skill that the trial was meant to leave out, so
     /// the contrast is not measured. Only the existence of the directory is read.
     fn personal_skill() -> Result<(), Stop> {
         let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
@@ -873,10 +874,9 @@ impl Run<'_> {
         })
     }
 
-    /// Reads `install.sh`'s skill: the files that it writes under a configuration directory that is
-    /// new.
+    /// Reads the skill of the installer: the files that it writes under a configuration directory
+    /// that is new.
     fn skill(root: &Path) -> Result<Vec<SkillFile>, Stop> {
-        let launcher = root.join("install.sh");
         let scratch = Scratch::new()?;
         let home = scratch.path().join("home");
         let config = scratch.path().join("claude");
@@ -886,8 +886,9 @@ impl Run<'_> {
                 return unmeasured(format!("cannot create {}: {e}", show_path(dir)));
             }
         }
-        let mut command = Command::new(&launcher);
+        let mut command = Command::new("cargo");
         command
+            .args(d6::INSTALLER_ARGS)
             .current_dir(root)
             .env("HOME", &home)
             .env("CLAUDE_CONFIG_DIR", &config)
@@ -902,11 +903,11 @@ impl Run<'_> {
         }
         let output = match command.output() {
             Ok(output) => output,
-            Err(e) => return unmeasured(format!("cannot start {}: {e}", show_path(&launcher))),
+            Err(e) => return unmeasured(format!("cannot start cargo for the installer: {e}")),
         };
         if !output.status.success() {
             return unmeasured(format!(
-                "install.sh did not exit 0 for the skill of the trials: {}",
+                "the installer did not exit 0 for the skill of the trials: {}",
                 output.status.code().map_or_else(
                     || "a signal ended it".to_owned(),
                     |c| format!("it exited {c}")
@@ -917,12 +918,12 @@ impl Run<'_> {
         let mut files = Vec::new();
         if let Err(e) = read_tree(&skill, &skill, &mut files) {
             return unmeasured(format!(
-                "cannot read the skill that install.sh wrote to {}: {e}",
+                "cannot read the skill that the installer wrote to {}: {e}",
                 show_path(&skill)
             ));
         }
         if files.is_empty() {
-            return unmeasured(format!("install.sh wrote no file to {}", show_path(&skill)));
+            return unmeasured(format!("the installer wrote no file to {}", show_path(&skill)));
         }
         Ok(files)
     }
@@ -965,8 +966,8 @@ impl Run<'_> {
         Ok(prompts)
     }
 
-    /// One trial in `folder`. The folder of a trial with the skill is compared with what `install.sh`
-    /// wrote when the agent has ended.
+    /// One trial in `folder`. The folder of a trial with the skill is compared with what the
+    /// installer wrote when the agent has ended.
     fn trial(
         &mut self,
         arm: Arm,
@@ -1750,7 +1751,7 @@ mod tests {
         };
         assert_eq!(
             reason,
-            "the skill file in trial folder 2 differs from the file install.sh wrote: SKILL.md has other bytes"
+            "the skill file in trial folder 2 differs from the file the installer wrote: SKILL.md has other bytes"
         );
     }
 
