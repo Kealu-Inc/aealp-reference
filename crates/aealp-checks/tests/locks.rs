@@ -1650,11 +1650,7 @@ fn each_word_of_starts_command_alone_in_a_part_is_a_start() {
             );
         }
         let found = added_to(&base, |sources| {
-            source_mut(sources, HOST).extend([
-                "\nfn fixture_start() {\n    ",
-                code,
-                "\n}\n",
-            ]);
+            source_mut(sources, HOST).extend(["\nfn fixture_start() {\n    ", code, "\n}\n"]);
         });
         assert_eq!(
             found,
@@ -1932,11 +1928,7 @@ fn a_function_whose_name_ends_in_building_is_no_guard() {
         let longer = added_to(&base, |sources| {
             source_mut(sources, HOST).push_str(&part(&format!("{name}()"), ""));
         });
-        assert_eq!(
-            longer,
-            vec![format!("{HOST}: {name} {UNLOCKED}")],
-            "{name}"
-        );
+        assert_eq!(longer, vec![format!("{HOST}: {name} {UNLOCKED}")], "{name}");
     }
     for guard in [
         "    let _building = building();\n",
