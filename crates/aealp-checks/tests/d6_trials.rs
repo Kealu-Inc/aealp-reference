@@ -2,8 +2,12 @@
 //! do not, 2 when they cannot be measured.
 //!
 //! The stand-in is a shell script that a test writes to a folder of its own and passes with
-//! `--claude`. It answers `auth status` with `{"loggedIn": true}` or `{"loggedIn": false}`, and for
-//! `-p` it looks at its current directory: with `.claude/skills/aealp/SKILL.md` it copies an accepted
+//! `--claude`. It answers `auth status` with `{"loggedIn": true}` or `{"loggedIn": false}`. It
+//! answers the prompt of the probe, the one that holds `skills that you can invoke`, with a JSON
+//! whose `result` is a list of skill names that holds no `aealp`, or with what `STAND_IN_PROBE` says;
+//! `STAND_IN_VANISH` makes it delete its own file when it answers `auth status`, so that the probe
+//! cannot be started. For any other `-p` it looks at its current directory: with
+//! `.claude/skills/aealp/SKILL.md` it copies an accepted
 //! example to `task.json`, without it a refused example, and prints `{"is_error": false, "result":
 //! "done"}`. Each call appends its arguments, its home, its current directory, what its folder held
 //! and the names of its environment variables to a log that the test reads. A variable of the
@@ -145,6 +149,18 @@ state='@STATE@'
 accepted='@ACCEPTED@'
 refused='@REFUSED@'
 names() { env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort; }
+# What a call that is asked a prompt logs after its title.
+describe() {
+    for a in "$@"; do echo "arg: $a"; done
+    echo "cwd: $(pwd)"
+    echo "HOME=$HOME"
+    echo "aealp-check: $(command -v aealp-check || echo none)"
+    echo "path-first: ${PATH%%:*}"
+    echo "path: $PATH"
+    echo "listing:"
+    find . | sort | sed 's/^/  /'
+    names | sed 's/^/env: /'
+}
 if [ "$1" = auth ]; then
     {
         echo "== auth"
@@ -152,6 +168,8 @@ if [ "$1" = auth ]; then
         echo "HOME=$HOME"
         names | sed 's/^/env: /'
     } >>"$log"
+    # The file of this script is gone for the call that follows: the probe cannot be started.
+    if [ -n "${STAND_IN_VANISH:-}" ]; then rm -f "$0"; fi
     case ${STAND_IN_AUTH:-} in
     nojson) echo "not json" ;;
     token) echo '{"loggedIn": true, "note": "sk-ant-in-auth"}' ;;
@@ -163,21 +181,58 @@ if [ "$1" != -p ]; then
     echo "== unexpected $*" >>"$log"
     exit 64
 fi
+# The probe: a session that is asked for its skills. It is no trial, so it has no arm and no number.
+case $2 in
+*'skills that you can invoke'*)
+    {
+        echo "== probe"
+        describe "$@"
+    } >>"$log"
+    answer='update-config\nsimplify\nloop'
+    case ${STAND_IN_PROBE:-} in
+    names) answer='loop\naealp\nsimplify' ;;
+    names-case) answer='I can invoke AEALP.' ;;
+    near-miss) answer='aeal\nealp\nae-alp' ;;
+    none) answer=none ;;
+    token-out) answer=sk-ant-x ;;
+    token-names) answer='aealp sk-ant-x' ;;
+    missing)
+        echo '{"type":"result","is_error":false}'
+        exit 0
+        ;;
+    array)
+        echo '{"type":"result","is_error":false,"result":["aealp"]}'
+        exit 0
+        ;;
+    error)
+        echo '{"is_error": true, "result": "agent-said-this"}'
+        exit 0
+        ;;
+    exit)
+        printf '{"is_error": false, "result": "%s"}\n' "$answer"
+        echo "agent-said-this" >&2
+        exit 1
+        ;;
+    nojson)
+        echo "agent-said-this"
+        exit 0
+        ;;
+    sleep)
+        exec sleep 60
+        ;;
+    esac
+    if [ "${STAND_IN_PROBE:-}" = token-err ]; then echo 'sk-ant-x' >&2; fi
+    printf '{"type":"result","is_error":false,"result":"%s"}\n' "$answer"
+    exit 0
+    ;;
+esac
 if [ -f .claude/skills/aealp/SKILL.md ]; then arm=with; else arm=without; fi
 n=$(cat "$state/$arm" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" >"$state/$arm"
 {
     echo "== trial $arm $n"
-    for a in "$@"; do echo "arg: $a"; done
-    echo "cwd: $(pwd)"
-    echo "HOME=$HOME"
-    echo "aealp-check: $(command -v aealp-check || echo none)"
-    echo "path-first: ${PATH%%:*}"
-    echo "path: $PATH"
-    echo "listing:"
-    find . | sort | sed 's/^/  /'
-    names | sed 's/^/env: /'
+    describe "$@"
 } >>"$log"
 if [ "$arm" = with ]; then fault=${STAND_IN_FAULT_WITH:-}; else fault=${STAND_IN_FAULT_WITHOUT:-}; fi
 if [ "$arm" = with ] && [ -n "${STAND_IN_FAULT_WITH_ONLY:-}" ] && [ "${STAND_IN_FAULT_WITH_ONLY}" != "$n" ]; then fault=; fi
@@ -537,7 +592,12 @@ fn assert_installer_lines(run: &Run) {
     }
 }
 
-const PASS_LINES: [&str; 11] = [
+/// What the probe prints when it names no skill `aealp`.
+const PROBE_LINE: &str =
+    "probe: a session arranged like a trial without the skill names no skill aealp";
+
+const PASS_LINES: [&str; 12] = [
+    PROBE_LINE,
     "skill file sha256: equal in 3 of 3 folders",
     "trial with the skill 1 of 3: accepted",
     "trial with the skill 2 of 3: accepted",
@@ -567,12 +627,14 @@ fn it_passes_when_the_agent_with_the_skill_is_accepted_3_of_3_and_the_one_withou
     );
     assert_eq!(run.verdicts()[4..], PASS_LINES[..]);
     assert_eq!(run.stderr, "");
-    // One call of `auth status`, and six trials, with the skill before without.
+    // One call of `auth status`, the probe, which is no trial and has no number, and six trials, with
+    // the skill before without.
     let titles: Vec<String> = case.stand_in.calls().into_iter().map(|c| c.title).collect();
     assert_eq!(
         titles,
         [
             "auth",
+            "probe",
             "trial with 1",
             "trial with 2",
             "trial with 3",
@@ -597,88 +659,178 @@ fn without_a_login_it_exits_2_and_starts_no_agent() {
     assert_eq!(case.left(), Vec::<String>::new());
 }
 
-const PERSONAL_COPY: &str = "unmeasured: the configuration directory of the login holds a copy of the skill at $HOME/.claude/skills/aealp, so a trial without it cannot be measured";
+/// What the run prints when the probe session names the skill.
+const PROBE_NAMES_THE_SKILL: &str = "unmeasured: a session without the skill folder names the skill aealp, so a trial without it cannot be measured";
 
-/// What the run prints and starts when it stops before any trial: the four installer lines and one
-/// line of its own, and no call of `claude` but `auth status`.
-fn assert_stopped_before_the_trials(case: &Case, run: &Run, last: &str, how: &str) {
+/// What the run prints when the probe session printed JSON that has no string `result`.
+const PROBE_NO_ANSWER: &str = "unmeasured: the probe session without the skill printed no answer";
+
+/// What the run prints when the probe session cannot be started.
+const PROBE_NOT_STARTED: &str =
+    "unmeasured: the probe session without the skill could not be started";
+
+/// What the run prints and starts when the probe stops it: the four installer lines and one line of
+/// its own, no call of `claude` but `auth status` and the probe, which is not called when it could not
+/// be started, nothing of what the session printed, and nothing left in the temporary directory.
+fn assert_stopped_at_the_probe(case: &Case, run: &Run, last: &str, started: bool, how: &str) {
     assert_eq!(run.code, 2, "{how}: {}", run.report());
     assert_installer_lines(run);
     assert_eq!(run.verdicts().len(), 5, "{how}: {}", run.report());
     assert_eq!(run.last(), last, "{how}: {}", run.report());
-    let calls = case.stand_in.calls();
-    assert_eq!(calls.len(), 1, "{how}: {calls:?}");
-    assert_eq!(calls[0].args, ["auth", "status"], "{how}");
+    let titles: Vec<String> = case.stand_in.calls().into_iter().map(|c| c.title).collect();
+    let want: &[&str] = if started {
+        &["auth", "probe"]
+    } else {
+        &["auth"]
+    };
+    assert_eq!(titles, want, "{how}: {}", run.report());
+    assert!(
+        !run.text.contains("agent-said-this") && !run.stderr.contains("agent-said-this"),
+        "{how}: {}",
+        run.report()
+    );
+    assert!(
+        !run.text.lines().any(|line| line == PROBE_LINE),
+        "{how}: {}",
+        run.report()
+    );
     assert_eq!(case.left(), Vec::<String>::new(), "{how}");
 }
 
+/// Plants something at `$HOME/.claude/skills/aealp` of the case, as a person who installed the skill
+/// for themselves has it there: a directory as the installer leaves it, a file, or a link that leads
+/// nowhere.
+fn plant_personal_copy(case: &Case, how: &str) {
+    let copy = case.home.path().join(".claude/skills/aealp");
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    match how {
+        "directory" => {
+            fs::create_dir(&copy).unwrap();
+            fs::write(copy.join("SKILL.md"), "# skill\n").unwrap();
+        }
+        "file" => fs::write(&copy, "skill\n").unwrap(),
+        _ => std::os::unix::fs::symlink(case.home.path().join("nowhere"), &copy).unwrap(),
+    }
+}
+
 #[test]
-fn a_copy_of_the_skill_in_the_configuration_directory_of_the_login_is_unmeasured_and_starts_no_trial(
-) {
-    // A trial without the skill runs under this directory. A directory, as the installer leaves it, a
-    // file, and a link that leads nowhere each are a copy.
+fn a_copy_of_the_skill_at_the_home_of_the_login_does_not_stop_a_run_whose_probe_names_no_skill() {
+    // The program does not look at `$HOME/.claude/skills/aealp`: the probe session, which the stand-in
+    // answers with a list that holds no `aealp`, is what says whether a copy there reaches a trial
+    // without the skill. A directory, a file and a link that leads nowhere are each planted, and the
+    // run goes on to its pass with the probe line. A program that still stops on the path, as the file
+    // check before the probe did, exits 2 with an `unmeasured:` line about a copy of the skill in the
+    // configuration directory, so the exit code, the lines and the count of calls fail. It also
+    // catches a program that stops on any directory below `$HOME/.claude/skills`.
     for how in ["directory", "file", "dangling link"] {
         let case = Case::new();
-        let copy = case.home.path().join(".claude/skills/aealp");
-        fs::create_dir_all(copy.parent().unwrap()).unwrap();
-        match how {
-            "directory" => {
-                fs::create_dir(&copy).unwrap();
-                fs::write(copy.join("SKILL.md"), "# skill\n").unwrap();
-            }
-            "file" => fs::write(&copy, "skill\n").unwrap(),
-            _ => std::os::unix::fs::symlink(case.home.path().join("nowhere"), &copy).unwrap(),
-        }
+        plant_personal_copy(&case, how);
         let run = case.run();
-        assert_stopped_before_the_trials(&case, &run, PERSONAL_COPY, how);
+        assert_eq!(run.code, 0, "{how}: {}", run.report());
+        assert_installer_lines(&run);
+        assert_eq!(
+            run.verdicts().len(),
+            4 + PASS_LINES.len(),
+            "{how}: {}",
+            run.report()
+        );
+        assert_eq!(run.verdicts()[4..], PASS_LINES[..], "{how}");
+        assert_eq!(case.stand_in.calls().len(), 8, "{how}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{how}");
     }
 }
 
 #[test]
-fn a_skill_of_another_name_in_the_configuration_directory_of_the_login_does_not_stop_the_run() {
-    let case = Case::new();
-    for place in [
-        ".claude/skills/other",
-        ".claude/skills/aealp-two",
-        ".claude/skills/aeal",
-        ".claude/aealp",
-    ] {
-        fs::create_dir_all(case.home.path().join(place)).unwrap();
+fn a_probe_that_names_the_skill_is_unmeasured_and_starts_no_trial() {
+    // The copy is planted and the stand-in names the skill, as `claude` would when a skill of the user
+    // reached a session that is arranged like a trial without the skill. A program that skips the
+    // probe, or reads no answer, or never stops on it, goes on to the six trials and passes: it exits
+    // 0, prints the probe line or none, and makes 8 calls, so every assertion of the helper fails. A
+    // program that compares with the letter case of `aealp` fails the second way.
+    for (how, probe) in [("in a list", "names"), ("in a sentence", "names-case")] {
+        let case = Case::new().env("STAND_IN_PROBE", probe);
+        plant_personal_copy(&case, "directory");
+        let run = case.run();
+        assert_stopped_at_the_probe(&case, &run, PROBE_NAMES_THE_SKILL, true, how);
     }
+}
+
+#[test]
+fn an_answer_that_holds_no_aealp_does_not_stop_the_run() {
+    // The control of the test above, with the answers that are the nearest to a name: none, and
+    // three that hold part of it. A program that stops on a shorter text than `aealp`, or on any
+    // answer that is not `none`, exits 2 here.
+    for probe in ["none", "near-miss"] {
+        let case = Case::new().env("STAND_IN_PROBE", probe);
+        let run = case.run();
+        assert_eq!(run.code, 0, "{probe}: {}", run.report());
+        assert_eq!(run.verdicts()[4..], PASS_LINES[..], "{probe}");
+    }
+}
+
+#[test]
+fn a_probe_that_names_the_skill_is_reported_before_a_skill_that_the_installer_does_not_write() {
+    // The probe is the step after the login and before the skill of the installer. A program that runs
+    // it after the skill, or after the prompts and the checker, reports the installer.
+    let case = Case::new()
+        .env("STAND_IN_PROBE", "names")
+        .env("STUB_FAULT_SKILL", "exit-code");
     let run = case.run();
-    assert_eq!(run.code, 0, "{}", run.report());
-    assert!(run.last().starts_with("D6 passes: "), "{}", run.report());
+    assert_stopped_at_the_probe(&case, &run, PROBE_NAMES_THE_SKILL, true, "names");
 }
 
 #[test]
-fn a_place_for_a_copy_of_the_skill_that_cannot_be_read_is_unmeasured_and_starts_no_trial() {
-    struct Restore(PathBuf);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
-        }
+fn a_probe_that_does_not_complete_exits_2_and_says_why() {
+    // The four ways in which a trial does not complete, for the probe. A program that never fails the
+    // probe goes on and passes with the probe line: exit 0 where 2 is expected. One that reads no exit
+    // status, or no `is_error`, or no JSON passes for the way that it does not read.
+    for (fault, reason) in INCOMPLETE {
+        let case = Case::new().env("STAND_IN_PROBE", fault);
+        let case = if fault == "sleep" {
+            case.limit(3)
+        } else {
+            case
+        };
+        let run = case.run();
+        assert_stopped_at_the_probe(
+            &case,
+            &run,
+            &format!("unmeasured: the probe session without the skill did not complete: {reason}"),
+            true,
+            fault,
+        );
     }
-    // A process that may read any directory reads this one too, and nothing is denied.
-    let root = Command::new("id").arg("-u").output().unwrap();
-    if root.stdout == b"0\n" {
-        eprintln!("skipped: the user is root, for whom mode 000 denies nothing");
-        return;
+}
+
+#[test]
+fn a_probe_that_prints_no_string_result_is_unmeasured_and_the_run_does_not_go_on() {
+    // `missing` prints JSON with no `result`, and `array` one whose `result` is a list that holds the
+    // name. A program that takes the absence of an answer for a clean answer goes on and passes, and
+    // one that reads a `result` that is not a string as text stops with the line for a skill that is
+    // named.
+    for fault in ["missing", "array"] {
+        let case = Case::new().env("STAND_IN_PROBE", fault);
+        let run = case.run();
+        assert_stopped_at_the_probe(&case, &run, PROBE_NO_ANSWER, true, fault);
     }
-    let case = Case::new();
-    let skills = case.home.path().join(".claude/skills");
-    fs::create_dir_all(&skills).unwrap();
-    fs::set_permissions(&skills, fs::Permissions::from_mode(0o000)).unwrap();
-    let _restore = Restore(skills.clone());
-    let error = fs::symlink_metadata(skills.join("aealp")).unwrap_err();
+}
+
+#[test]
+fn a_probe_that_cannot_be_started_is_unmeasured_and_no_session_but_the_login_ran() {
+    // The stand-in deletes its own file when it answers `auth status`, so that the program can read
+    // the login and cannot start the probe. A program that goes on when the start fails, or that
+    // prints the line for a probe that did not complete, fails here.
+    let case = Case::new().env("STAND_IN_VANISH", "1");
     let run = case.run();
-    let said = format!(
-        "unmeasured: cannot read $HOME/.claude/skills/aealp, the place of a copy of the skill: {error}"
-    );
-    assert_stopped_before_the_trials(&case, &run, &said, "mode 000");
+    assert_stopped_at_the_probe(&case, &run, PROBE_NOT_STARTED, false, "vanish");
 }
 
 #[test]
-fn a_run_without_a_home_is_unmeasured_and_starts_no_trial() {
+fn a_run_without_a_home_is_not_stopped_for_it() {
+    // The file check before the probe read `HOME` and stopped with an `unmeasured:` line that said
+    // `HOME` was not set, for a `HOME` that is unset and for one that is empty. The probe reads no
+    // `HOME`, so both runs pass. A program that stops for a missing `HOME` again exits 2 with such a
+    // line.
     for how in ["unset", "empty"] {
         let case = Case::new();
         let mut command = case.command();
@@ -688,12 +840,9 @@ fn a_run_without_a_home_is_unmeasured_and_starts_no_trial() {
             command.env("HOME", "");
         }
         let run = Run::of(&command.output().unwrap());
-        assert_stopped_before_the_trials(
-            &case,
-            &run,
-            "unmeasured: HOME is not set, so the configuration directory of the login cannot be searched for a copy of the skill",
-            how,
-        );
+        assert_eq!(run.code, 0, "{how}: {}", run.report());
+        assert_eq!(run.verdicts()[4..], PASS_LINES[..], "{how}");
+        assert_eq!(case.stand_in.calls().len(), 8, "{how}");
     }
 }
 
@@ -761,8 +910,9 @@ fn a_trial_with_the_skill_that_does_not_complete_exits_2_and_says_why() {
             format!("unmeasured: trial with the skill 1 of 3 did not complete: {reason}"),
             "{fault}"
         );
-        // The run stops at the first trial, and never prints what the agent printed.
-        assert_eq!(case.stand_in.calls().len(), 2, "{fault}");
+        // The run stops at the first trial, and never prints what the agent printed. The calls are the
+        // login, the probe and the trial.
+        assert_eq!(case.stand_in.calls().len(), 3, "{fault}");
         assert!(
             !run.text.contains("agent-said-this") && !run.stderr.contains("agent-said-this"),
             "{fault}: {}",
@@ -794,7 +944,7 @@ fn a_trial_without_the_skill_that_does_not_complete_exits_2_and_says_why() {
             "{fault}: {}",
             run.report()
         );
-        assert_eq!(case.stand_in.calls().len(), 5, "{fault}");
+        assert_eq!(case.stand_in.calls().len(), 6, "{fault}");
         assert_eq!(case.left(), Vec::<String>::new(), "{fault}");
     }
 }
@@ -810,8 +960,8 @@ fn a_skill_file_that_differs_from_the_file_install_sh_wrote_exits_1() {
             format!("D6 fails: the skill file in trial folder {n} differs from the file the installer wrote: SKILL.md has other bytes"),
             "{n}"
         );
-        // The trials after it are not run.
-        assert_eq!(case.stand_in.calls().len(), 1 + n, "{n}");
+        // The trials after it are not run: the login, the probe and the trials up to it.
+        assert_eq!(case.stand_in.calls().len(), 2 + n, "{n}");
         assert_eq!(case.left(), Vec::<String>::new(), "{n}");
     }
 }
@@ -1129,7 +1279,7 @@ fn a_file_of_a_trial_folder_that_cannot_be_read_is_unmeasured() {
         run.report()
     );
     assert!(!run.text.contains("D6 passes"), "{}", run.report());
-    assert_eq!(case.stand_in.calls().len(), 2, "{}", run.report());
+    assert_eq!(case.stand_in.calls().len(), 3, "{}", run.report());
     assert_eq!(case.left(), Vec::<String>::new(), "{}", run.report());
 }
 
@@ -1149,6 +1299,59 @@ fn a_token_prefix_in_the_output_of_the_login_is_counted() {
         run.report()
     );
     assert!(!run.text.contains("sk-ant-"), "{}", run.report());
+}
+
+#[test]
+fn a_token_prefix_in_what_the_probe_printed_exits_1_and_the_answer_is_not_printed() {
+    // The probe is a `claude` process of the run, so what it prints is counted like what a trial
+    // prints. `token-out` puts one prefix in its answer, on standard output, and `token-err` puts one
+    // on standard error: the run goes on to its last trial and fails there. `token-names` puts one in
+    // an answer that also names the skill: the run stops at the probe, and still fails with the count.
+    // A program that starts the probe without counting what it printed exits 0 for the first two,
+    // and prints `token prefix count: 0` or none for the third, so each of the three fails.
+    for (probe, stops_at_the_probe) in [
+        ("token-out", false),
+        ("token-err", false),
+        ("token-names", true),
+    ] {
+        let case = Case::new().env("STAND_IN_PROBE", probe);
+        let run = case.run();
+        assert_eq!(run.code, 1, "{probe}: {}", run.report());
+        let lines = run.verdicts();
+        assert_eq!(
+            lines[lines.len() - 2..],
+            [
+                "token prefix count: 1",
+                "D6 fails: the output or the files of the run hold a token prefix"
+            ],
+            "{probe}: {}",
+            run.report()
+        );
+        if stops_at_the_probe {
+            assert_eq!(
+                lines[lines.len() - 3],
+                PROBE_NAMES_THE_SKILL,
+                "{probe}: {}",
+                run.report()
+            );
+            assert_eq!(case.stand_in.calls().len(), 2, "{probe}");
+        } else {
+            assert_eq!(
+                lines[lines.len() - 3],
+                "without the skill: 0 of 3 accepted",
+                "{probe}: {}",
+                run.report()
+            );
+            assert_eq!(case.stand_in.calls().len(), 8, "{probe}");
+        }
+        assert!(
+            !run.text.contains("sk-ant-") && !run.stderr.contains("sk-ant-"),
+            "{probe}: {}",
+            run.report()
+        );
+        assert!(!run.text.contains("D6 passes"), "{probe}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{probe}");
+    }
 }
 
 #[test]
@@ -1207,7 +1410,7 @@ fn the_name_of_a_file_that_an_agent_chose_is_counted_and_not_printed() {
             run.report()
         );
         assert!(!run.text.contains("D6 passes"), "{label}");
-        assert_eq!(case.stand_in.calls().len(), 2, "{label}");
+        assert_eq!(case.stand_in.calls().len(), 3, "{label}");
         assert_eq!(case.left(), Vec::<String>::new(), "{label}");
     }
 }
@@ -1266,6 +1469,31 @@ fn a_line_of_the_installer_steps_that_holds_a_token_prefix_is_counted_and_not_pr
     assert!(case.stand_in.calls().is_empty());
 }
 
+/// The prompt of the probe, word for word.
+const PROBE_PROMPT: &str = "Without using any tool, list the exact names of the skills that you can invoke, one per line. If you have none, write the single word none.";
+
+/// The arguments of a session that is given `prompt`, a trial or the probe: the prompt, the JSON
+/// format, the project settings only, the number of turns and the tools.
+fn session_args(prompt: &str) -> Vec<String> {
+    [
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--setting-sources",
+        "project",
+        "--max-turns",
+        "12",
+        "--allowedTools",
+        "Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*)",
+        "--disallowedTools",
+        "WebFetch,WebSearch",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
 #[test]
 fn the_arguments_of_a_trial_are_the_prompt_the_json_format_the_project_settings_and_the_tools() {
     let case = Case::new();
@@ -1273,6 +1501,16 @@ fn the_arguments_of_a_trial_are_the_prompt_the_json_format_the_project_settings_
     assert_eq!(run.code, 0, "{}", run.report());
     let calls = case.stand_in.calls();
     assert_eq!(calls[0].args, ["auth", "status"]);
+    // The probe has the arguments of a trial, with its own prompt, and in particular the project
+    // settings only. A program that leaves `--setting-sources project` out of the probe, or passes
+    // other tools, prints the arguments that it passed in the message of the failure.
+    assert_eq!(calls[1].title, "probe");
+    assert_eq!(
+        calls[1].args,
+        session_args(PROBE_PROMPT),
+        "{}",
+        calls[1].title
+    );
     let mut files: Vec<PathBuf> = fs::read_dir(repo().join("trials/prompts"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -1283,27 +1521,9 @@ fn the_arguments_of_a_trial_are_the_prompt_the_json_format_the_project_settings_
         .map(|file| fs::read_to_string(file).unwrap())
         .collect();
     assert_eq!(prompts.len(), 3);
-    for (i, call) in calls[1..].iter().enumerate() {
+    for (i, call) in calls[2..].iter().enumerate() {
         let prompt = prompts[i % 3].trim_end();
-        assert_eq!(
-            call.args,
-            [
-                "-p",
-                prompt,
-                "--output-format",
-                "json",
-                "--setting-sources",
-                "project",
-                "--max-turns",
-                "12",
-                "--allowedTools",
-                "Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*)",
-                "--disallowedTools",
-                "WebFetch,WebSearch"
-            ],
-            "{}",
-            call.title
-        );
+        assert_eq!(call.args, session_args(prompt), "{}", call.title);
     }
     for call in &calls {
         for arg in &call.args {
@@ -1340,8 +1560,9 @@ fn a_claude_process_does_not_inherit_the_login_variables_and_keeps_the_rest() {
     }
     let run = case.run();
     assert_eq!(run.code, 0, "{}", run.report());
+    // The login, the probe and the six trials, and every one of them is a `claude` process.
     let calls = case.stand_in.calls();
-    assert_eq!(calls.len(), 7);
+    assert_eq!(calls.len(), 8);
     for call in &calls {
         for name in REMOVED {
             assert!(
@@ -1388,10 +1609,14 @@ fn a_trial_folder_with_the_skill_holds_the_skill_and_one_without_holds_nothing()
         "./.claude/skills/aealp/refs",
         "./.claude/skills/aealp/refs/note.txt",
     ];
-    for call in &calls[1..4] {
+    // The probe, which is the call after the login, has an empty folder too. A program that starts it
+    // in a folder that holds the skill, or any other file, fails on the first of these.
+    assert_eq!(calls[1].title, "probe");
+    assert_eq!(calls[1].listing, ["."], "{}", calls[1].title);
+    for call in &calls[2..5] {
         assert_eq!(call.listing, with_the_skill, "{}", call.title);
     }
-    for call in &calls[4..] {
+    for call in &calls[5..] {
         assert_eq!(call.listing, ["."], "{}", call.title);
     }
 }
@@ -1410,7 +1635,8 @@ fn each_trial_has_a_folder_of_its_own_below_the_temporary_directory_and_it_is_re
     }
     folders.sort();
     folders.dedup();
-    assert_eq!(folders.len(), 6);
+    // The probe and the six trials, each in a folder of its own.
+    assert_eq!(folders.len(), 7);
     assert_eq!(case.left(), Vec::<String>::new());
 }
 
@@ -1435,8 +1661,21 @@ fn a_trial_with_the_skill_and_a_trial_without_it_have_the_checker_first_on_the_s
     let run = case.run();
     assert_eq!(run.code, 0, "{}", run.report());
     let calls = case.stand_in.calls();
-    assert_eq!(calls.len(), 7, "{}", run.report());
-    for call in &calls[1..] {
+    assert_eq!(calls.len(), 8, "{}", run.report());
+    // The probe is the second call and has no checker: its path is the one of a trial with an empty
+    // directory first. A program that gives the probe another path, or the `PATH` of the program,
+    // fails here.
+    let probe = &calls[1];
+    assert_eq!(probe.title, "probe");
+    assert_eq!(probe.aealp_check, "none");
+    assert!(
+        PathBuf::from(&probe.path_first).starts_with(case.tmp.path()),
+        "{}",
+        probe.path_first
+    );
+    assert_eq!(probe.path, format!("{}:/usr/bin:/bin", probe.path_first));
+    assert_ne!(probe.path_first, calls[2].path_first);
+    for call in &calls[2..] {
         let found = PathBuf::from(&call.aealp_check);
         assert_eq!(found.file_name().unwrap(), "aealp-check", "{}", call.title);
         assert_eq!(
@@ -1461,10 +1700,10 @@ fn a_trial_with_the_skill_and_a_trial_without_it_have_the_checker_first_on_the_s
     }
     // The program on the path is the checker: it accepts what an agent with the skill wrote and
     // refuses what one without it wrote.
-    for call in &calls[1..4] {
+    for call in &calls[2..5] {
         assert_eq!(call.check, "accepted", "{}", call.title);
     }
-    for call in &calls[4..] {
+    for call in &calls[5..] {
         assert!(
             call.check.starts_with("refused"),
             "{}: {}",
@@ -1473,8 +1712,8 @@ fn a_trial_with_the_skill_and_a_trial_without_it_have_the_checker_first_on_the_s
         );
     }
     // Both start from the first directory and have the rest of the path of the program.
-    assert_eq!(calls[1].aealp_check, calls[6].aealp_check);
-    assert_eq!(calls[1].path_first, calls[6].path_first);
+    assert_eq!(calls[2].aealp_check, calls[7].aealp_check);
+    assert_eq!(calls[2].path_first, calls[7].path_first);
 }
 
 #[test]
@@ -1498,9 +1737,12 @@ fn the_path_of_the_program_does_not_reach_a_trial() {
     let run = case.run();
     assert_eq!(run.code, 0, "{}", run.report());
     let calls = case.stand_in.calls();
-    assert_eq!(calls.len(), 7, "{}", run.report());
+    assert_eq!(calls.len(), 8, "{}", run.report());
     let stray = stray.path().to_str().unwrap();
-    for call in &calls[1..] {
+    // The probe too has nothing of the path of the program, and no checker.
+    assert!(!calls[1].path.contains(stray), "{}", calls[1].path);
+    assert_eq!(calls[1].aealp_check, "none");
+    for call in &calls[2..] {
         assert!(!call.path.contains(stray), "{}: {}", call.title, call.path);
         assert!(
             call.aealp_check
@@ -1512,7 +1754,7 @@ fn the_path_of_the_program_does_not_reach_a_trial() {
         assert_eq!(call.path, format!("{}:/usr/bin:/bin", call.path_first));
     }
     // The paths of the six trials are one and the same.
-    assert!(calls[2..].iter().all(|call| call.path == calls[1].path));
+    assert!(calls[3..].iter().all(|call| call.path == calls[2].path));
 }
 
 #[test]
@@ -1531,7 +1773,7 @@ fn claude_given_as_a_name_is_started_from_the_path_of_the_program_and_not_from_t
     let run = case.run();
     assert_eq!(run.code, 0, "{}", run.report());
     let calls = case.stand_in.calls();
-    assert_eq!(calls.len(), 7, "{}", run.report());
+    assert_eq!(calls.len(), 8, "{}", run.report());
     for call in &calls[1..] {
         assert!(!call.path.contains(&dir), "{}: {}", call.title, call.path);
     }
@@ -1585,7 +1827,7 @@ fn prompts_that_are_not_three_files_are_unmeasured_and_no_trial_is_started() {
         run.last(),
         "unmeasured: trials/prompts holds 2 files, not 3"
     );
-    assert_eq!(case.stand_in.calls().len(), 1);
+    assert_eq!(case.stand_in.calls().len(), 2);
 
     let case = Case::new();
     fs::remove_dir_all(case.root.path().join("trials")).unwrap();
@@ -1613,7 +1855,7 @@ fn prompts_that_are_not_three_files_are_unmeasured_and_no_trial_is_started() {
         "{}",
         run.last()
     );
-    assert_eq!(case.stand_in.calls().len(), 1);
+    assert_eq!(case.stand_in.calls().len(), 2);
 }
 
 #[test]
@@ -1641,9 +1883,11 @@ fn a_skill_that_the_installer_does_not_write_is_unmeasured_and_no_trial_is_start
         let run = case.run();
         assert_eq!(run.code, 2, "{fault}: {}", run.report());
         assert!(run.last().starts_with(&reason), "{fault}: {}", run.last());
-        // The installer steps passed, and the login was read, and nothing else was started.
+        // The installer steps passed, the login was read, the probe ran and printed its line before
+        // the skill was read, and nothing else was started.
         assert_installer_lines(&run);
-        assert_eq!(case.stand_in.calls().len(), 1, "{fault}");
+        assert_eq!(run.verdicts()[4], PROBE_LINE, "{fault}: {}", run.report());
+        assert_eq!(case.stand_in.calls().len(), 2, "{fault}");
         assert_eq!(case.left(), Vec::<String>::new(), "{fault}");
     }
     let case = Case::new().env("STUB_FAULT_SKILL", "link");
@@ -1667,7 +1911,7 @@ fn a_skill_that_cannot_be_read_is_reported_before_prompts_that_cannot_be_read() 
         run.last(),
         "unmeasured: the installer did not exit 0 for the skill of the trials: it exited 3"
     );
-    assert_eq!(case.stand_in.calls().len(), 1);
+    assert_eq!(case.stand_in.calls().len(), 2);
 }
 
 #[test]
@@ -1684,7 +1928,7 @@ fn a_checker_that_cannot_be_copied_is_unmeasured_and_no_trial_is_started() {
         "{}",
         run.last()
     );
-    assert_eq!(case.stand_in.calls().len(), 1);
+    assert_eq!(case.stand_in.calls().len(), 2);
     assert_eq!(case.left(), Vec::<String>::new());
 }
 
@@ -1716,7 +1960,7 @@ fn a_prompt_that_cannot_be_read_as_text_is_unmeasured() {
         "{}",
         run.last()
     );
-    assert_eq!(case.stand_in.calls().len(), 1);
+    assert_eq!(case.stand_in.calls().len(), 2);
 }
 
 #[test]
@@ -1887,9 +2131,9 @@ fn a_checker_that_gives_no_judgement_is_unmeasured_in_either_arm_and_the_run_nev
             "{label}: {}",
             run.report()
         );
-        // The run stops at that trial: the stand-in claude was asked once for the login, and then
-        // for the trials up to it.
-        let calls = if arm == "with" { 2 } else { 5 };
+        // The run stops at that trial: the stand-in claude was asked once for the login, once for the
+        // probe, and then for the trials up to it.
+        let calls = if arm == "with" { 3 } else { 6 };
         assert_eq!(case.stand_in.calls().len(), calls, "{label}");
         assert_eq!(case.left(), Vec::<String>::new(), "{label}");
     }
@@ -1900,9 +2144,9 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
     let _building = building();
     let stand_in = StandIn::new(true);
     let tmp = tempfile::tempdir().unwrap();
-    // A `HOME` of its own, as `Case::command` gives one: the `HOME` of the machine can hold the copy
-    // of the skill that the installer wrote, and the program stops on it. The toolchain stays where the
-    // machine has it, because the real checker is built here.
+    // A `HOME` of its own, as `Case::command` gives one, so that the test reads and writes nothing in
+    // the `HOME` of the machine. The toolchain stays where the machine has it, because the real
+    // checker is built here.
     let home = tempfile::tempdir().unwrap();
     let credentials = plant_credentials(home.path());
     // A `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` of the environment of the program, each holding one
@@ -1930,10 +2174,10 @@ fn on_this_repository_it_passes_with_the_real_installer_the_real_prompts_and_a_b
     assert_installer_lines(&run);
     assert_eq!(run.verdicts()[4..], PASS_LINES[..]);
     let calls = stand_in.calls();
-    assert_eq!(calls.len(), 7);
+    assert_eq!(calls.len(), 8);
     // The agent with the skill ran the checker that the program built on what it wrote, and its
     // folder held the one file of the skill of this repository.
-    for call in &calls[1..4] {
+    for call in &calls[2..5] {
         assert_eq!(call.check, "accepted", "{}", call.title);
         assert_eq!(
             call.listing,
@@ -2000,8 +2244,8 @@ fn a_pipe_that_is_still_open_after_its_process_ended_leaves_the_count_unmeasured
         "{}",
         run.report()
     );
-    // Every trial was still made, and the temporary directory is empty.
-    assert_eq!(case.stand_in.calls().len(), 7, "{}", run.report());
+    // The probe and every trial were still made, and the temporary directory is empty.
+    assert_eq!(case.stand_in.calls().len(), 8, "{}", run.report());
     assert_eq!(case.left(), Vec::<String>::new());
 }
 

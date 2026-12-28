@@ -34,13 +34,13 @@ Any other argument, and an option without its value, gives an `unmeasured:` line
 
 - `cargo`, which builds the checker and runs the installer.
 - The program `claude` on your `PATH`, or the path that you give with `--claude`, and a login that `claude` has stored. `claude auth status` must say that you are logged in.
-- A `HOME` that is set and not empty, with no copy of the skill at `$HOME/.claude/skills/aealp`. [What it does](#what-it-does) says why, in step 3.
+- A `claude` whose session, arranged like a trial without the skill, does not name the skill `aealp` as one that it can invoke. A skill that you installed for yourself can be named there. [What it does](#what-it-does) says why, in step 3.
 
 ### What a run costs
 
-A run starts six agent sessions, three with the skill and three without it, and it runs `claude auth status` once. The sessions run on the login that `claude` has stored, and they count against the usage limit of the plan of that login. The model is the default of the login, because the program passes no `--model`.
+A run starts seven agent sessions, one probe, three trials with the skill and three without it, and it runs `claude auth status` once. The sessions run on the login that `claude` has stored, and they count against the usage limit of the plan of that login. The model is the default of the login, because the program passes no `--model`.
 
-The time limit applies to each trial. A run can take six times the limit, which is 30 minutes with the default of 300 seconds, besides the builds. `claude auth status` and each run of the checker may take 60 seconds.
+The time limit applies to the probe and to each trial. A run can take seven times the limit, which is 35 minutes with the default of 300 seconds, besides the builds. `claude auth status` and each run of the checker may take 60 seconds.
 
 ## What it does
 
@@ -54,12 +54,26 @@ The program prints a line with the current time (UTC, RFC 3339), and then the li
 
    Each ends the run with exit 2. The JSON holds an e-mail address and organisation ids. The program neither prints nor stores it.
 
-3. The configuration directory of the login. The path `$HOME/.claude/skills/aealp` must not exist. A trial without the skill runs under `$HOME/.claude`, the default configuration directory, and a copy of the skill there could reach an agent that is meant to work without it. The program does not measure whether such a copy would reach the agent, so it stops with `unmeasured` while one exists.
-   - `unmeasured: the configuration directory of the login holds a copy of the skill at $HOME/.claude/skills/aealp, so a trial without it cannot be measured` when the path exists, as a directory, a file or a symbolic link, one that leads nowhere included.
-   - `unmeasured: cannot read $HOME/.claude/skills/aealp, the place of a copy of the skill: <error>` when the path cannot be looked at.
-   - `unmeasured: HOME is not set, so the configuration directory of the login cannot be searched for a copy of the skill` when `HOME` is not set or is empty.
+3. The probe. A trial without the skill is meant to run in a session that has no skill of the user, and the program relies on `--setting-sources project` for that. The program starts one `claude` session that is arranged like a trial without the skill, and asks it for the names of the skills that it can invoke. The prompt is `Without using any tool, list the exact names of the skills that you can invoke, one per line. If you have none, write the single word none.`
+   - The session has the command of [A trial](#a-trial) with this prompt, and the time limit of a trial.
+   - Its `PATH` is that of a trial, except that the first directory is empty, because the probe needs no checker.
+   - Its current directory is a fresh empty folder below the temporary directory of the system. The program creates it with mode 700 and removes it when the probe is done.
+   - The answer is the string member `result` of the JSON that the session prints.
 
-   Each ends the run with exit 2, and no trial starts. The program reads only whether the path exists. It opens no file of the configuration directory, and it does not touch the credential file. If you installed the skill for yourself, move that copy away before you run D6.
+   The probe is not a trial. It has no verdict, and it is in no count of trials. The run ends with exit 2, and no trial starts, in these cases:
+
+   - `unmeasured: the probe session without the skill could not be started` when the session cannot be started.
+   - `unmeasured: the probe session without the skill did not complete: <how>` when the session exited with a status other than 0, ran past the time limit, printed no JSON object with a boolean `is_error`, or has `is_error` true. `<how>` is `exit status other than 0`, `no exit status`, `time limit`, `no JSON` or `agent error`, as for a trial.
+   - `unmeasured: the probe session without the skill printed no answer` when the JSON has no member `result` that is a string.
+   - `unmeasured: a session without the skill folder names the skill aealp, so a trial without it cannot be measured` when the answer holds `aealp`, in any letter case.
+
+   When the answer holds no `aealp`, the program prints this line and goes on:
+
+   ```
+   probe: a session arranged like a trial without the skill names no skill aealp
+   ```
+
+   The probe measures what one session says about its skills. It does not read the configuration directory of the login, and it does not touch the credential file. [What it does not check](#what-it-does-not-check) says what that leaves open.
 
 4. The skill. The program runs the installer, `cargo run -q -p aealp-install --`, with a `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that are fresh, empty directories, and it reads every file of `$CLAUDE_CONFIG_DIR/skills/aealp`. These are the files that the installer wrote, and the next steps copy them.
 
@@ -87,7 +101,7 @@ A trial starts this command in its folder, with its standard input closed:
 claude -p <prompt> --output-format json --setting-sources project --max-turns 12 --allowedTools Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*) --disallowedTools WebFetch,WebSearch
 ```
 
-`<prompt>` is the text of the prompt file. The rules `Write(/**)`, `Read(/**)` and `Edit(/**)` allow those tools for paths below the project root, which is the folder of the trial. `Bash(aealp-check:*)` allows the checker as a command. Web access is denied. The program passes no `--dangerously-skip-permissions` and no permission mode. It relies on `--setting-sources project` to keep the user level of the configuration directory of the login out of a trial.
+`<prompt>` is the text of the prompt file. The rules `Write(/**)`, `Read(/**)` and `Edit(/**)` allow those tools for paths below the project root, which is the folder of the trial. `Bash(aealp-check:*)` allows the checker as a command. Web access is denied. The program passes no `--dangerously-skip-permissions` and no permission mode. It relies on `--setting-sources project` to keep the user level of the configuration directory of the login out of a trial. Step 3 asks one session whether that holds for the skill.
 
 A trial with the skill and a trial without it have the same `PATH`. A directory comes first, and it holds the copy of the checker as `aealp-check`. `/usr/bin` and `/bin` follow. The `PATH` of the program is not used, so that a trial does not depend on who runs the check. The program starts `claude` as the file that its own `PATH` names, by the path of that file, because the `PATH` of a trial does not hold the directory of `claude`. The two kinds of trial differ in the skill folder and in nothing else.
 
@@ -151,7 +165,7 @@ D6 passes: installer steps 4 of 4, skill file sha256 equal in 3 of 3 folders, wi
 
 ### Unmeasured
 
-- The login, the configuration directory and the arguments. The lines are under [What it does](#what-it-does) and [Options](#options).
+- The login, the probe and the arguments. The lines are under [What it does](#what-it-does) and [Options](#options).
 - A trial that did not complete, and a checker that gave no verdict, with the lines that [A trial](#a-trial) and [The verdict on a task](#the-verdict-on-a-task) give.
 - `unmeasured: the run without the skill was accepted 3 of 3, so it does not measure the skill`. The checker accepted all three tasks without the skill, so there is no refusal to compare with.
 - `unmeasured: the run without the skill had no task that the checker refused, so it does not measure the skill`. Each trial without the skill was accepted or left no task. The line says that the trials without the skill gave no refusal to compare with. It does not say that the program failed.
@@ -173,7 +187,7 @@ No prompt names a field or an item of the records, and no prompt mentions the ch
 
 ## Custody of the login
 
-The agent runs on the login that `claude` has stored, under the default configuration directory. Every `claude` process of the run, `claude auth status` and the trials alike, has the environment of the program with these variables removed:
+The agent runs on the login that `claude` has stored, under the default configuration directory. Every `claude` process of the run, `claude auth status`, the probe and the trials alike, has the environment of the program with these variables removed:
 
 - `CLAUDE_CONFIG_DIR`, `AWS_BEARER_TOKEN_BEDROCK` and `CLAUDE_EFFORT`.
 - Every variable whose name begins `ANTHROPIC_`, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_BASE_URL` and `ANTHROPIC_MODEL`.
@@ -181,13 +195,13 @@ The agent runs on the login that `claude` has stored, under the default configur
 
 `HOME` is yours, as is every other variable that is not removed, except that the program sets `PATH` for a trial. The program does not read or copy the credential file or the keychain item of the login. It puts no token in an environment, an argument or a file, and it does not run `claude setup-token`.
 
-A trial without the skill runs under `$HOME/.claude`, because `CLAUDE_CONFIG_DIR` is removed from its environment. The installer puts the skill in `$HOME/.claude/skills/aealp` when `CLAUDE_CONFIG_DIR` is not set. Step 3 of [What it does](#what-it-does) looks at that path for this reason.
+A trial without the skill runs under `$HOME/.claude`, because `CLAUDE_CONFIG_DIR` is removed from its environment. The installer puts the skill in `$HOME/.claude/skills/aealp` when `CLAUDE_CONFIG_DIR` is not set, and a skill there could reach a trial that is meant to work without it. The program does not read that directory. Step 3 of [What it does](#what-it-does) asks one session, arranged like a trial without the skill, which skills it can invoke, and the run is unmeasured when the answer names `aealp`.
 
 ### The token prefix count
 
 The program counts the occurrences of `sk-ant-` in these places:
 
-- What every `claude` process of the run wrote to its standard output and its standard error.
+- What every `claude` process of the run wrote to its standard output and its standard error. That holds the probe, whose answer is counted and not printed.
 - What the checker wrote to its standard output and its standard error for the task of each trial.
 - Every regular file below the folder of each trial, once its agent has ended. That holds `task.json` and any other file that the agent wrote. A symbolic link below the folder is not followed. A file that cannot be read gives `unmeasured: cannot read the files of the folder of trial <with|without> the skill <n> of 3: <error>` and exit 2.
 
@@ -202,7 +216,7 @@ Every line of the report goes through one step. A line that holds `sk-ant-` is n
 - That the result says more than it does. The run is six sessions of an agent that does not repeat itself. Six sessions give 3 of 3 accepted with the skill and at most 2 of 3 accepted without it, with at least one task refused. That is not a statistical claim, and another run of the same repository can read otherwise.
 - That a task is sensible. A task is accepted when the checker accepts it, so it has the items that the schema of exchange A requires. Nothing checks that its text states what the prompt says, or that its identifiers are the ones that the prompt gave.
 - That an agent used the skill, or that an agent without it lacked the skill. The check reads the verdict of the checker on the file. A task can be refused for a reason that has nothing to do with the skill.
-- That no copy of the skill reaches an agent without it by another way. The folder of a trial without the skill holds none, and the program stops when `$HOME/.claude/skills/aealp` exists. It reads nothing else of the configuration directory of the login, so a skill under another name there, or one that another place holds, is not looked for. Whether `--setting-sources project` keeps a skill of the user out of a session is not measured.
+- That no copy of the skill reaches an agent without it by another way. The folder of a trial without the skill holds none. The probe in step 3 measures what one session says about its skills: the run is unmeasured when that session, arranged like a trial without the skill, names `aealp`. The probe does not read the configuration directory of the login, so it does not look for a skill under another name or for one that another place holds. The answer of a model can leave out a skill that it has, and one session is not each of the six trials. The probe therefore lowers the chance of a contrast that is not measured, and does not remove it. A run without the skill in which the checker refused no task is still unmeasured, as [Unmeasured](#unmeasured) says, whatever the probe answered.
 - That every process ends. The time limit ends the process that the program started, and not the processes that this process started. A signal that is sent to the program alone, such as `kill -TERM`, ends the program with its trial folders still below the temporary directory and its `claude` process still running.
 - That the tools that the program allows are the ones that the agent wants. An agent that asks for another tool is refused it, which can leave no `task.json`.
 - That the environment of a `claude` process holds only what it needs. The program removes the variables that [Custody of the login](#custody-of-the-login) lists and passes every other variable of its caller on, except `PATH`. A variable such as `GH_TOKEN` reaches the agent and the programs that it starts. The one `Bash` rule is for `aealp-check`, and the program does not measure which other commands `claude` runs without a rule. It does not measure which files the agent reads, either: the working directory of the session bounds them, and `claude` applies that bound. Start D6 from a shell that holds no credential that the trials do not need.

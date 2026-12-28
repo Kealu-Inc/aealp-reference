@@ -103,7 +103,7 @@ cargo run -q -p aealp-checks --bin d7
 
 `d7` runs `d3`, `d4`, `d5` and `d6` of the repository, one after the other, and passes when all four exit 0. It is the one command that shows the repository at work: the checker over its cases, the second checker over the same cases, and the skill with and without an agent. It starts each of the four as `cargo run -q -p aealp-checks --bin d<n>` and reads its exit status and what it prints on standard output, so it measures what a person gets who runs them by hand. Each check has the repository root as its current directory and a closed standard input.
 
-D6 starts six agent sessions with the `claude` command, so `d7` needs the login that [trials.md](trials.md) describes, and a run takes minutes, not seconds. `d2` is not part of it, and neither are the tests of `cargo test`.
+D6 starts seven agent sessions with the `claude` command, so `d7` needs the login that [trials.md](trials.md) describes, and a run takes minutes, not seconds. `d2` is not part of it, and neither are the tests of `cargo test`.
 
 The program prints the time of the run (UTC, RFC 3339), and then, for each check, every line the check printed with the name of the check in front of it, and the exit status of the check, or `<name> no status` when the check ended without one:
 
