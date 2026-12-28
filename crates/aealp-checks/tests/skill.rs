@@ -21,21 +21,20 @@ use serde_json::{json, Value};
 mod common;
 use common::{read_json, repo};
 
-// This file takes a lock (`launcher_support`) and the copy of the checker from the module and uses
+// This file takes a lock (`build_support`) and the copy of the checker from the module and uses
 // both: the tests start the checker as the copy that `first_program` makes. The first call of
 // `first_program`, the test of the copy and the test of the module each hold the lock while they
 // build the checker. Cargo orders two builds of one target directory itself; what the lock adds is
 // the time after a build: the first call of `first_program` holds it while it copies the built
 // file, and the test of the module holds it while it moves the built file aside and back, so that
 // no build runs in those times. The lock belongs to this test file alone. This file uses `building`
-// and `first_program` of the module, and not `target_dir` or `run_building`, which the launcher
-// tests use.
+// and `first_program` of the module, and not `target_dir`, which the tests of the second crate use.
 #[allow(
     dead_code,
-    reason = "this file uses `building` and `first_program` of the module and not `target_dir` or `run_building`, which the launcher tests use"
+    reason = "this file uses `building` and `first_program` of the module and not `target_dir`, which the tests of the second crate use"
 )]
-mod launcher_support;
-use launcher_support::{building, first_program};
+mod build_support;
+use build_support::{building, first_program};
 
 fn skill() -> String {
     fs::read_to_string(repo().join("skill/aealp/SKILL.md")).unwrap()

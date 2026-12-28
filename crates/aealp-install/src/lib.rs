@@ -2,11 +2,12 @@
 //! it into the two directories that agents read skills from, and with `--uninstall` removes what
 //! it copied, and nothing else.
 //!
-//! The source is `skill/aealp/` below the current directory, which `install.sh` makes the
-//! repository root. The targets are `<config>/skills/aealp`, where `<config>` is
-//! `$CLAUDE_CONFIG_DIR` when that is set and not empty and `$HOME/.claude` otherwise, and
-//! `$HOME/.cursor/skills/aealp`. The paths that a run installed or found unchanged are recorded in
-//! `${XDG_DATA_HOME:-$HOME/.local/share}/aealp/installed`, one absolute path to a line.
+//! The source is `skill/aealp/` below the current directory, which is the repository root when the
+//! installer is started from there with `cargo run -q -p aealp-install --`. The targets are
+//! `<config>/skills/aealp`, where `<config>` is `$CLAUDE_CONFIG_DIR` when that is set and not empty
+//! and `$HOME/.claude` otherwise, and `$HOME/.cursor/skills/aealp`. The paths that a run installed
+//! or found unchanged are recorded in `${XDG_DATA_HOME:-$HOME/.local/share}/aealp/installed`, one
+//! absolute path to a line.
 //!
 //! An install prints one line for each target, `printf '%-9s %s\n'` of a word and the path: the word
 //! is `installed` for a target that was absent, `updated` for one that held something other than
@@ -48,7 +49,7 @@ const USAGE: &str = "\
 Installs the AEALP agent skill from skill/aealp/ of this repository into the
 directories Claude Code and Cursor read.
 
-  install.sh [--uninstall] [-h | --help]
+  aealp-install [--uninstall] [-h | --help]
 
   --uninstall  remove the skill paths an earlier run recorded, and nothing else
   -h, --help   print this text and exit

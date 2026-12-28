@@ -1,7 +1,6 @@
 //! The program `d2` as a command: the date line that each check prints first, and the arguments
 //! that `crates/aealp-checks/src/bin/d2.rs` reads (`--root <dir>`), with what it prints when it
-//! cannot start a measurement. The launcher `checks/d2` passes its arguments on, so what it takes
-//! is what this program takes.
+//! cannot start a measurement.
 
 #![expect(
     clippy::unwrap_used,

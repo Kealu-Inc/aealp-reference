@@ -48,7 +48,7 @@
 //! builds nothing when the second crate is not Rust and `--second-bin` is not given. The
 //! cases are those of D3 and D4, read with their measurement ([`crate::d3::measure_exchanges`] and
 //! [`crate::d4::measure_reports`]): tasks and handoffs, and reports. They are also the cases of the
-//! acknowledgement, which no other launcher reads ([`crate::d3::measure_acknowledgements`]).
+//! acknowledgement, which no other check reads ([`crate::d3::measure_acknowledgements`]).
 //! Both programs are started on each case. The expectation of the case is the oracle, and the
 //! first program is not: a case fails when the second program prints or exits otherwise than the
 //! case expects, and when the two programs do not do the same, and its line says what each

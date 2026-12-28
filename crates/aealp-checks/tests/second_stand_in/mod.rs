@@ -1,8 +1,8 @@
-//! The stand-in for the second program that the tests of D5 (`d5.rs` and `launcher_d5.rs`) share. It
-//! is a small Rust package of its own: its binary starts the executable that the variable
-//! `AEALP_FIRST_BIN` names with its own arguments and passes the output and the exit code through,
-//! so it gives the verdicts of the first program, and it refers to no source of the first crate. A
-//! test file takes it with `mod second_stand_in;`.
+//! The stand-in for the second program that the tests of D5 (`d5.rs`) use. It is a small Rust
+//! package of its own: its binary starts the executable that the variable `AEALP_FIRST_BIN` names
+//! with its own arguments and passes the output and the exit code through, so it gives the verdicts
+//! of the first program, and it refers to no source of the first crate. A test file takes it with
+//! `mod second_stand_in;`.
 #![expect(
     clippy::unwrap_used,
     reason = "a helper shared by the test files reports a failure by panicking"

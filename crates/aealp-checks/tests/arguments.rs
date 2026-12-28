@@ -3,7 +3,6 @@
 //! and `d6-install` take the value of `--root` as a path, which on unix need not be UTF-8, so for
 //! them a path of that kind is a root that cannot be read; the other six read every argument as
 //! text.
-//! The launchers pass their arguments on, so what a program takes is what its launcher takes.
 //!
 //! `d6` takes arguments too and is not started here: `LEFT_OUT` says why. A test compares the programs
 //! of `PROGRAMS` and of `LEFT_OUT` with the `[[bin]]` tables of `crates/aealp-checks/Cargo.toml`, so
@@ -258,7 +257,7 @@ fn a_value_that_is_not_utf_8_is_unmeasured_for_each_program() {
                 // The value of `--root` is a path, and a path of that kind is a root that cannot
                 // be read. `d5` first cannot read the two manifests of the crates, which it seeks
                 // under the root and prints without it, and then the two directories of the root;
-                // `d6-install` cannot read the file of the installer in the root. Where the root is
+                // `d6-install` cannot read the source of the skill in the root. Where the root is
                 // printed, it shows U+FFFD for the byte that is not UTF-8.
                 let expected: &[Expected] = match name {
                     "d5" => &[
@@ -272,7 +271,7 @@ fn a_value_that_is_not_utf_8_is_unmeasured_for_each_program() {
                         ),
                     ],
                     "d6-install" => &[Expected::Start(
-                        "unmeasured: cannot read \u{FFFD}/install.sh: ",
+                        "unmeasured: cannot read \u{FFFD}/skill/aealp: ",
                     )],
                     other => panic!("{other} has no line for a root that is not UTF-8"),
                 };

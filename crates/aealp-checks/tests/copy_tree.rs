@@ -1,6 +1,6 @@
-//! The scratch copies that the tests of the launchers and of the checks build with `copy_tree`
-//! leave out the directories named `target`: the second crate of D5 is built where it stands, and
-//! its build output must not be copied with its sources.
+//! The scratch copies that the tests of the checks build with `copy_tree` leave out the directories
+//! named `target`: the second crate of D5 is built where it stands, and its build output must not
+//! be copied with its sources.
 
 #![expect(
     clippy::unwrap_used,

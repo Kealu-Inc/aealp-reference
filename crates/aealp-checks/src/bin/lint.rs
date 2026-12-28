@@ -1,14 +1,15 @@
-//! The lint gate: runs the formatting check, clippy, the dependency audit and shellcheck, and passes
-//! when all seven steps pass.
+//! The lint gate: runs the formatting check, clippy and the dependency audit, and passes when all
+//! six steps pass.
 //!
 //! Exit 0: passes. Exit 1: fails: a step exited with a code that is not 0. Exit 2: unmeasured: a
 //! step cannot be started, is ended by a signal, does not end within its bound or has output that
-//! cannot be read, a file that shellcheck is to read cannot be read, or an argument is bad.
+//! cannot be read, or an argument is bad.
 //!
-//! The repository root is the current directory, or the directory given with `--root`. A step of
-//! cargo may take 1200 seconds and shellcheck 120, or the whole number of seconds in the variable
-//! `AEALP_LINT_BOUND_SECONDS` for both. The launcher `checks/lint` starts this program from the
-//! repository root.
+//! The repository root is the current directory, or the directory given with `--root`. A step may
+//! take 1200 seconds, or the whole number of seconds in the variable `AEALP_LINT_BOUND_SECONDS`.
+//! Start it from the repository root with `cargo run -q -p aealp-checks --bin lint`. The program
+//! cannot report a failed build of itself: a run that exits with a code that is not 0 or 1 is read
+//! as exit 2.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

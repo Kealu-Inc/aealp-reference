@@ -1,8 +1,8 @@
 //! The tests of the second crate of D5, which is outside the workspace: `cargo test --workspace`
 //! does not run them, so this test starts `cargo test` for the manifest of the second crate and
 //! reads what it printed. The second crate has a `Cargo.lock` of its own, and builds into the
-//! target directory that the launcher tests use. A test compares that file with the `Cargo.lock`
-//! of the workspace. Two tests of this binary hold a lock (`launcher_support`) while they build:
+//! target directory that the workspace uses. A test compares that file with the `Cargo.lock`
+//! of the workspace. Two tests of this binary hold a lock (`build_support`) while they build:
 //! the test that runs `cargo test` for the second crate, and the test of the module, which builds
 //! the checker. The lock orders those two tests, and it belongs to this test file alone.
 
@@ -10,10 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::process::Command;
 
+mod build_support;
 mod common;
-mod launcher_support;
+use build_support::{run_building, target_dir};
 use common::repo;
-use launcher_support::{run_building, target_dir};
 
 /// The tests of the second crate: 146 in its binary and 26, 5 and 9 in `tests/command_line.rs`,
 /// `tests/corpus.rs` and `tests/records.rs`. A smaller number of tests that passed means a test or a

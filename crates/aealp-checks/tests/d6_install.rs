@@ -1,9 +1,10 @@
 //! D6 install, started as a program: 0 when the four steps pass, 1 when a step fails, 2 when it
 //! cannot measure.
 //!
-//! One test runs it on this repository, through the real `install.sh`, with a HOME of its own that
-//! must stay as it was. The others run it on a scratch repository whose `install.sh` is a stand-in:
-//! a shell script that installs the skill the way the installer does, with the one fault that
+//! One test runs it on this repository, through the real installer (`cargo run -q -p aealp-install
+//! --`), with a HOME of its own that must stay as it was. The others run it on a scratch repository
+//! with a `PATH` that finds a stand-in for `cargo` first: a shell script that answers `run -q -p
+//! aealp-install --` and installs the skill the way the installer does, with the one fault that
 //! `STUB_FAULT` names. A fault must fail the step that measures it, and no other.
 
 #![expect(
@@ -12,6 +13,7 @@
     reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -26,9 +28,15 @@ fn target_dir() -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| repo().join("target"), PathBuf::from)
 }
 
-/// The stand-in for `install.sh`.
+/// The stand-in for `cargo`: it answers `run -q -p aealp-install --` and installs `skill/aealp` of
+/// the directory it is started in the way the installer does.
 const STUB: &str = r#"#!/bin/sh
-here=$(cd "$(dirname "$0")" && pwd)
+if [ "$1 $2 $3 $4 $5" != "run -q -p aealp-install --" ]; then
+    echo "stand-in cargo: unexpected arguments: $*" >&2
+    exit 64
+fi
+shift 5
+here=$(pwd)
 src=$here/skill/aealp
 claude=$CLAUDE_CONFIG_DIR/skills/aealp
 cursor=$HOME/.cursor/skills/aealp
@@ -141,10 +149,10 @@ fn write(path: &Path, text: &str, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// A scratch repository: the stand-in as `install.sh`, and a skill of three files.
+/// A scratch repository: the stand-in for `cargo` in `bin/`, and a skill of three files.
 fn stub_root() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    write(&dir.path().join("install.sh"), STUB, 0o755);
+    write(&dir.path().join("bin/cargo"), STUB, 0o755);
     let skill = dir.path().join("skill/aealp");
     write(
         &skill.join("SKILL.md"),
@@ -160,11 +168,21 @@ fn stub_root() -> tempfile::TempDir {
     dir
 }
 
+/// The `PATH` of the test with `bin/` of the scratch repository `root` in front of it, so that the
+/// stand-in is the `cargo` that a program finds.
+fn path_with_stub(root: &Path) -> OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = vec![root.join("bin")];
+    dirs.extend(std::env::split_paths(&path));
+    std::env::join_paths(dirs).unwrap()
+}
+
 /// The check on `root`, with a scratch `TMPDIR` of its own and the fault of the stand-in.
 fn d6(root: &Path, tmp: &Path, fault: &str) -> Output {
     Command::new(D6)
         .arg("--root")
         .arg(root)
+        .env("PATH", path_with_stub(root))
         .env("TMPDIR", tmp)
         .env("STUB_FAULT", fault)
         .output()
@@ -344,6 +362,7 @@ fn the_installer_runs_in_the_repository_root_with_empty_directories_of_its_own()
     let output = Command::new(D6)
         .arg("--root")
         .arg(root.path())
+        .env("PATH", path_with_stub(root.path()))
         .env("TMPDIR", tmp.path())
         .env("STUB_LOG", &log)
         .env("HOME", sentinel.path().join("home"))
@@ -408,37 +427,23 @@ fn the_installer_runs_in_the_repository_root_with_empty_directories_of_its_own()
 }
 
 #[test]
-fn a_missing_installer_cannot_be_measured() {
+fn a_cargo_that_cannot_be_started_cannot_be_measured() {
     let root = stub_root();
     let tmp = tempfile::tempdir().unwrap();
-    fs::remove_file(root.path().join("install.sh")).unwrap();
-    let output = d6(root.path(), tmp.path(), "");
+    // A `PATH` that holds no `cargo`.
+    let empty = tempfile::tempdir().unwrap();
+    let output = Command::new(D6)
+        .arg("--root")
+        .arg(root.path())
+        .env("PATH", empty.path())
+        .env("TMPDIR", tmp.path())
+        .output()
+        .unwrap();
     assert_eq!(code(&output), 2, "{}", report(&output));
     let lines = verdicts(&output);
     assert_eq!(lines.len(), 1, "{}", report(&output));
     assert!(
-        lines[0].starts_with("unmeasured: cannot read "),
-        "{}",
-        lines[0]
-    );
-    assert!(lines[0].contains("install.sh"), "{}", lines[0]);
-}
-
-#[test]
-fn an_installer_that_cannot_be_started_cannot_be_measured() {
-    let root = stub_root();
-    let tmp = tempfile::tempdir().unwrap();
-    fs::set_permissions(
-        root.path().join("install.sh"),
-        fs::Permissions::from_mode(0o644),
-    )
-    .unwrap();
-    let output = d6(root.path(), tmp.path(), "");
-    assert_eq!(code(&output), 2, "{}", report(&output));
-    let lines = verdicts(&output);
-    assert_eq!(lines.len(), 1, "{}", report(&output));
-    assert!(
-        lines[0].starts_with("unmeasured: cannot start "),
+        lines[0].starts_with("unmeasured: cannot start cargo for the installer: "),
         "{}",
         lines[0]
     );
@@ -512,6 +517,7 @@ fn without_a_root_the_current_directory_is_measured() {
     let tmp = tempfile::tempdir().unwrap();
     let output = Command::new(D6)
         .current_dir(root.path())
+        .env("PATH", path_with_stub(root.path()))
         .env("TMPDIR", tmp.path())
         .output()
         .unwrap();
@@ -537,7 +543,7 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn it_passes_on_this_repository_through_install_sh_and_touches_no_home() {
+fn it_passes_on_this_repository_through_the_real_installer_and_touches_no_home() {
     let tmp = tempfile::tempdir().unwrap();
     // A HOME, CLAUDE_CONFIG_DIR and XDG_DATA_HOME of the check's own environment, each holding one
     // file, that must be as they are after the run. The toolchain is named explicitly, because the

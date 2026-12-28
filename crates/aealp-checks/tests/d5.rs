@@ -4,7 +4,7 @@
 //! and the exit code through, so it gives the verdicts of the first program, and it refers to no
 //! source of the first crate. A test makes one edit of the passing copy and reads what D5 says.
 //!
-//! The tests start the program `d5` with arguments, as the launcher does, and read what it prints.
+//! The tests start the program `d5` with arguments and read what it prints.
 //! The readings of the second crate do not depend on the build, so the tests of the readings give the
 //! program a stand-in that is built once (`--second-bin`); the tests that change what the second
 //! program does let D5 build the copy, as it does in the repository.
@@ -282,7 +282,7 @@ fn pass_line_without(less: usize) -> String {
     };
     let (tasks, handoffs) = (number(&d3, "tasks "), number(&d3, "handoffs "));
     let reports = number(&d4, "reports ").saturating_sub(less);
-    // No launcher reads the acknowledgement but D5, so its cases are counted from the files: each
+    // No check reads the acknowledgement but D5, so its cases are counted from the files: each
     // record of the three directories is a case, and an expect file is not.
     let acknowledgements: usize = ["accepted", "refused", "changed"]
         .iter()
@@ -3199,7 +3199,7 @@ fn what_a_program_prints_cannot_forge_a_line_of_d5() {
 }
 
 /// The number of refused cases of the corpus: the number that D3 and D4 print before `refused)` in
-/// their pass lines, added up, and the refused cases of the acknowledgement, which no other launcher
+/// their pass lines, added up, and the refused cases of the acknowledgement, which no other check
 /// reads. Those are the records of `refused/`, and the records of `changed/` whose expect file does
 /// not say `accepted`.
 fn refused_cases() -> usize {

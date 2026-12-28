@@ -1,12 +1,14 @@
 //! D7: runs the checks of D3 to D6 in that order and passes when all four exit 0.
 //!
-//! Exit 0: passes. Exit 1: fails: a check exited 1. Exit 2: unmeasured: a launcher is missing or not
-//! executable, a check cannot be started, does not end within the time limit, ends by a signal or
-//! exits with a code or output that is no verdict, or an argument is bad.
+//! Exit 0: passes. Exit 1: fails: a check exited 1. Exit 2: unmeasured: a check cannot be started,
+//! does not end within the time limit, ends by a signal or exits with a code or output that is no
+//! verdict, or an argument is bad.
 //!
 //! The repository root is the current directory, or the directory given with `--root`. Each check
-//! may take 3600 seconds, or the whole number of seconds given with `--time-limit`. The launcher
-//! `checks/d7` starts this program from the repository root.
+//! is started with `cargo run -q -p aealp-checks --bin d<n>` and may take 3600 seconds, or the whole
+//! number of seconds given with `--time-limit`. Start this program from the repository root with
+//! `cargo run -q -p aealp-checks --bin d7`. It cannot report a failed build of itself: a run that
+//! exits with a code that is not 0 or 1 is read as exit 2.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

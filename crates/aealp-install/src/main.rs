@@ -1,6 +1,7 @@
 //! `aealp-install`: copies `skill/aealp/` of the repository into the directories that Claude Code and
-//! Cursor read skills from, or with `--uninstall` removes what an earlier run recorded. `install.sh`
-//! starts it with the repository root as the current directory. See the library for the rules.
+//! Cursor read skills from, or with `--uninstall` removes what an earlier run recorded. It is
+//! started from the repository root with `cargo run -q -p aealp-install --`. See the library for the
+//! rules.
 //!
 //! Exit 0: done. Exit 1: refused or failed, with a message on standard error.
 

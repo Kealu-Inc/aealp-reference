@@ -59,14 +59,10 @@ jobs:
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked --version 0.22.2
 
-      # The runner image has shellcheck; the step fails the job if it does not.
-      - name: Print the version of shellcheck
-        run: shellcheck --version
-
-      # Runs the formatting check, clippy, the dependency audit and shellcheck, and exits 0 only
-      # when every step passed. docs/checks.md describes it.
+      # Runs the formatting check, clippy and the dependency audit, and exits 0 only when every
+      # step passed. docs/checks.md describes it.
       - name: Lint
-        run: ./checks/lint
+        run: cargo run -q -p aealp-checks --bin lint
 
       - name: Tests
         run: cargo test --workspace --locked --no-fail-fast
