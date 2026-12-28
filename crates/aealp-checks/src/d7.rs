@@ -58,7 +58,7 @@ pub const CHECKS: [&str; 4] = ["d3", "d4", "d5", "d6"];
 /// The arguments that `cargo` is started with to run a check, before the name of the check.
 const CARGO_ARGS: [&str; 5] = ["run", "-q", "-p", "aealp-checks", "--bin"];
 
-/// The time that one check may take, in seconds, when no limit is given. D6 starts six agent
+/// The time that one check may take, in seconds, when no limit is given. D6 starts seven agent
 /// sessions of up to 300 seconds each, and D3 to D5 may build the workspace first.
 pub const DEFAULT_TIME_LIMIT_SECONDS: u64 = 3600;
 

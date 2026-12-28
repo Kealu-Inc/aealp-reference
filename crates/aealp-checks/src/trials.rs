@@ -8,9 +8,13 @@
 //!    other line. A step that fails is `D6 fails: installer step <n> did not pass`.
 //! 2. The login: `claude auth status` prints JSON, and its `loggedIn` is true. The JSON holds an
 //!    e-mail address and organisation ids, and is neither printed nor stored.
-//! 3. The configuration directory of the login holds no copy of the skill: `$HOME/.claude/skills/aealp`
-//!    does not exist, not even as a symbolic link. A trial without the skill runs under that directory,
-//!    and a copy there is a skill that it was meant to leave out. Only the existence is read.
+//! 3. The probe: one `claude` session, arranged like a trial without the skill, is asked for the names
+//!    of the skills that it can invoke, and its answer must not hold `aealp` in any letter case. The
+//!    session has the program, the arguments, the `PATH` rule and the time limit of a trial, and an
+//!    empty folder of its own, which is removed when the probe is done, as its current directory. The
+//!    answer is the string member `result` of the JSON that it prints. The probe is not a trial: it
+//!    has no verdict and is in no count of trials. It measures what one session says about its skills,
+//!    and reads no directory of the login.
 //! 4. The skill: the installer, started with `cargo run -q -p aealp-install --`, runs with a
 //!    `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that are fresh directories, and every
 //!    file of `$CLAUDE_CONFIG_DIR/skills/aealp` is read. Each trial folder with the skill gets a copy of those
@@ -23,11 +27,11 @@
 //!    have the same `PATH`: a directory first that holds the checker as the file `aealp-check`, then
 //!    `/usr/bin` and `/bin`, whatever the `PATH` of this program is. The two differ in the skill
 //!    folder and in nothing else. `claude` is started as the file that the `PATH` of this program names.
-//! 6. The count of `sk-ant-` in what every `claude` process of the run printed, in what the checker
-//!    printed on each task, and in every regular file below the folder of each trial once its agent
-//!    has ended. A count of 0 is reported only when every pipe was read to its end: when a read failed,
-//!    or a pipe was still open `GRACE` after its process ended, the run is unmeasured. A count above 0
-//!    is a failure whatever else was not read.
+//! 6. The count of `sk-ant-` in what every `claude` process of the run printed, the probe's process
+//!    included, in what the checker printed on each task, and in every regular file below the folder of
+//!    each trial once its agent has ended. A count of 0 is reported only when every pipe was read to
+//!    its end: when a read failed, or a pipe was still open `GRACE` after its process ended, the run is
+//!    unmeasured. A count above 0 is a failure whatever else was not read.
 //! 7. The verdict: any trial with the skill that was not accepted fails; a run without the skill in
 //!    which the checker refused no task (all three accepted, or a task missing where it did not
 //!    accept) does not measure the skill and is unmeasured; otherwise D6 passes.
@@ -43,13 +47,13 @@
 //! The arguments of a trial are `-p <prompt> --output-format json --setting-sources project
 //! --max-turns 12 --allowedTools Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*)
 //! --disallowedTools WebFetch,WebSearch`. The prompt is the text of the file, and no permission mode
-//! is passed.
+//! is passed. The probe has the same arguments with a prompt of its own.
 //!
 //! Exit 0: passes. Exit 1: fails. Exit 2: unmeasured: not logged in, `claude` cannot be run, the
-//! configuration directory of the login holds a copy of the skill, a trial did not complete, the
-//! checker gave no judgement on a task, the checker refused no task of the run without the skill, or
-//! something else could not be read, started or made. A token prefix is a
-//! failure that is reported even when something else could not be measured. So is a trial with the
+//! probe session could not be started, did not complete, printed no answer or names the skill, a
+//! trial did not complete, the checker gave no judgement on a task, the checker refused no task of
+//! the run without the skill, or something else could not be read, started or made. A token prefix
+//! is a failure that is reported even when something else could not be measured. So is a trial with the
 //! skill that the checker did not accept, when what could not be measured is only the count of token
 //! prefixes because the output of a process was not read to its end: the run tells the failure and
 //! then the `unmeasured:` line, and exits 1. It is a failure too when a later trial did not complete:
@@ -106,6 +110,16 @@ const MAX_TURNS: &str = "12";
 const ALLOWED_TOOLS: &str = "Write(/**),Read(/**),Edit(/**),Bash(aealp-check:*)";
 
 const DISALLOWED_TOOLS: &str = "WebFetch,WebSearch";
+
+/// The prompt of the probe: the session is asked for the names of its skills, and no tool is needed
+/// to answer.
+const PROBE_PROMPT: &str = "Without using any tool, list the exact names of the skills that you can invoke, one per line. If you have none, write the single word none.";
+
+/// How the lines of the probe name its session.
+const PROBE_SESSION: &str = "the probe session without the skill";
+
+/// The name of the skill, which an answer of the probe must not hold in any letter case.
+const SKILL_NAME: &str = "aealp";
 
 /// What a token of the API begins with.
 const TOKEN_PREFIX: &[u8] = b"sk-ant-";
@@ -514,6 +528,21 @@ fn is_error(stdout: &[u8]) -> Option<bool> {
         .as_bool()
 }
 
+/// The string member `result` of the JSON object that a session printed, or `None` when it printed no
+/// such object or `result` is missing or is not a string.
+fn result_text(stdout: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Value>(stdout)
+        .ok()?
+        .get("result")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Whether an answer of the probe names the skill: it holds `aealp` in any letter case.
+fn names_the_skill(answer: &str) -> bool {
+    answer.to_ascii_lowercase().contains(SKILL_NAME)
+}
+
 /// A file of the skill: its path below the skill directory, its bytes, their sha256 and its mode.
 #[derive(Debug, Clone)]
 struct SkillFile {
@@ -704,6 +733,40 @@ fn did_not_complete(arm: Arm, n: usize, reason: &str) -> Stop {
     Stop::Unmeasured(format!("{} did not complete: {reason}", trial_name(arm, n)))
 }
 
+/// Why the probe session did not complete, with the reasons of [`did_not_complete`]: it exited with a
+/// status other than 0 or its status could not be read, it ran past the time limit, it printed no
+/// JSON, or its JSON says that the agent ended in error. A probe that could not be started has a line
+/// of its own.
+fn probe_did_not_complete(reason: &str) -> Stop {
+    Stop::Unmeasured(format!("{PROBE_SESSION} did not complete: {reason}"))
+}
+
+/// The command of a session of the run that is given `prompt`, a trial or the probe: `program` found
+/// as `claude` is, the arguments of a trial, the `PATH` of a trial with `bin` as its first directory,
+/// and `folder` as the current directory.
+fn session_command(
+    program: &OsStr,
+    prompt: &str,
+    folder: &Path,
+    bin: &Path,
+) -> Result<Command, Stop> {
+    let mut command = claude_command(&program_file(program));
+    command
+        .arg("-p")
+        .arg(prompt)
+        .args(["--output-format", "json"])
+        .args(["--setting-sources", "project"])
+        .args(["--max-turns", MAX_TURNS])
+        .args(["--allowedTools", ALLOWED_TOOLS])
+        .args(["--disallowedTools", DISALLOWED_TOOLS])
+        .current_dir(folder);
+    match trial_path(bin) {
+        Ok(path) => command.env("PATH", path),
+        Err(e) => return unmeasured(e),
+    };
+    Ok(command)
+}
+
 /// The checker as a file of a directory of its own, and the directory.
 struct Tools {
     bin: PathBuf,
@@ -825,25 +888,46 @@ impl Run<'_> {
         }
     }
 
-    /// A trial without the skill runs under the configuration directory of the login, which is where
-    /// the installer puts the skill. A copy there is a skill that the trial was meant to leave out, so
-    /// the contrast is not measured. Only the existence of the directory is read.
-    fn personal_skill() -> Result<(), Stop> {
-        let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
-            return unmeasured(
-                "HOME is not set, so the configuration directory of the login cannot be searched for a copy of the skill",
-            );
+    /// A trial without the skill is meant to run in a session that has no skill of the user, and the
+    /// program relies on `--setting-sources project` for that. The probe measures it for one session:
+    /// it starts a session arranged like a trial without the skill, with the arguments, the `PATH`
+    /// and the time limit of a trial and an empty folder of its own, and asks it for the names of the
+    /// skills that it can invoke. The run is unmeasured when the session cannot be asked, and when its
+    /// answer names the skill, because a trial without the skill could then have it. The probe is not
+    /// a trial: it has no verdict and is in no count of trials. No directory of the login is read.
+    fn probe(&mut self) -> Result<(), Stop> {
+        // The probe has no checker to put first on its `PATH`, so the first directory is an empty one.
+        let bin = Scratch::new()?;
+        let folder = Scratch::new()?;
+        let mut command = session_command(
+            &self.options.claude,
+            PROBE_PROMPT,
+            folder.path(),
+            bin.path(),
+        )?;
+        let Ok(ran) = self.spawn(&mut command, self.options.time_limit) else {
+            return unmeasured(format!("{PROBE_SESSION} could not be started"));
         };
-        let copy = skill_dir(Path::new(&home));
-        match fs::symlink_metadata(&copy) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => unmeasured(format!(
-                "cannot read $HOME/.claude/skills/aealp, the place of a copy of the skill: {e}"
-            )),
-            Ok(_) => unmeasured(
-                "the configuration directory of the login holds a copy of the skill at $HOME/.claude/skills/aealp, so a trial without it cannot be measured",
-            ),
+        if let Some(reason) = bad_end(&ran.how) {
+            return Err(probe_did_not_complete(reason));
         }
+        match is_error(&ran.stdout) {
+            None => return Err(probe_did_not_complete("no JSON")),
+            Some(true) => return Err(probe_did_not_complete("agent error")),
+            Some(false) => {}
+        }
+        let Some(answer) = result_text(&ran.stdout) else {
+            return unmeasured(format!("{PROBE_SESSION} printed no answer"));
+        };
+        if names_the_skill(&answer) {
+            return unmeasured(format!(
+                "a session without the skill folder names the skill {SKILL_NAME}, so a trial without it cannot be measured"
+            ));
+        }
+        self.say(format!(
+            "probe: a session arranged like a trial without the skill names no skill {SKILL_NAME}"
+        ));
+        Ok(())
     }
 
     fn tools(&mut self, root: &Path) -> Result<Tools, Stop> {
@@ -980,20 +1064,7 @@ impl Run<'_> {
         tools: &Tools,
         wrote: &[SkillFile],
     ) -> Result<Verdict, Stop> {
-        let mut command = claude_command(&program_file(&self.options.claude));
-        command
-            .arg("-p")
-            .arg(prompt)
-            .args(["--output-format", "json"])
-            .args(["--setting-sources", "project"])
-            .args(["--max-turns", MAX_TURNS])
-            .args(["--allowedTools", ALLOWED_TOOLS])
-            .args(["--disallowedTools", DISALLOWED_TOOLS])
-            .current_dir(folder);
-        match trial_path(&tools.bin) {
-            Ok(path) => command.env("PATH", path),
-            Err(e) => return unmeasured(e),
-        };
+        let mut command = session_command(&self.options.claude, prompt, folder, &tools.bin)?;
         let Ok(ran) = self.spawn(&mut command, self.options.time_limit) else {
             return Err(did_not_complete(arm, n, "could not start"));
         };
@@ -1132,7 +1203,7 @@ impl Run<'_> {
         let done = self
             .install_steps(root)
             .and_then(|()| self.login())
-            .and_then(|()| Self::personal_skill())
+            .and_then(|()| self.probe())
             .and_then(|()| self.trials(root));
         match done {
             Err(stop) => {
@@ -1396,6 +1467,56 @@ mod tests {
         assert_eq!(is_error(br#"{"is_error": true}"#), Some(true));
         for none in ["", "done", "[]", "{}", r#"{"is_error": "false"}"#] {
             assert_eq!(is_error(none.as_bytes()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_session_that_printed_json_gives_its_result_only_when_it_is_a_string() {
+        assert_eq!(
+            result_text(br#"{"is_error": false, "result": "a\nb"}"#),
+            Some("a\nb".to_owned())
+        );
+        assert_eq!(result_text(br#"{"result": ""}"#), Some(String::new()));
+        for none in [
+            "",
+            "done",
+            "[]",
+            "{}",
+            r#"{"is_error": false}"#,
+            r#"{"result": null}"#,
+            r#"{"result": 1}"#,
+            r#"{"result": ["aealp"]}"#,
+            r#"{"Result": "x"}"#,
+            r#"{"result": "x"} trailing"#,
+        ] {
+            assert_eq!(result_text(none.as_bytes()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn an_answer_names_the_skill_when_it_holds_aealp_in_any_letter_case() {
+        for named in [
+            "aealp",
+            "AEALP",
+            "AeAlP",
+            "loop\naealp\nsimplify",
+            "I can invoke Aealp.",
+            "aealp-two",
+            "myaealp",
+        ] {
+            assert!(names_the_skill(named), "{named}");
+        }
+        for not_named in [
+            "",
+            "none",
+            "update-config\nsimplify\nloop",
+            "aeal",
+            "ealp",
+            "ae-alp",
+            "aeal p",
+            "aelap",
+        ] {
+            assert!(!names_the_skill(not_named), "{not_named}");
         }
     }
 
