@@ -12,9 +12,10 @@
 //!    of the skills that it can invoke, and its answer must not hold `aealp` in any letter case. The
 //!    session has the program, the arguments, the `PATH` rule and the time limit of a trial, and an
 //!    empty folder of its own, which is removed when the probe is done, as its current directory. The
-//!    answer is the string member `result` of the JSON that it prints. The probe is not a trial: it
-//!    has no verdict and is in no count of trials. It measures what one session says about its skills,
-//!    and reads no directory of the login.
+//!    answer is the string member `result` of the JSON that it prints, and a result that is empty or
+//!    holds white space alone is no answer. The probe is not a trial: it has no verdict and is in no count
+//!    of trials. It measures what one session says about its skills, and reads no directory of the
+//!    login.
 //! 4. The skill: the installer, started with `cargo run -q -p aealp-install --`, runs with a
 //!    `HOME`, a `CLAUDE_CONFIG_DIR` and an `XDG_DATA_HOME` that are fresh directories, and every
 //!    file of `$CLAUDE_CONFIG_DIR/skills/aealp` is read. Each trial folder with the skill gets a copy of those
@@ -29,9 +30,9 @@
 //!    folder and in nothing else. `claude` is started as the file that the `PATH` of this program names.
 //! 6. The count of `sk-ant-` in what every `claude` process of the run printed, the probe's process
 //!    included, in what the checker printed on each task, and in every regular file below the folder of
-//!    each trial once its agent has ended. A count of 0 is reported only when every pipe was read to
-//!    its end: when a read failed, or a pipe was still open `GRACE` after its process ended, the run is
-//!    unmeasured. A count above 0 is a failure whatever else was not read.
+//!    each trial and of the probe once its agent has ended. A count of 0 is reported only when every
+//!    pipe was read to its end: when a read failed, or a pipe was still open `GRACE` after its process
+//!    ended, the run is unmeasured. A count above 0 is a failure whatever else was not read.
 //! 7. The verdict: any trial with the skill that was not accepted fails; a run without the skill in
 //!    which the checker refused no task (all three accepted, or a task missing where it did not
 //!    accept) does not measure the skill and is unmeasured; otherwise D6 passes.
@@ -570,6 +571,13 @@ fn result_text(stdout: &[u8]) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The answer of a session: the string member `result` of the JSON that it printed, unless it is
+/// empty or holds white space alone. Such a result says nothing about the skills of the session, so it is
+/// no answer.
+fn answer_text(stdout: &[u8]) -> Option<String> {
+    result_text(stdout).filter(|text| !text.trim().is_empty())
+}
+
 /// Whether an answer of the probe names the skill: it holds `aealp` in any letter case.
 fn names_the_skill(answer: &str) -> bool {
     answer.to_ascii_lowercase().contains(SKILL_NAME)
@@ -954,7 +962,9 @@ impl Run<'_> {
     /// and the time limit of a trial and an empty folder of its own, and asks it for the names of the
     /// skills that it can invoke. The run is unmeasured when the session cannot be asked, and when its
     /// answer names the skill, because a trial without the skill could then have it. The probe is not
-    /// a trial: it has no verdict and is in no count of trials. No directory of the login is read.
+    /// a trial: it has no verdict and is in no count of trials. No directory of the login is read. The
+    /// files below its folder are counted for the token prefix, as those of a trial are, before the
+    /// folder is removed.
     pub(crate) fn probe(&mut self) -> Result<(), Stop> {
         // The probe has no checker to put first on its `PATH`, so the first directory is an empty one.
         let bin = Scratch::new()?;
@@ -968,6 +978,14 @@ impl Run<'_> {
         let Ok(ran) = self.spawn(&mut command, self.options.time_limit) else {
             return unmeasured(format!("{PROBE_SESSION} could not be started"));
         };
+        match count_tokens_in_tree(folder.path()) {
+            Ok(found) => self.tokens = self.tokens.saturating_add(found),
+            Err(e) => {
+                return unmeasured(format!(
+                    "cannot read the files of the folder of {PROBE_SESSION}: {e}"
+                ))
+            }
+        }
         if let Some(reason) = bad_end(&ran.how) {
             return Err(probe_did_not_complete(reason));
         }
@@ -976,7 +994,7 @@ impl Run<'_> {
             Some(true) => return Err(probe_did_not_complete("agent error")),
             Some(false) => {}
         }
-        let Some(answer) = result_text(&ran.stdout) else {
+        let Some(answer) = answer_text(&ran.stdout) else {
             return unmeasured(format!("{PROBE_SESSION} printed no answer"));
         };
         if names_the_skill(&answer) {
@@ -1550,6 +1568,23 @@ mod tests {
             r#"{"result": "x"} trailing"#,
         ] {
             assert_eq!(result_text(none.as_bytes()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn an_answer_is_a_string_result_that_holds_more_than_blanks() {
+        assert_eq!(
+            answer_text(br#"{"is_error": false, "result": " none\n"}"#),
+            Some(" none\n".to_owned())
+        );
+        for none in [
+            r#"{"result": ""}"#,
+            r#"{"result": " "}"#,
+            r#"{"result": " \n\t "}"#,
+            r#"{"is_error": false}"#,
+            "done",
+        ] {
+            assert_eq!(answer_text(none.as_bytes()), None, "{none}");
         }
     }
 

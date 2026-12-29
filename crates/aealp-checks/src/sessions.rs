@@ -368,7 +368,7 @@ impl Keeper<'_> {
     fn before_sessions(&mut self) -> Result<(), Stop> {
         if self.run.tokens > 0 {
             return Err(Stop::Fail(
-                "what an installer step, the login or the probe printed holds a token prefix"
+                "what an installer step, the login or the probe printed or left has a token prefix"
                     .to_owned(),
             ));
         }
