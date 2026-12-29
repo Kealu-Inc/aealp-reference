@@ -503,22 +503,22 @@ fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_sea
 }
 
 #[test]
-fn a_refused_call_is_not_a_run_of_the_checker_and_the_plain_form_is_run_again() {
+fn a_call_that_a_rule_stops_is_not_a_run_of_the_checker_and_the_plain_form_is_run_again() {
     // A rule that allows the checker may allow only the command typed as step 2 gives it. A call in
-    // another form can be refused, and a refused call has not run the checker, so the skill says
-    // to run the plain form again, and that a second refusal leaves no checker to run.
+    // another form can be stopped by such a rule, and a stopped call has not run the checker, so
+    // the skill says to run the plain form again, and that a second stop leaves no checker to run.
     let text = skill();
     let part = flat(section(&text, "## Write and check a record"));
-    let plain = "Type it as one plain command that starts with `aealp-check`, with no `cd`, pipe, redirect or file path before it, because a rule that allows the checker may allow only that form.";
-    let refused = "A refused call is not a run of the checker: run the plain form again, and if that is refused too, no checker can be run.";
-    for statement in [plain, refused] {
+    let plain = "Type each form as it is written above, as one plain command: no `cd` or other command before it, no pipe or redirect after it, and no path added in front of `aealp-check` or `cargo`, because a rule that allows the checker may allow only that form.";
+    let stopped = "A call that a permission rule stops is not a run of the checker: run the plain form again, and if a rule stops that too, no checker can be run.";
+    for statement in [plain, stopped] {
         assert!(
             part.contains(statement),
             "{statement:?} is not in the section"
         );
     }
-    // Both stand in step 2: after the form for a checker on the PATH and before the form for a
-    // clone, in this order.
+    // Both stand in step 2: after the three forms of the command and before the sentence that
+    // forbids the search, in this order.
     let from = part
         .find("2. Run `aealp-check")
         .expect("step 2 is in the section");
@@ -530,9 +530,11 @@ fn a_refused_call_is_not_a_run_of_the_checker_and_the_plain_form_is_run_again() 
         step.find(needle)
             .unwrap_or_else(|| panic!("{needle:?} is not in step 2"))
     };
-    assert!(at("is on the PATH.") < at(plain));
-    assert!(at(plain) < at(refused));
-    assert!(at(refused) < at("When you are in a clone"));
+    assert!(at("is on the PATH.") < at("When you are in a clone"));
+    assert!(at("When you are in a clone") < at("When it is neither on the PATH nor in a clone"));
+    assert!(at("When it is neither on the PATH nor in a clone") < at(plain));
+    assert!(at(plain) < at(stopped));
+    assert!(at(stopped) < at("Do not search for a file named"));
 }
 
 #[test]
