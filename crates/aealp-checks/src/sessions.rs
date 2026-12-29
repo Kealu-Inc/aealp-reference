@@ -363,8 +363,8 @@ impl Keeper<'_> {
     }
 
     /// What the run needs to hold before the first session: nothing that the steps before it printed
-    /// holds the prefix of a token, the names of `$HOME/.env` are read, and the scan refuses each
-    /// fixture of its control.
+    /// or left holds the prefix of a token, the names of `$HOME/.env` are read, and the scan refuses
+    /// each fixture of its control.
     fn before_sessions(&mut self) -> Result<(), Stop> {
         if self.run.tokens > 0 {
             return Err(Stop::Fail(

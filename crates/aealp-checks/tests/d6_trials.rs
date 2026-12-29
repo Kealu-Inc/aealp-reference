@@ -5,6 +5,7 @@
 //! `--claude`. It answers `auth status` with `{"loggedIn": true}` or `{"loggedIn": false}`. It
 //! answers the prompt of the probe, the one that holds `skills that you can invoke`, with a JSON
 //! whose `result` is a list of skill names that holds no `aealp`, or with what `STAND_IN_PROBE` says;
+//! `STAND_IN_PROBE_LEFT` makes it write a file with a token prefix below its folder first;
 //! `STAND_IN_VANISH` makes it delete its own file when it answers `auth status`, so that the probe
 //! cannot be started. For any other `-p` it looks at its current directory: with
 //! `.claude/skills/aealp/SKILL.md` it copies an accepted
@@ -189,6 +190,7 @@ case $2 in
         describe "$@"
     } >>"$log"
     answer='update-config\nsimplify\nloop'
+    if [ -n "${STAND_IN_PROBE_LEFT:-}" ]; then echo 'sk-ant-x' >leftover.txt; fi
     case ${STAND_IN_PROBE:-} in
     names) answer='loop\naealp\nsimplify' ;;
     names-case) answer='I can invoke AEALP.' ;;
@@ -1390,6 +1392,49 @@ fn a_token_prefix_in_what_the_probe_printed_or_wrote_exits_1_and_the_answer_is_n
         );
         assert!(!run.text.contains("D6 passes"), "{probe}");
         assert_eq!(case.left(), Vec::<String>::new(), "{probe}");
+    }
+}
+
+#[test]
+fn a_token_prefix_in_a_file_of_the_probe_folder_is_counted_when_the_probe_stops_the_run() {
+    // The program counts the files of the folder of the probe before it looks at what the probe did,
+    // so a probe that leaves a file with a token prefix and then names the skill, prints no answer or
+    // does not complete still ends the run with the count: exit 1, and not the exit 2 of the stop
+    // alone. A program that counts the files only for a probe that passes its stops exits 2 here, with
+    // the line of the stop and no count, so the exit code and the two last lines fail.
+    for fault in [
+        "names", "missing", "array", "empty", "blank", "error", "exit", "nojson",
+    ] {
+        let case = Case::new()
+            .env("STAND_IN_PROBE", fault)
+            .env("STAND_IN_PROBE_LEFT", "1");
+        let run = case.run();
+        assert_eq!(run.code, 1, "{fault}: {}", run.report());
+        let lines = run.verdicts();
+        assert!(
+            lines[lines.len() - 3].starts_with("unmeasured: "),
+            "{fault}: {}",
+            run.report()
+        );
+        assert_eq!(
+            lines[lines.len() - 2..],
+            [
+                "token prefix count: 1",
+                "D6 fails: the output or the files of the run hold a token prefix"
+            ],
+            "{fault}: {}",
+            run.report()
+        );
+        let titles: Vec<String> = case.stand_in.calls().into_iter().map(|c| c.title).collect();
+        let want: &[&str] = &["auth", "probe"];
+        assert_eq!(titles, want, "{fault}: {}", run.report());
+        assert!(
+            !run.text.contains("sk-ant-") && !run.stderr.contains("sk-ant-"),
+            "{fault}: {}",
+            run.report()
+        );
+        assert!(!run.text.contains("D6 passes"), "{fault}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{fault}");
     }
 }
 
