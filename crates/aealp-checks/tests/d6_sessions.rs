@@ -279,6 +279,9 @@ const PROBE_LINE: &str =
 /// left holds the prefix of a token.
 const TOKEN_LINE: &str = "D6 sessions fails: what an installer step, the login or the probe printed or left has a token prefix";
 
+/// What the run prints in place of a line that holds the prefix of a token.
+const WITHHELD: &str = "a line that holds a token prefix is not printed";
+
 /// What the run prints when the probe names the skill.
 const PROBE_NAMES_THE_SKILL: &str = "unmeasured: a session without the skill folder names the skill aealp, so a trial without it cannot be measured";
 
@@ -1766,6 +1769,95 @@ fn a_token_prefix_that_the_probe_leaves_is_counted_when_the_probe_stops_the_run(
             Vec::<String>::new(),
             "{probe} without the file"
         );
+    }
+}
+
+#[test]
+fn a_token_prefix_in_the_path_of_out_is_not_counted_as_one_that_a_source_printed() {
+    // Catches a program that reads the count of token prefixes after it has said the line of the
+    // stop, so that a line which names `--out` and holds the prefix is counted as if an installer
+    // step, the login or the probe had printed it. `--out` is inside the repository root, so the run
+    // stops before any of them has run. The line of the stop is withheld, the exit code is 2 and no
+    // line tells a failure of the three sources.
+    let case = Case::new();
+    let out = case.root.path().join("sk-ant-x").join("out");
+    let run = Run::of(&case.command().arg("--out").arg(&out).output().unwrap());
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(run.lines.len(), 2, "{}", run.report());
+    assert_eq!(run.last(), WITHHELD, "{}", run.report());
+    assert!(!run.prints(TOKEN_LINE), "{}", run.report());
+    assert!(!run.prints("sk-ant-"), "{}", run.report());
+    assert!(case.stand_in.calls().is_empty());
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_token_prefix_that_an_installer_step_prints_is_counted_when_that_step_stops_the_run() {
+    // Catches a program that reads the count of token prefixes only when the probe passes. Two stops
+    // end the run in the installer steps: a step that fails, and a step that cannot be measured,
+    // which prints its own line and gives exit 2. Each holds the prefix in a line that the step
+    // printed, so each ends with exit 1 and the line of the failure told once, and starts no agent.
+    // The same stops without the prefix end as they did: exit 1 and exit 2 without that line.
+    let failed = "D6 sessions fails: installer step 1 did not pass";
+    for held in [true, false] {
+        let case = Case::new();
+        let said = if held { "sk-ant-x" } else { "nothing" };
+        write(
+            &case.root.path().join("bin/cargo"),
+            &format!("#!/bin/sh\necho '{said}' >&2\nexit 1\n"),
+            0o755,
+        );
+        let run = case.run();
+        assert_eq!(run.code, 1, "step fails, held {held}: {}", run.report());
+        assert!(
+            run.lines.iter().any(|line| line.as_str() == failed),
+            "step fails, held {held}: {}",
+            run.report()
+        );
+        let told = run.lines.iter().filter(|line| line.as_str() == TOKEN_LINE);
+        assert_eq!(
+            told.count(),
+            usize::from(held),
+            "step fails, held {held}: {}",
+            run.report()
+        );
+        assert!(!run.prints("sk-ant-"), "{}", run.report());
+        assert!(case.stand_in.calls().is_empty(), "step fails, held {held}");
+        assert!(!case.out().exists(), "step fails, held {held}");
+    }
+    for (name, held) in [("sk-ant-x-", true), ("plain-", false)] {
+        let case = Case::new();
+        // A root without a skill folder: the installer step cannot read it, prints a line that
+        // names the path of the root and gives exit 2.
+        let root = tempfile::Builder::new().prefix(name).tempdir().unwrap();
+        let mut command = case.bare_command();
+        command
+            .arg("--root")
+            .arg(root.path())
+            .arg("--claude")
+            .arg(case.stand_in.path())
+            .arg("--checker")
+            .arg(checker())
+            .args(["--time-limit", &case.limit.to_string()])
+            .arg("--out")
+            .arg(case.out());
+        let run = Run::of(&command.output().unwrap());
+        if held {
+            assert_eq!(run.code, 1, "step cannot be measured: {}", run.report());
+            assert_eq!(run.last(), TOKEN_LINE, "{}", run.report());
+            assert!(run.lines.iter().any(|line| line.as_str() == WITHHELD));
+        } else {
+            assert_eq!(run.code, 2, "step cannot be measured: {}", run.report());
+            assert!(
+                run.last().starts_with("unmeasured: cannot read "),
+                "{}",
+                run.report()
+            );
+            assert!(!run.prints(TOKEN_LINE), "{}", run.report());
+        }
+        assert!(!run.prints("sk-ant-"), "{}", run.report());
+        assert!(case.stand_in.calls().is_empty(), "held {held}");
+        assert!(!case.out().exists(), "held {held}");
     }
 }
 

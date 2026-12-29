@@ -303,11 +303,17 @@ impl<'a> Keeper<'a> {
 
 impl Keeper<'_> {
     fn measure(&mut self, root: &Path) -> u8 {
-        let done = self
+        let before = self
             .check_out(root)
             .and_then(|()| self.run.install_steps(root))
             .and_then(|()| self.run.login())
-            .and_then(|()| self.run.probe())
+            .and_then(|()| self.run.probe());
+        // The count of the three sources, read before any line of a stop is said and before any phase
+        // after them runs. A line that says a stop, or that a later phase says, goes through the same
+        // scan, and a path that holds the prefix is counted there. That is not a prefix that an
+        // installer step, the login or the probe printed or left.
+        let sources = self.run.tokens;
+        let done = before
             .and_then(|()| self.before_sessions())
             .and_then(|()| self.sessions(root));
         match done {
@@ -331,7 +337,7 @@ impl Keeper<'_> {
                 // A token prefix is a failure that was observed, whatever else could not be measured.
                 // It is told after the line of the stop and decides the exit code, unless the stop was
                 // that failure and has told it already.
-                if self.run.tokens > 0 {
+                if sources > 0 {
                     if !told {
                         self.run
                             .say(format!("D6 sessions fails: {TOKEN_PREFIX_REASON}"));
