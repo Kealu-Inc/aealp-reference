@@ -114,6 +114,12 @@ const CONTROL_FIXTURES: [(&str, &str); 14] = [
 /// to the names of `$HOME/.env` for that buffer.
 const CONTROL_NAME: &str = "SCAN_CONTROL_NAME";
 
+/// Why the run fails when what an installer step, the login or the probe printed or left holds the
+/// prefix of a token. The line of that failure is printed once, by the check before the sessions or
+/// after the line of any other stop.
+const TOKEN_PREFIX_REASON: &str =
+    "what an installer step, the login or the probe printed or left has a token prefix";
+
 /// A scenario: what its sessions are given and how they are started.
 #[derive(Debug, Clone, Copy)]
 struct Scenario {
@@ -306,15 +312,35 @@ impl Keeper<'_> {
             .and_then(|()| self.sessions(root));
         match done {
             Ok(()) => 0,
-            Err(Stop::Fail(reason)) => {
-                self.run.say(format!("D6 sessions fails: {reason}"));
-                1
+            Err(stop) => {
+                let told = matches!(
+                    &stop,
+                    Stop::Fail(reason) if reason.as_str() == TOKEN_PREFIX_REASON
+                );
+                let code = match stop {
+                    Stop::Fail(reason) => {
+                        self.run.say(format!("D6 sessions fails: {reason}"));
+                        1
+                    }
+                    Stop::Unmeasured(reason) => {
+                        self.run.say(format!("unmeasured: {reason}"));
+                        2
+                    }
+                    Stop::Printed(code) => code,
+                };
+                // A token prefix is a failure that was observed, whatever else could not be measured.
+                // It is told after the line of the stop and decides the exit code, unless the stop was
+                // that failure and has told it already.
+                if self.run.tokens > 0 {
+                    if !told {
+                        self.run
+                            .say(format!("D6 sessions fails: {TOKEN_PREFIX_REASON}"));
+                    }
+                    1
+                } else {
+                    code
+                }
             }
-            Err(Stop::Unmeasured(reason)) => {
-                self.run.say(format!("unmeasured: {reason}"));
-                2
-            }
-            Err(Stop::Printed(code)) => code,
         }
     }
 
@@ -367,10 +393,7 @@ impl Keeper<'_> {
     /// each fixture of its control.
     fn before_sessions(&mut self) -> Result<(), Stop> {
         if self.run.tokens > 0 {
-            return Err(Stop::Fail(
-                "what an installer step, the login or the probe printed or left has a token prefix"
-                    .to_owned(),
-            ));
+            return Err(Stop::Fail(TOKEN_PREFIX_REASON.to_owned()));
         }
         self.names = env_names().map_err(Stop::Unmeasured)?;
         let line = match self.names.len() {

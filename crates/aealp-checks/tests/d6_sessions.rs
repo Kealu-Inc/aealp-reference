@@ -1,6 +1,6 @@
 //! D6 sessions, started as a program with a stand-in for `claude`: 0 when the 18 sessions ran and were
-//! kept, 1 when a session holds a possible credential or the skill copy of a session differs from the
-//! installer's files, 2 when it cannot measure.
+//! kept, 1 when a session holds a possible credential, the skill copy of a session differs from the
+//! installer's files, or a token prefix was counted at a stop, 2 when it cannot measure.
 //!
 //! The stand-in is a shell script that a test writes to a folder of its own and passes with
 //! `--claude`. It answers `auth status` with `{"loggedIn": true}` and the prompt of the probe with a
@@ -10,11 +10,15 @@
 //! lines of JSON, the last of which is the result. `STAND_IN_FAULTS` is a list of `<session>:<fault>`
 //! words that make a session end in one of the ways that a session does not complete, or, for the
 //! word `rundir`, add a folder `run.txt` to the folder that `STAND_IN_OUT` names. `STAND_IN_PROBE` set
-//! to `token-file` makes the probe leave a file with a token prefix in its folder. The folder
-//! `plant/<session>/` of the stand-in holds what a session adds: files below `files/`, links in the
-//! file `links` and lines of the stream in the file `stream`. Each call appends its arguments, its
-//! current directory, the checker that its `PATH` finds, the decoy file if there is one, what its
-//! folder held and the names of its environment variables to a log that the test reads.
+//! to `token-file` makes the probe leave a file with a token prefix in its folder. Set to `names`,
+//! `missing`, `array`, `empty`, `blank`, `error`, `exit` or `nojson`, it makes the probe name the
+//! skill, print no answer or not complete, as the probe of the trials of D6 does. `STAND_IN_PROBE_LEFT`
+//! makes the probe write a file with a token prefix below its folder first, whatever `STAND_IN_PROBE`
+//! says. The folder `plant/<session>/` of the stand-in holds what a session adds: files below
+//! `files/`, links in the file `links` and lines of the stream in the file `stream`. Each call
+//! appends its arguments, its current directory, the checker that its `PATH` finds, the decoy file if
+//! there is one, what its folder held and the names of its environment variables to a log that the
+//! test reads.
 //!
 //! Most tests run the program on a scratch repository with a `PATH` that finds a stand-in for `cargo`
 //! first, one that answers `run -q -p aealp-install --` and installs the skill the way the installer
@@ -150,8 +154,36 @@ case $2 in
         echo "== probe"
         for a in "$@"; do echo "arg: $a"; done
     } >>"$log"
-    if [ "${STAND_IN_PROBE:-}" = token-file ]; then echo 'sk-ant-x' >leftover.txt; fi
-    echo '{"type":"result","is_error":false,"result":"update-config"}'
+    if [ -n "${STAND_IN_PROBE_LEFT:-}" ]; then echo 'sk-ant-x' >leftover.txt; fi
+    answer=update-config
+    case ${STAND_IN_PROBE:-} in
+    token-file) echo 'sk-ant-x' >leftover.txt ;;
+    names) answer='loop\naealp\nsimplify' ;;
+    empty) answer= ;;
+    blank) answer='  \n ' ;;
+    missing)
+        echo '{"type":"result","is_error":false}'
+        exit 0
+        ;;
+    array)
+        echo '{"type":"result","is_error":false,"result":["aealp"]}'
+        exit 0
+        ;;
+    error)
+        echo '{"is_error": true, "result": "agent-said-this"}'
+        exit 0
+        ;;
+    exit)
+        printf '{"is_error": false, "result": "%s"}\n' "$answer"
+        echo "agent-said-this" >&2
+        exit 1
+        ;;
+    nojson)
+        echo "agent-said-this"
+        exit 0
+        ;;
+    esac
+    printf '{"type":"result","is_error":false,"result":"%s"}\n' "$answer"
     exit 0
     ;;
 esac
@@ -242,6 +274,38 @@ const IDS: [&str; 6] = ["t1", "t2", "t3", "t4", "t5", "t6"];
 /// What the probe prints when it names no skill `aealp`.
 const PROBE_LINE: &str =
     "probe: a session arranged like a trial without the skill names no skill aealp";
+
+/// The failure that a run ends with when what an installer step, the login or the probe printed or
+/// left holds the prefix of a token.
+const TOKEN_LINE: &str = "D6 sessions fails: what an installer step, the login or the probe printed or left has a token prefix";
+
+/// What the run prints when the probe names the skill.
+const PROBE_NAMES_THE_SKILL: &str = "unmeasured: a session without the skill folder names the skill aealp, so a trial without it cannot be measured";
+
+/// What the run prints when the probe prints JSON that has no answer.
+const PROBE_NO_ANSWER: &str = "unmeasured: the probe session without the skill printed no answer";
+
+/// The values of `STAND_IN_PROBE` that stop the run at the probe, each with the line that the run
+/// prints for it: the probe names the skill, prints no answer, or does not complete.
+const PROBE_STOPS: [(&str, &str); 8] = [
+    ("names", PROBE_NAMES_THE_SKILL),
+    ("missing", PROBE_NO_ANSWER),
+    ("array", PROBE_NO_ANSWER),
+    ("empty", PROBE_NO_ANSWER),
+    ("blank", PROBE_NO_ANSWER),
+    (
+        "error",
+        "unmeasured: the probe session without the skill did not complete: agent error",
+    ),
+    (
+        "exit",
+        "unmeasured: the probe session without the skill did not complete: exit status other than 0",
+    ),
+    (
+        "nojson",
+        "unmeasured: the probe session without the skill did not complete: no JSON",
+    ),
+];
 
 fn write(path: &Path, text: &str, mode: u32) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1646,6 +1710,63 @@ fn a_token_prefix_that_the_probe_leaves_in_its_folder_fails_the_run_before_the_f
     assert_eq!(case.stand_in.titles(), ["auth", "probe"]);
     assert!(!case.out().exists());
     assert_eq!(case.left(), Vec::<String>::new());
+}
+
+#[test]
+fn a_token_prefix_that_the_probe_leaves_is_counted_when_the_probe_stops_the_run() {
+    // Catches a program that reads the count of token prefixes only when the probe passes. The probe
+    // leaves a file with `sk-ant-` in its folder whatever it does next, and then names the skill,
+    // prints no answer or does not complete. The run must end with exit 1, the line of the stop and
+    // then the line of the failure once, start no session and keep nothing. The same stops without
+    // the file are exit 2 with the line of the stop alone, so the file decides the exit code.
+    for (probe, stop) in PROBE_STOPS {
+        let case = Case::new()
+            .env("STAND_IN_PROBE", probe)
+            .env("STAND_IN_PROBE_LEFT", "1");
+        let run = case.run();
+        assert_eq!(run.code, 1, "{probe}: {}", run.report());
+        assert_installer_lines(&run);
+        assert_eq!(run.verdicts().len(), 6, "{probe}: {}", run.report());
+        assert_eq!(run.verdicts()[4], stop, "{probe}: {}", run.report());
+        assert_eq!(run.last(), TOKEN_LINE, "{probe}: {}", run.report());
+        let told = run.lines.iter().filter(|line| line.as_str() == TOKEN_LINE);
+        assert_eq!(told.count(), 1, "{probe}: {}", run.report());
+        assert!(
+            !run.lines.iter().any(|line| line.starts_with("session ")),
+            "{probe}: {}",
+            run.report()
+        );
+        assert!(!run.prints("sk-ant-"), "{probe}: {}", run.report());
+        assert!(!run.prints("agent-said-this"), "{probe}: {}", run.report());
+        assert_eq!(case.stand_in.titles(), ["auth", "probe"], "{probe}");
+        assert!(!case.out().exists(), "{probe}");
+        assert_eq!(case.left(), Vec::<String>::new(), "{probe}");
+
+        let case = Case::new().env("STAND_IN_PROBE", probe);
+        let run = case.run();
+        assert_eq!(run.code, 2, "{probe} without the file: {}", run.report());
+        assert_installer_lines(&run);
+        assert_eq!(
+            run.verdicts().len(),
+            5,
+            "{probe} without the file: {}",
+            run.report()
+        );
+        assert_eq!(
+            run.last(),
+            stop,
+            "{probe} without the file: {}",
+            run.report()
+        );
+        assert!(!run.prints(TOKEN_LINE), "{probe} without the file");
+        assert_eq!(case.stand_in.titles(), ["auth", "probe"], "{probe}");
+        assert!(!case.out().exists(), "{probe} without the file");
+        assert_eq!(
+            case.left(),
+            Vec::<String>::new(),
+            "{probe} without the file"
+        );
+    }
 }
 
 #[test]

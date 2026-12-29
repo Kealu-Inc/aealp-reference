@@ -40,7 +40,7 @@ A run starts one probe session and 18 sessions, and it runs `claude auth status`
 The program prints a line with the current time (UTC, RFC 3339), and then the lines below. It runs these steps in order, and it stops at the first step that does not hold or cannot be measured.
 
 1. The directory `--out`. The program looks at it before it starts anything. It must not exist or must be empty, it must not be inside the repository root, and no parent of it may hold a `.git` entry, whether a directory or a file. A link in the path is resolved before the program compares it with the root. Each refusal is an `unmeasured:` line that names `--out`.
-2. The installer steps, the login and the probe, as [trials.md](trials.md#what-it-does) describes them in its steps 1 to 3. A line of those steps that holds `sk-ant-` is not printed, and a run in which one of them held it, or in which the probe left a file that holds it, fails with `D6 sessions fails: what an installer step, the login or the probe printed or left has a token prefix`.
+2. The installer steps, the login and the probe, as [trials.md](trials.md#what-it-does) describes them in its steps 1 to 3. A line of those steps that holds `sk-ant-` is not printed, and a run in which one of them held it, or in which the probe left a file that holds it, fails with `D6 sessions fails: what an installer step, the login or the probe printed or left has a token prefix`. The run fails in the same way at any stop. When a stop follows a count, for example a probe that leaves the file and then names the skill, the program prints the line of the stop first, then that failure once, and exits 1 and not 2.
 3. The names of `$HOME/.env`. The program prints `env names: none` when the file is not there or holds none, and `env names: <n>` when it holds `n`. [The scan](#the-scan) says what the names are for.
 4. The scan control. The program builds fifteen buffers in memory and runs the scan over them. It prints `scan control: refused <n> of <n> fixtures`. When the scan accepts any of them, the program prints `unmeasured: the scan control did not refuse every fixture, so no session is run`, and exits 2 before it starts a session.
 5. The sessions. The program runs the six scenarios in order, and three sessions of each, one after the other. It prints one line for each session. [A session](#a-session) says what a session is.
@@ -134,8 +134,8 @@ Before the first session the program builds one buffer in memory for each prefix
 | Exit status | Meaning |
 | --- | --- |
 | 0 | All 18 sessions ran and were kept. Some may not have completed. |
-| 1 | A session holds a possible credential, a skill file of a session differs from the installer's file, or an installer step failed. |
-| 2 | The program could not measure. It prints `unmeasured: <reason>`, and it observed no failure. |
+| 1 | A session holds a possible credential, a skill file of a session differs from the installer's file, or an installer step failed. A token prefix that is counted in what an installer step, the login or the probe printed or left also ends the run with exit 1, and it does so when the probe stops the run too. |
+| 2 | The program could not measure. It prints `unmeasured: <reason>`, and it observed no failure, unless a token prefix was counted, which is exit 1. |
 
 Every line is written with its control characters escaped. The lines that can hold text that an agent chose are those for a skill file that is new and for an entry of the skill copy that is neither a file nor a folder, which name the path. The program scans the text of such a line before it prints it, one name of the path at a time, and a hit ends the run in the way that a hit in a kept file does. A line that holds `sk-ant-` is not printed, and `a line that holds a token prefix is not printed` stands in its place.
 
