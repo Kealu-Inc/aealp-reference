@@ -814,6 +814,11 @@ fn a_basis_may_name_the_section_of_the_verdict_text_and_the_example_report_shows
     let mut unlisted = report.clone();
     unlisted["output_artifacts"] = json!([]);
     assert_eq!(verdict("b", &unlisted), accepted());
+    // A list that is not empty and names other outputs only is accepted as well, so the checker asks
+    // neither that the list names that text nor that the list is empty.
+    let mut other = report.clone();
+    other["output_artifacts"] = json!([{ "artifact_id": "artifact-other-output" }]);
+    assert_eq!(verdict("b", &other), accepted());
     // The section that a basis names is not looked up: one that does not exist is accepted.
     let mut absent = report;
     absent["requirement_statuses"][0]["basis"] =
