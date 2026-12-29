@@ -34,7 +34,7 @@ Any other argument, and an option without its value, gives an `unmeasured:` line
 
 - `cargo`, which builds the checker and runs the installer.
 - The program `claude` on your `PATH`, or the path that you give with `--claude`, and a login that `claude` has stored. `claude auth status` must say that you are logged in.
-- A `claude` whose session, arranged like a trial without the skill, does not name the skill `aealp` as one that it can invoke. A skill that you installed for yourself can be named there. [What it does](#what-it-does) says why, in step 3.
+- A `claude` whose session, arranged like a trial without the skill, does not name the skill `aealp` as one that it can invoke. A skill that you installed for yourself can show up in its answer, and the run is unmeasured when the answer names `aealp`. [What it does](#what-it-does) says why, in step 3.
 
 ### What a run costs
 
@@ -57,14 +57,15 @@ The program prints a line with the current time (UTC, RFC 3339), and then the li
 3. The probe. A trial without the skill is meant to run in a session that has no skill of the user, and the program relies on `--setting-sources project` for that. The program starts one `claude` session that is arranged like a trial without the skill, and asks it for the names of the skills that it can invoke. The prompt is `Without using any tool, list the exact names of the skills that you can invoke, one per line. If you have none, write the single word none.`
    - The session has the command of [A trial](#a-trial) with this prompt, and the time limit of a trial.
    - Its `PATH` is that of a trial, except that the first directory is empty, because the probe needs no checker.
-   - Its current directory is a fresh empty folder below the temporary directory of the system. The program creates it with mode 700 and removes it when the probe is done.
+   - Its current directory is a fresh empty folder below the temporary directory of the system. The program creates it with mode 700, counts the token prefix in the files below it, and removes it when the probe is done.
    - The answer is the string member `result` of the JSON that the session prints.
 
    The probe is not a trial. It has no verdict, and it is in no count of trials. The run ends with exit 2, and no trial starts, in these cases:
 
    - `unmeasured: the probe session without the skill could not be started` when the session cannot be started.
    - `unmeasured: the probe session without the skill did not complete: <how>` when the session exited with a status other than 0, ran past the time limit, printed no JSON object with a boolean `is_error`, or has `is_error` true. `<how>` is `exit status other than 0`, `no exit status`, `time limit`, `no JSON` or `agent error`, as for a trial.
-   - `unmeasured: the probe session without the skill printed no answer` when the JSON has no member `result` that is a string.
+   - `unmeasured: the probe session without the skill printed no answer` when the JSON has no member `result` that is a string, or when that string is empty or holds white space alone.
+   - `unmeasured: cannot read the files of the folder of the probe session without the skill: <error>` when a file below the probe folder cannot be read, because the program counts the token prefix in those files.
    - `unmeasured: a session without the skill folder names the skill aealp, so a trial without it cannot be measured` when the answer holds `aealp`, in any letter case.
 
    When the answer holds no `aealp`, the program prints this line and goes on:
@@ -203,7 +204,7 @@ The program counts the occurrences of `sk-ant-` in these places:
 
 - What every `claude` process of the run wrote to its standard output and its standard error. That holds the probe, whose answer is counted and not printed.
 - What the checker wrote to its standard output and its standard error for the task of each trial.
-- Every regular file below the folder of each trial, once its agent has ended. That holds `task.json` and any other file that the agent wrote. A symbolic link below the folder is not followed. A file that cannot be read gives `unmeasured: cannot read the files of the folder of trial <with|without> the skill <n> of 3: <error>` and exit 2.
+- Every regular file below the folder of each trial and of the probe, once its agent has ended. That holds `task.json` and any other file that the agent wrote. A symbolic link below the folder is not followed. A file that cannot be read gives `unmeasured: cannot read the files of the folder of trial <with|without> the skill <n> of 3: <error>`, or `unmeasured: cannot read the files of the folder of the probe session without the skill: <error>`, and exit 2.
 
 The count is a total over these places, and an occurrence that two of them hold is counted once for each. A file that the agent added, whose name and body both hold `sk-ant-`, adds 2. A count above 0 is a failure, and the program does not print what it found.
 
@@ -213,7 +214,7 @@ Every line of the report goes through one step. A line that holds `sk-ant-` is n
 
 ## What it does not check
 
-- That the result says more than it does. The run is six sessions of an agent that does not repeat itself. Six sessions give 3 of 3 accepted with the skill and at most 2 of 3 accepted without it, with at least one task refused. That is not a statistical claim, and another run of the same repository can read otherwise.
+- That the result says more than it does. The run is seven sessions of an agent that does not repeat itself: one probe and six trials. The six trials give 3 of 3 accepted with the skill and at most 2 of 3 accepted without it, with at least one task refused. That is not a statistical claim, and another run of the same repository can read otherwise.
 - That a task is sensible. A task is accepted when the checker accepts it, so it has the items that the schema of exchange A requires. Nothing checks that its text states what the prompt says, or that its identifiers are the ones that the prompt gave.
 - That an agent used the skill, or that an agent without it lacked the skill. The check reads the verdict of the checker on the file. A task can be refused for a reason that has nothing to do with the skill.
 - That no copy of the skill reaches an agent without it by another way. The folder of a trial without the skill holds none. The probe in step 3 measures what one session says about its skills: the run is unmeasured when that session, arranged like a trial without the skill, names `aealp`. The probe does not read the configuration directory of the login, so it does not look for a skill under another name or for one that another place holds. The answer of a model can leave out a skill that it has, and one session is not each of the six trials. The probe therefore lowers the chance of a contrast that is not measured, and does not remove it. A run without the skill in which the checker refused no task is still unmeasured, as [Unmeasured](#unmeasured) says, whatever the probe answered.

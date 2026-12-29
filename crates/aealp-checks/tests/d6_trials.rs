@@ -194,6 +194,10 @@ case $2 in
     names-case) answer='I can invoke AEALP.' ;;
     near-miss) answer='aeal\nealp\nae-alp' ;;
     none) answer=none ;;
+    empty) answer= ;;
+    blank) answer='  \n ' ;;
+    token-file) echo 'sk-ant-x' >leftover.txt ;;
+    unreadable) echo 'x' >notes.md && chmod 000 notes.md ;;
     token-out) answer=sk-ant-x ;;
     token-names) answer='aealp sk-ant-x' ;;
     missing)
@@ -662,7 +666,8 @@ fn without_a_login_it_exits_2_and_starts_no_agent() {
 /// What the run prints when the probe session names the skill.
 const PROBE_NAMES_THE_SKILL: &str = "unmeasured: a session without the skill folder names the skill aealp, so a trial without it cannot be measured";
 
-/// What the run prints when the probe session printed JSON that has no string `result`.
+/// What the run prints when the probe session printed JSON that has no string `result`, or one that is
+/// empty or holds white space alone.
 const PROBE_NO_ANSWER: &str = "unmeasured: the probe session without the skill printed no answer";
 
 /// What the run prints when the probe session cannot be started.
@@ -803,16 +808,48 @@ fn a_probe_that_does_not_complete_exits_2_and_says_why() {
 }
 
 #[test]
-fn a_probe_that_prints_no_string_result_is_unmeasured_and_the_run_does_not_go_on() {
+fn a_probe_that_prints_no_answer_is_unmeasured_and_the_run_does_not_go_on() {
     // `missing` prints JSON with no `result`, and `array` one whose `result` is a list that holds the
-    // name. A program that takes the absence of an answer for a clean answer goes on and passes, and
-    // one that reads a `result` that is not a string as text stops with the line for a skill that is
-    // named.
-    for fault in ["missing", "array"] {
+    // name. `empty` prints a `result` that is the empty string, and `blank` one that holds blanks and
+    // a newline alone. A program that takes the absence of an answer for a clean answer goes on and
+    // passes, and one that reads a `result` that is not a string as text stops with the line for a
+    // skill that is named.
+    for fault in ["missing", "array", "empty", "blank"] {
         let case = Case::new().env("STAND_IN_PROBE", fault);
         let run = case.run();
         assert_stopped_at_the_probe(&case, &run, PROBE_NO_ANSWER, true, fault);
     }
+}
+
+#[test]
+fn a_file_of_the_probe_folder_that_cannot_be_read_is_unmeasured_and_the_run_does_not_go_on() {
+    // A process that may read any file reads this one too, and the fault does nothing. A program
+    // that counts the files of the probe folder and goes on when one cannot be read passes, and one
+    // that does not count them at all passes too.
+    let root = Command::new("id").arg("-u").output().unwrap();
+    if root.stdout == b"0\n" {
+        return;
+    }
+    let case = Case::new().env("STAND_IN_PROBE", "unreadable");
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    assert_eq!(run.verdicts().len(), 5, "{}", run.report());
+    let last = run.last();
+    assert!(
+        last.starts_with("unmeasured: cannot read the files of the folder of the probe session"),
+        "{}",
+        run.report()
+    );
+    assert!(last.contains(" without the skill: "), "{}", run.report());
+    let titles: Vec<String> = case.stand_in.calls().into_iter().map(|c| c.title).collect();
+    assert_eq!(titles, ["auth", "probe"], "{}", run.report());
+    assert!(!run.text.contains("D6 passes"), "{}", run.report());
+    assert!(
+        !run.text.lines().any(|line| line == PROBE_LINE),
+        "{}",
+        run.report()
+    );
+    assert_eq!(case.left(), Vec::<String>::new(), "{}", run.report());
 }
 
 #[test]
@@ -1302,16 +1339,18 @@ fn a_token_prefix_in_the_output_of_the_login_is_counted() {
 }
 
 #[test]
-fn a_token_prefix_in_what_the_probe_printed_exits_1_and_the_answer_is_not_printed() {
+fn a_token_prefix_in_what_the_probe_printed_or_wrote_exits_1_and_the_answer_is_not_printed() {
     // The probe is a `claude` process of the run, so what it prints is counted like what a trial
     // prints. `token-out` puts one prefix in its answer, on standard output, and `token-err` puts one
-    // on standard error: the run goes on to its last trial and fails there. `token-names` puts one in
+    // on standard error, and `token-file` writes one into a file below its own folder and ends clean:
+    // the run goes on to its last trial and fails there. `token-names` puts one in
     // an answer that also names the skill: the run stops at the probe, and still fails with the count.
-    // A program that starts the probe without counting what it printed exits 0 for the first two,
-    // and prints `token prefix count: 0` or none for the third, so each of the three fails.
+    // A program that starts the probe without counting what it printed or wrote exits 0 for the first
+    // three, and prints `token prefix count: 0` or none for the fourth, so each of the four fails.
     for (probe, stops_at_the_probe) in [
         ("token-out", false),
         ("token-err", false),
+        ("token-file", false),
         ("token-names", true),
     ] {
         let case = Case::new().env("STAND_IN_PROBE", probe);
