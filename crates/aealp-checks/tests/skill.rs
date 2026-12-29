@@ -457,7 +457,7 @@ fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_sea
     // running it runs whatever the name stands on. The skill asks the user for the path instead.
     let text = skill();
     let part = flat(section(&text, "## Write and check a record"));
-    let prohibition = "Do not search for a file named `aealp-check` and run what you find, because a file found by its name is not one that the user has named as the checker.";
+    let prohibition = "Do not search for a file named `aealp-check`, with find, a glob or a listing of folders, and do not run what you find, because a file found by its name is not one that the user has named as the checker.";
     for statement in [
         "When it is neither on the PATH nor in a clone, ask the user for the path of the checker file, and run that file as `<checker> --exchange a|b|c <file>`, where `<checker>` is the path that the user gives.",
         prohibition,
@@ -500,6 +500,39 @@ fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_sea
             "step 2 holds {word:?} outside the sentence that forbids the search"
         );
     }
+}
+
+#[test]
+fn a_refused_call_is_not_a_run_of_the_checker_and_the_plain_form_is_run_again() {
+    // A rule that allows the checker may allow only the command typed as step 2 gives it. A call in
+    // another form can be refused, and a refused call has not run the checker, so the skill says
+    // to run the plain form again, and that a second refusal leaves no checker to run.
+    let text = skill();
+    let part = flat(section(&text, "## Write and check a record"));
+    let plain = "Type it as one plain command that starts with `aealp-check`, with no `cd`, pipe, redirect or file path before it, because a rule that allows the checker may allow only that form.";
+    let refused = "A refused call is not a run of the checker: run the plain form again, and if that is refused too, no checker can be run.";
+    for statement in [plain, refused] {
+        assert!(
+            part.contains(statement),
+            "{statement:?} is not in the section"
+        );
+    }
+    // Both stand in step 2: after the form for a checker on the PATH and before the form for a
+    // clone, in this order.
+    let from = part
+        .find("2. Run `aealp-check")
+        .expect("step 2 is in the section");
+    let to = part
+        .find("3. Fix every refusal line")
+        .expect("step 3 is in the section");
+    let step = &part[from..to];
+    let at = |needle: &str| {
+        step.find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not in step 2"))
+    };
+    assert!(at("is on the PATH.") < at(plain));
+    assert!(at(plain) < at(refused));
+    assert!(at(refused) < at("When you are in a clone"));
 }
 
 #[test]
