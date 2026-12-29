@@ -60,12 +60,13 @@
 //! then the `unmeasured:` line, and exits 1. It is a failure too when a later trial did not complete:
 //! the run tells the `unmeasured:` line of the stop and then the failure, and exits 1.
 //!
-//! Every line is written with its control characters escaped ([`crate::escape_controls`]) and goes
-//! through `Run::push`, which counts the prefixes of a token in it and prints a line that holds one as
-//! `a line that holds a token prefix is not printed`. No line holds what a `claude` process printed.
-//! The one line that holds what the checker printed is the reason of a refusal, which is left out
-//! when it holds the prefix. The line for an argument that the program does not take is made before
-//! a run exists ([`argument_error_line`]) and is withheld in the same way.
+//! Every line is written with its control characters escaped ([`crate::escape_controls`]). Every line
+//! but those of `Run::print` goes through `Run::push`, which counts the prefixes of a token in it and
+//! prints a line that holds one as `a line that holds a token prefix is not printed`. `Run::print`
+//! adds a line that the program composed from text of its own. No line holds what a `claude` process
+//! printed. The one line that holds what the checker printed is the reason of a refusal, which is
+//! left out when it holds the prefix. The line for an argument that the program does not take is made
+//! before a run exists ([`argument_error_line`]) and is withheld in the same way.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -882,9 +883,10 @@ impl<'a> Run<'a> {
 }
 
 impl Run<'_> {
-    /// Adds `line` to what the run prints. Every line goes through here, so that one that holds the
-    /// prefix of a token is counted and not printed, whatever it was made from: the name of a file
-    /// that an agent chose, a message of the system, or anything else that a process said.
+    /// Adds `line` to what the run prints. Every line but those that `print` adds goes through here, so
+    /// that one that holds the prefix of a token is counted and not printed, whatever it was made
+    /// from: the name of a file that an agent chose, a message of the system, or anything else that a
+    /// process said.
     fn push(&mut self, line: String) {
         let found = count_token_prefixes(line.as_bytes());
         if found == 0 {

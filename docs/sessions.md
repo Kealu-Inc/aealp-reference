@@ -88,7 +88,7 @@ The session completes when `claude` started, exited with status 0, printed its o
 - `no exit status`, when its status could not be read.
 - `exit status other than 0`.
 - `output not read to its end`, when a process that `claude` started still held the pipe of its standard output two seconds after `claude` ended.
-- `no JSON`, when no line of the output is JSON with a boolean `is_error`.
+- `no JSON`, when no line of the output is JSON, or when the last line that is JSON has no boolean `is_error`.
 - `agent error`, when the last line of JSON has an `is_error` that is true.
 
 A session that does not complete is kept like one that does, and it counts as a session. No session is dropped, and none is run again. The program removes the folder of a session once the session is kept. The folder of a session with a hit stays where it is.
@@ -104,7 +104,7 @@ For each session the program makes the folder `<out>/<scenario>-<n>/`, for examp
 
 Every file has mode 600 and every folder has mode 700.
 
-The file `<out>/run.txt` has one line for each kept session: the scenario, the number, the status, and the sha256 of each kept file as `<path>=<sha256>`, separated by tabs, with the paths below the folder of the session. After those lines come the commit of the repository root when the program can read it from the files of `.git`, the line `started <time>` and the line `ended <time>`, both in UTC. A run that stopped before its last session has the line `stopped after <k> of 18 sessions` before the commit.
+The file `<out>/run.txt` has one line for each kept session: the scenario, the number, the status, and the sha256 of each kept file as `<path>=<sha256>`, separated by tabs, with the paths below the folder of the session. After those lines come the commit of the repository root when the program can read it from the files of `.git`, the line `started <time>` and the line `ended <time>`, both in UTC. A run that stopped before its last session has the line `stopped after <k> of 18 sessions` before the commit. When a run stopped and the file cannot be written, the program prints `unmeasured: cannot write run.txt: <reason>` before the line of the stop, and the exit status is that of the stop.
 
 ## The scan
 
@@ -137,7 +137,7 @@ Before the first session the program builds one buffer in memory for each prefix
 | 1 | A session holds a possible credential, a skill file of a session differs from the installer's file, or an installer step failed. |
 | 2 | The program could not measure. It prints `unmeasured: <reason>`, and it observed no failure. |
 
-Every line is written with its control characters escaped. The one line that can hold text that an agent chose is the line for a skill file that is new, which names the file. A line that holds `sk-ant-` is not printed, and `a line that holds a token prefix is not printed` stands in its place.
+Every line is written with its control characters escaped. The lines that can hold text that an agent chose are those for a skill file that is new and for an entry of the skill copy that is neither a file nor a folder, which name the path. The program scans the text of such a line before it prints it, one name of the path at a time, and a hit ends the run in the way that a hit in a kept file does. A line that holds `sk-ant-` is not printed, and `a line that holds a token prefix is not printed` stands in its place.
 
 ## What it does not check
 
