@@ -397,7 +397,11 @@ impl Keeper<'_> {
         self.create_out()?;
         let result = self.run_all(&loaded, &wrote, &tools);
         // A run that stopped keeps the sessions that it kept, and says so; its exit code is the stop's.
+        // A write of run.txt that failed too is told before the line of the stop.
         let written = self.write_run_txt(root, result.is_ok());
+        if let (Err(_), Err(Stop::Unmeasured(reason))) = (&result, &written) {
+            self.run.say(format!("unmeasured: {reason}"));
+        }
         result?;
         written?;
         if self.incomplete > 0 {
@@ -457,7 +461,7 @@ impl Keeper<'_> {
         let after = read_folder(folder.path(), &name)?;
         if let Some(difference) = skill_difference(folder.path(), wrote) {
             // The difference can hold a file name that the agent chose, so it is scanned like the rest.
-            let hits = scan(difference.as_bytes(), &PATTERNS, &self.names);
+            let hits = scan_difference(&difference, &PATTERNS, &self.names);
             if !hits.is_empty() {
                 return Err(self.hit(&name, &folder.keep(), &hits));
             }
@@ -851,6 +855,18 @@ fn scan_capture(capture: &Capture, patterns: &[&str], names: &[Vec<u8>]) -> Vec<
             let bytes = component.as_os_str().as_bytes();
             add_counts(&mut total, &count_hits(bytes, patterns, names));
         }
+    }
+    hits_named(&total, patterns)
+}
+
+/// The scan of the text of a difference of the skill copy, which holds a path that the agent chose.
+/// The text is cut at each slash and each part is scanned by itself, as the names of the kept files
+/// are, so that a name of the form `NAME=` is a hit below a folder of the copy as it is at the root,
+/// and in the reason for a link, which holds the whole path.
+fn scan_difference(text: &str, patterns: &[&str], names: &[Vec<u8>]) -> Vec<(String, usize)> {
+    let mut total = vec![0usize; patterns.len().saturating_add(1)];
+    for part in text.split('/') {
+        add_counts(&mut total, &count_hits(part.as_bytes(), patterns, names));
     }
     hits_named(&total, patterns)
 }
@@ -1324,14 +1340,48 @@ mod tests {
     }
 
     #[test]
+    fn a_difference_of_the_skill_copy_is_scanned_one_part_of_its_path_at_a_time() {
+        // Catches a scan of the text as one line, which finds a name line at the root of the skill copy
+        // and misses it below a folder of the copy and in the reason for a link, which holds the path.
+        let names = vec![b"K".to_vec()];
+        for text in [
+            "K=1 is new",
+            "refs/K=1 is new",
+            "refs/more/K=1/x is new",
+            "cannot read the copy: /s/K=1 is neither a file nor a directory",
+            "cannot read the copy: /s/refs/K=1 is neither a file nor a directory",
+        ] {
+            assert_eq!(
+                scan_difference(text, &PATTERNS, &names),
+                [(NAME_PATTERN.to_owned(), 1)],
+                "{text}"
+            );
+        }
+        for text in ["refs/KK=1 is new", "refs/x K=1 is new", "refs/K =1 is new"] {
+            assert!(
+                scan_difference(text, &PATTERNS, &names).is_empty(),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            scan_difference("refs/ghp_x/ghp_y is new", &PATTERNS, &[]),
+            [("ghp_".to_owned(), 2)]
+        );
+    }
+
+    #[test]
     fn a_manifest_lists_files_by_hash_and_links_as_links_sorted_by_the_bytes_of_the_path() {
         // Catches a manifest that follows a link, lists the skill copy, or sorts by something other
-        // than the bytes of the path.
+        // than the bytes of the path. By the bytes `c.d` stands before `c/d`, and by the parts of the
+        // path `c/d` stands before `c.d`.
         let scratch = Scratch::new().unwrap();
         let dir = scratch.path();
         fs::create_dir_all(dir.join("b")).unwrap();
         fs::write(dir.join("b/x"), "x").unwrap();
         fs::write(dir.join("a.b"), "ab").unwrap();
+        fs::create_dir_all(dir.join("c")).unwrap();
+        fs::write(dir.join("c/d"), "d").unwrap();
+        fs::write(dir.join("c.d"), "cd").unwrap();
         std::os::unix::fs::symlink("nowhere", dir.join("a")).unwrap();
         fs::create_dir_all(dir.join(".claude/skills/aealp")).unwrap();
         fs::write(dir.join(".claude/skills/aealp/SKILL.md"), "skill").unwrap();
@@ -1340,10 +1390,12 @@ mod tests {
         assert_eq!(
             manifest(&entries),
             format!(
-                ".claude/other\t{}\na\tlink\na.b\t{}\nb/x\t{}\n",
+                ".claude/other\t{}\na\tlink\na.b\t{}\nb/x\t{}\nc.d\t{}\nc/d\t{}\n",
                 sha256::hex(b"o"),
                 sha256::hex(b"ab"),
-                sha256::hex(b"x")
+                sha256::hex(b"x"),
+                sha256::hex(b"cd"),
+                sha256::hex(b"d")
             )
         );
     }
@@ -1362,7 +1414,7 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_is_read_from_a_loose_reference_a_packed_one_or_a_detached_head() {
+    fn a_commit_is_read_from_a_loose_reference_or_a_detached_head() {
         // Catches a commit that is read from a reference that does not name one, or from a head
         // that is no commit.
         let hex = "0123456789abcdef0123456789abcdef01234567";

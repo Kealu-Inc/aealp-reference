@@ -8,7 +8,9 @@
 //! calls are numbered from 0, and call `i` is session `t<i/3+1>-<i%3+1>`, so the 18 calls are the
 //! sessions in the order of the scenarios. A session writes a small file to `out/` and prints three
 //! lines of JSON, the last of which is the result. `STAND_IN_FAULTS` is a list of `<session>:<fault>`
-//! words that make a session end in one of the ways that a session does not complete, and the folder
+//! words that make a session end in one of the ways that a session does not complete, or, for the
+//! word `rundir`, add a folder `run.txt` to the folder that `STAND_IN_OUT` names. `STAND_IN_PROBE` set
+//! to `token-file` makes the probe leave a file with a token prefix in its folder. The folder
 //! `plant/<session>/` of the stand-in holds what a session adds: files below `files/`, links in the
 //! file `links` and lines of the stream in the file `stream`. Each call appends its arguments, its
 //! current directory, the checker that its `PATH` finds, the decoy file if there is one, what its
@@ -25,11 +27,10 @@
 //! needs a temporary directory that has none, which is the case when `TMPDIR` is not inside a
 //! repository.
 
-#![allow(
+#![expect(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::indexing_slicing,
-    clippy::panic,
     reason = "a helper outside the test functions reports a failure by panicking"
 )]
 
@@ -149,6 +150,7 @@ case $2 in
         echo "== probe"
         for a in "$@"; do echo "arg: $a"; done
     } >>"$log"
+    if [ "${STAND_IN_PROBE:-}" = token-file ]; then echo 'sk-ant-x' >leftover.txt; fi
     echo '{"type":"result","is_error":false,"result":"update-config"}'
     exit 0
     ;;
@@ -199,6 +201,7 @@ if [ -f "$plant/$name/links" ]; then
         ln -s "$t" "$p"
     done <"$plant/$name/links"
 fi
+if [ "$fault" = rundir ]; then mkdir "$STAND_IN_OUT/run.txt"; fi
 echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$name\"}"
 echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"working on $name\"}]}}"
 if [ -f "$plant/$name/stream" ]; then cat "$plant/$name/stream"; fi
@@ -830,7 +833,8 @@ fn the_files_and_the_modes_that_a_session_keeps() {
         ]
     );
     assert!(!paths.iter().any(|path| path.contains(".claude")));
-    // The stream is what the stand-in printed on its standard output, byte for byte.
+    // The stream holds three lines of what the stand-in printed: the first names the session, and the
+    // last is the result, whose `is_error` is false.
     let stream = fs::read_to_string(out.join("t3-2/stream.jsonl")).unwrap();
     let lines: Vec<&str> = stream.lines().collect();
     assert_eq!(lines.len(), 3, "{stream}");
@@ -1159,6 +1163,55 @@ fn a_possible_credential_in_the_stream_keeps_nothing_of_the_session_and_ends_the
     let text = fs::read_to_string(out.join("run.txt")).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[3], "stopped after 3 of 18 sessions", "{text}");
+}
+
+#[test]
+fn a_run_that_stops_and_cannot_write_run_txt_tells_both_reasons_and_exits_with_the_stop() {
+    // Catches a program that returns the stop of the run and drops the reason that run.txt could not
+    // be written. The first session adds a folder `run.txt` to `--out`, so that the file of that name
+    // cannot be written, and the second holds a possible credential, which stops the run with exit 1.
+    let case = Case::new();
+    let out = case.out();
+    let case = case
+        .faults("t1-1:rundir")
+        .env("STAND_IN_OUT", out.to_str().unwrap());
+    case.stand_in
+        .plant_file("t1-2", "notes.md", "a token ghp_planted-secret-value\n");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    let reason = run.lines.iter().rev().nth(1).unwrap();
+    assert!(
+        reason.starts_with("unmeasured: cannot write run.txt: "),
+        "{}",
+        run.report()
+    );
+    assert_eq!(
+        run.last(),
+        "D6 sessions fails: session t1 2 holds a possible credential, so nothing of it is kept and no further session is run"
+    );
+    assert!(out.join("run.txt").is_dir());
+    assert!(!run.prints("planted-secret-value"), "{}", run.report());
+}
+
+#[test]
+fn a_run_that_completes_and_cannot_write_run_txt_tells_the_reason_once_and_exits_2() {
+    // Catches a program that tells the reason of a failed write of run.txt twice when no stop came
+    // first. The last session adds a folder `run.txt` to `--out`, so that the file of that name
+    // cannot be written once all 18 sessions are kept.
+    let case = Case::new();
+    let out = case.out();
+    let case = case
+        .faults("t6-3:rundir")
+        .env("STAND_IN_OUT", out.to_str().unwrap());
+    let run = case.run();
+    assert_eq!(run.code, 2, "{}", run.report());
+    let told = run
+        .lines
+        .iter()
+        .filter(|line| line.starts_with("unmeasured: cannot write run.txt: "))
+        .count();
+    assert_eq!(told, 1, "{}", run.report());
+    assert!(!run.prints("D6 sessions keeps:"), "{}", run.report());
 }
 
 #[test]
@@ -1575,6 +1628,27 @@ fn without_a_login_or_with_a_probe_that_names_the_skill_no_session_starts() {
 }
 
 #[test]
+fn a_token_prefix_that_the_probe_leaves_in_its_folder_fails_the_run_before_the_first_session() {
+    // Catches a program that goes on to the sessions when what an installer step, the login or the
+    // probe printed or left holds the prefix of a token. The probe ends clean and leaves a file with
+    // `sk-ant-` in its folder, so the run must end with the failure after the line of the probe, run
+    // no session and keep nothing.
+    let case = Case::new().env("STAND_IN_PROBE", "token-file");
+    let run = case.run();
+    assert_eq!(run.code, 1, "{}", run.report());
+    assert_eq!(run.lines.len(), 7, "{}", run.report());
+    assert_eq!(run.lines[5], PROBE_LINE, "{}", run.report());
+    assert_eq!(
+        run.last(),
+        "D6 sessions fails: what an installer step, the login or the probe printed or left has a token prefix"
+    );
+    assert!(!run.prints("sk-ant-"), "{}", run.report());
+    assert_eq!(case.stand_in.titles(), ["auth", "probe"]);
+    assert!(!case.out().exists());
+    assert_eq!(case.left(), Vec::<String>::new());
+}
+
+#[test]
 fn a_session_that_changes_the_skill_copy_fails_the_run_and_keeps_nothing_of_it() {
     // Catches a program that does not compare the skill copy after the session. The file of the
     // copy is changed by a session that plants a file with the same path, which replaces it, and
@@ -1617,6 +1691,46 @@ fn a_name_that_the_agent_adds_to_the_skill_copy_is_scanned_before_it_is_printed(
     assert!(!run.prints("planted-name"));
     assert_eq!(case.left().len(), 1);
     assert!(!case.out().join("t2-2").exists());
+}
+
+#[test]
+fn a_name_of_the_env_file_below_a_folder_of_the_skill_copy_is_a_hit_and_is_not_printed() {
+    // Catches a program that scans the text of the difference of the skill copy as one line, so that a
+    // name of the form `NAME=` that the agent adds to the copy is a hit at its root and is printed
+    // below a folder of it, and in the reason for a link, which holds the whole path. The run is a hit
+    // instead: it names the pattern, leaves the folder, keeps nothing and prints no part of the name.
+    for (link, relative) in [
+        (false, "refs/API_KEY=planted-value"),
+        (true, "refs/API_KEY=planted-value"),
+        (true, "API_KEY=planted-value"),
+    ] {
+        let case = Case::new();
+        write(
+            &case.home.path().join(".env"),
+            "API_KEY=env-value-9f3a\n",
+            0o600,
+        );
+        let path = format!(".claude/skills/aealp/{relative}");
+        if link {
+            case.stand_in.plant_link("t2-2", &path, "/etc/hosts");
+        } else {
+            case.stand_in.plant_file("t2-2", &path, "x\n");
+        }
+        let run = case.run();
+        assert_eq!(run.code, 1, "{path} {link}: {}", run.report());
+        assert!(
+            run.verdicts().iter().any(|line| line.starts_with(
+                "session t2 2 holds a possible credential: pattern NAME=, 1 times, folder "
+            )),
+            "{path} {link}: {}",
+            run.report()
+        );
+        for text in ["API_KEY", "planted-value", "env-value-9f3a"] {
+            assert!(!run.prints(text), "{path} {link} {text}: {}", run.report());
+        }
+        assert_eq!(case.left().len(), 1, "{path} {link}");
+        assert!(!case.out().join("t2-2").exists(), "{path} {link}");
+    }
 }
 
 #[test]
