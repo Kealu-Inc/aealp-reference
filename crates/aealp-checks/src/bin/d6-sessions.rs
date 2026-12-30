@@ -7,7 +7,8 @@
 //! file that the installer wrote, or an installer step failed, or a token prefix was counted in what
 //! an installer step, the login or the probe printed or left, at any stop of the run. Exit 2:
 //! unmeasured: the login, the probe, `--out` or a folder cannot be used or made, or the scan control
-//! did not refuse every fixture, and no token prefix was counted in what those printed or left.
+//! did not refuse every fixture, and no token prefix was counted in what an installer step, the login
+//! or the probe printed or left.
 //!
 //! The repository root is the current directory, or the directory given with `--root`. `--claude
 //! <path>`, `--checker <file>` and `--time-limit <seconds>` are those of `d6`. `--out <dir>` names
