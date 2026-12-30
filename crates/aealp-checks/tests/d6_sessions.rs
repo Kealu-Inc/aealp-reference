@@ -1827,7 +1827,11 @@ fn a_token_prefix_in_a_line_of_an_installer_step_is_counted_when_that_step_stops
             "step fails, held {held}: {}",
             run.report()
         );
-        assert!(!run.prints("sk-ant-"), "{}", run.report());
+        assert!(
+            !run.prints("sk-ant-"),
+            "step fails, held {held}: {}",
+            run.report()
+        );
         assert!(case.stand_in.calls().is_empty(), "step fails, held {held}");
         assert!(!case.out().exists(), "step fails, held {held}");
     }
