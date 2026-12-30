@@ -435,7 +435,7 @@ fn the_section_on_writing_and_checking_a_record_says_what_to_do_in_order() {
     let in_order = [
         "Write the record to the file the user names.",
         "Run `aealp-check --exchange a|b|c <file>` when `aealp-check` is on the PATH.",
-        "When you are in a clone of the repository, run `cargo run -q -p aealp-check -- --exchange a|b|c <file>` instead.",
+        "When it is not on the PATH and you are in a clone of the repository, run `cargo run -q -p aealp-check -- --exchange a|b|c <file>` instead.",
         "Fix every refusal line, and run the command again.",
         "Answer only when the command prints `accepted`.",
         "When no checker can be run, write the record all the same, and say in your answer that the record is unchecked.",
@@ -453,8 +453,8 @@ fn the_section_on_writing_and_checking_a_record_says_what_to_do_in_order() {
 
 #[test]
 fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_searched_for() {
-    // A file that an agent finds by its name is not one that anyone named as the checker, and
-    // running it runs whatever the name stands on. The skill asks the user for the path instead.
+    // A file that an agent finds by its name is not one that the user has named as the checker, so
+    // the skill asks the user for the path instead.
     let text = skill();
     let part = flat(section(&text, "## Write and check a record"));
     let prohibition = "Do not search for a file named `aealp-check`, with find, a glob or a listing of folders, and do not run what you find, because a file found by its name is not one that the user has named as the checker.";
@@ -483,23 +483,60 @@ fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_sea
         .find("3. Fix every refusal line")
         .expect("step 3 is in the section");
     let step = part[from..to].replace(prohibition, "");
-    for word in [
-        "search",
-        "look for",
-        "locate",
-        "scan",
-        "find",
-        "discover",
-        "directories",
-        "/usr/local/bin",
-        "~/.local/bin",
-        "PATH variable",
-    ] {
-        assert!(
-            !step.contains(word),
-            "step 2 holds {word:?} outside the sentence that forbids the search"
-        );
-    }
+    assert_eq!(
+        search_words_in(&step),
+        Vec::<&str>::new(),
+        "step 2 holds a word outside the sentence that forbids the search"
+    );
+    // The same list finds a step 2 that allows a listing of folders or a glob.
+    let allowing = format!("{step} Take a listing of the folders, or expand a glob.");
+    assert_eq!(search_words_in(&allowing), ["glob", "listing", "folders"]);
+}
+
+/// The words that step 2 of the skill may not hold outside the sentence that forbids the search.
+const SEARCH_WORDS: &[&str] = &[
+    "search",
+    "look for",
+    "locate",
+    "scan",
+    "find",
+    "discover",
+    "directories",
+    "/usr/local/bin",
+    "~/.local/bin",
+    "PATH variable",
+    "glob",
+    "listing",
+    "folders",
+];
+
+/// The words of `SEARCH_WORDS` that `step` holds, in the order of the list.
+fn search_words_in(step: &str) -> Vec<&'static str> {
+    SEARCH_WORDS
+        .iter()
+        .copied()
+        .filter(|word| step.contains(*word))
+        .collect()
+}
+
+#[test]
+fn a_clone_with_the_checker_on_the_path_runs_the_path_form_and_not_the_cargo_form() {
+    // A rule that allows the checker may allow only the form that the checker is installed as. An
+    // agent in a clone where `aealp-check` is also on the PATH runs the PATH form first, and the cargo
+    // form is for a clone where it is not on the PATH, so a rule that allows the PATH form alone
+    // does not stop the agent twice at the cargo form with the PATH form untried.
+    let text = skill();
+    let part = flat(section(&text, "## Write and check a record"));
+    assert!(
+        part.contains(
+            "When it is not on the PATH and you are in a clone of the repository, run `cargo run"
+        ),
+        "the cargo form is not given for a clone where the checker is not on the PATH"
+    );
+    assert!(
+        !part.contains("When you are in a clone of the repository, run `cargo run"),
+        "the cargo form is still given for every clone"
+    );
 }
 
 #[test]
@@ -530,8 +567,11 @@ fn a_call_that_a_rule_stops_is_not_a_run_of_the_checker_and_the_plain_form_is_ru
         step.find(needle)
             .unwrap_or_else(|| panic!("{needle:?} is not in step 2"))
     };
-    assert!(at("is on the PATH.") < at("When you are in a clone"));
-    assert!(at("When you are in a clone") < at("When it is neither on the PATH nor in a clone"));
+    assert!(at("is on the PATH.") < at("When it is not on the PATH and you are in a clone"));
+    assert!(
+        at("When it is not on the PATH and you are in a clone")
+            < at("When it is neither on the PATH nor in a clone")
+    );
     assert!(at("When it is neither on the PATH nor in a clone") < at(plain));
     assert!(at(plain) < at(stopped));
     assert!(at(stopped) < at("Do not search for a file named"));
