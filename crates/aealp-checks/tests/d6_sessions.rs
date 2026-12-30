@@ -1762,7 +1762,11 @@ fn a_token_prefix_that_the_probe_leaves_is_counted_when_the_probe_stops_the_run(
             run.report()
         );
         assert!(!run.prints(TOKEN_LINE), "{probe} without the file");
-        assert_eq!(case.stand_in.titles(), ["auth", "probe"], "{probe}");
+        assert_eq!(
+            case.stand_in.titles(),
+            ["auth", "probe"],
+            "{probe} without the file"
+        );
         assert!(!case.out().exists(), "{probe} without the file");
         assert_eq!(
             case.left(),
@@ -1792,12 +1796,14 @@ fn a_token_prefix_in_the_path_of_out_is_not_counted_as_one_that_a_source_printed
 }
 
 #[test]
-fn a_token_prefix_that_an_installer_step_prints_is_counted_when_that_step_stops_the_run() {
+fn a_token_prefix_in_a_line_of_an_installer_step_is_counted_when_that_step_stops_the_run() {
     // Catches a program that reads the count of token prefixes only when the probe passes. Two stops
     // end the run in the installer steps: a step that fails, and a step that cannot be measured,
-    // which prints its own line and gives exit 2. Each holds the prefix in a line that the step
-    // printed, so each ends with exit 1 and the line of the failure told once, and starts no agent.
-    // The same stops without the prefix end as they did: exit 1 and exit 2 without that line.
+    // which prints its own line and gives exit 2. Each holds the prefix in a line of the step, so each
+    // ends with exit 1 and the line of the failure told once, and starts no agent. In the second the
+    // step makes its line from the path of the root, and the prefix stands in the name of the root:
+    // a line of an installer step counts whatever it was made from. The same stops without the prefix
+    // end as they did: exit 1 and exit 2 without that line.
     let failed = "D6 sessions fails: installer step 1 did not pass";
     for held in [true, false] {
         let case = Case::new();
@@ -1845,7 +1851,11 @@ fn a_token_prefix_that_an_installer_step_prints_is_counted_when_that_step_stops_
         if held {
             assert_eq!(run.code, 1, "step cannot be measured: {}", run.report());
             assert_eq!(run.last(), TOKEN_LINE, "{}", run.report());
-            assert!(run.lines.iter().any(|line| line.as_str() == WITHHELD));
+            assert!(
+                run.lines.iter().any(|line| line.as_str() == WITHHELD),
+                "step cannot be measured, held {held}: {}",
+                run.report()
+            );
         } else {
             assert_eq!(run.code, 2, "step cannot be measured: {}", run.report());
             assert!(
@@ -1855,9 +1865,79 @@ fn a_token_prefix_that_an_installer_step_prints_is_counted_when_that_step_stops_
             );
             assert!(!run.prints(TOKEN_LINE), "{}", run.report());
         }
-        assert!(!run.prints("sk-ant-"), "{}", run.report());
+        assert!(
+            !run.prints("sk-ant-"),
+            "step cannot be measured, held {held}: {}",
+            run.report()
+        );
         assert!(case.stand_in.calls().is_empty(), "held {held}");
         assert!(!case.out().exists(), "held {held}");
+    }
+}
+
+#[test]
+fn a_token_prefix_that_the_login_prints_is_counted_when_the_login_stops_the_run() {
+    // Catches a program that ends the run with exit 2, the exit of a login that cannot be used, when
+    // the login printed a token prefix and then stopped the run. The login prints a line with `sk-ant-`
+    // and says that it is not logged in. The run must end with exit 1, the line of the stop and then
+    // the line of the failure once, start no probe and no session, and print no prefix. The same login
+    // without the prefix is exit 2 with the line of the stop alone, so the prefix decides the exit code.
+    for held in [true, false] {
+        let case = Case::new();
+        let said = if held { "sk-ant-x" } else { "nothing" };
+        let script = fs::read_to_string(case.stand_in.path()).unwrap();
+        fs::write(
+            case.stand_in.path(),
+            script.replace(
+                "{\"loggedIn\": true}",
+                &format!("{{\"loggedIn\": false, \"note\": \"{said}\"}}"),
+            ),
+        )
+        .unwrap();
+        let run = case.run();
+        assert_installer_lines(&run);
+        if held {
+            assert_eq!(run.code, 1, "login prints the prefix: {}", run.report());
+            assert_eq!(
+                run.last(),
+                TOKEN_LINE,
+                "login prints the prefix: {}",
+                run.report()
+            );
+            let told = run.lines.iter().filter(|line| line.as_str() == TOKEN_LINE);
+            assert_eq!(told.count(), 1, "login prints the prefix: {}", run.report());
+            assert!(
+                run.lines
+                    .iter()
+                    .any(|line| line.as_str() == "unmeasured: not logged in"),
+                "login prints the prefix: {}",
+                run.report()
+            );
+        } else {
+            assert_eq!(run.code, 2, "login prints no prefix: {}", run.report());
+            assert_eq!(
+                run.last(),
+                "unmeasured: not logged in",
+                "login prints no prefix: {}",
+                run.report()
+            );
+            assert!(
+                !run.prints(TOKEN_LINE),
+                "login prints no prefix: {}",
+                run.report()
+            );
+        }
+        assert!(
+            !run.prints("sk-ant-"),
+            "login prints the prefix {held}: {}",
+            run.report()
+        );
+        assert_eq!(
+            case.stand_in.titles(),
+            ["auth"],
+            "login prints the prefix {held}"
+        );
+        assert!(!case.out().exists(), "login prints the prefix {held}");
     }
 }
 

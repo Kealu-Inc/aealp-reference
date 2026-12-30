@@ -308,10 +308,12 @@ impl Keeper<'_> {
             .and_then(|()| self.run.install_steps(root))
             .and_then(|()| self.run.login())
             .and_then(|()| self.run.probe());
-        // The count of the three sources, read before any line of a stop is said and before any phase
-        // after them runs. A line that says a stop, or that a later phase says, goes through the same
-        // scan, and a path that holds the prefix is counted there. That is not a prefix that an
-        // installer step, the login or the probe printed or left.
+        // The count of the three sources, read after them and before the program says the line of any
+        // stop of its own and before any phase after them runs. A line of an installer step counts
+        // whatever it was made from, also the line of a step that cannot be measured and holds the
+        // path of the root. A line that says a stop here, or that a later phase says, goes through the
+        // same scan, and a path that holds the prefix is counted there, behind this read. That is not
+        // a prefix that an installer step, the login or the probe printed or left.
         let sources = self.run.tokens;
         let done = before
             .and_then(|()| self.before_sessions())
