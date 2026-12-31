@@ -457,7 +457,7 @@ fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_sea
     // the skill asks the user for the path instead.
     let text = skill();
     let part = flat(section(&text, "## Write and check a record"));
-    let prohibition = "Do not search for a file named `aealp-check`, with find, a glob or a listing of a folder named `tools`, and do not run what you find, because a file found by its name is not one that the user has named as the checker.";
+    let prohibition = "Do not search for a file named `aealp-check`, with find, a glob, a recursive listing or a listing of any folder except the one you work in, and do not run what you find, because a file found by its name is not one that the user has named as the checker.";
     for statement in [
         "When it is neither on the PATH nor in a clone, ask the user for the path of the checker file, and run that file as `<checker> --exchange a|b|c <file>`, where `<checker>` is the path that the user gives.",
         prohibition,
