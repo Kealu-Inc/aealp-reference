@@ -2281,6 +2281,10 @@ fn a_home_that_is_empty_gives_no_names_and_the_current_folder_is_not_read_in_its
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the twelve cases stand in one table, so that the order in which they run is read in one place"
+)]
 fn a_scenario_folder_that_is_not_what_the_program_reads_is_unmeasured_before_any_session() {
     // Catches a program that starts its sessions from a folder `trials/sessions` that is not the one
     // it describes. Each case spoils the copy of that folder in the scratch repository in one way, and
@@ -2290,6 +2294,10 @@ fn a_scenario_folder_that_is_not_what_the_program_reads_is_unmeasured_before_any
     // prompt cannot be read, is not UTF-8 or is empty, the `files` of a scenario is no folder, and
     // it holds a link. A line ends with the text of the system's error where the text is the system's,
     // and `<root>` stands for the path of the scratch repository.
+    #[expect(
+        clippy::type_complexity,
+        reason = "a case is a name, the function that spoils the copy, and the start and the end of the last line"
+    )]
     let cases: &[(&str, fn(&Path), &str, &str)] = &[
         (
             "the folder trials/sessions is missing",
@@ -2390,7 +2398,7 @@ fn a_scenario_folder_that_is_not_what_the_program_reads_is_unmeasured_before_any
             "{name}: expected the four installer lines, the probe, the env names, the scan control and the refusal: {}",
             run.report()
         );
-        let before = vec![
+        let before = [
             PROBE_LINE.to_owned(),
             "env names: none".to_owned(),
             "scan control: refused 15 of 15 fixtures".to_owned(),
