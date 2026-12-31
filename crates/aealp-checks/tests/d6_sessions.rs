@@ -1889,6 +1889,12 @@ fn a_token_prefix_that_the_login_prints_is_counted_when_the_login_stops_the_run(
     for held in [true, false] {
         let case = Case::new();
         let said = if held { "sk-ant-x" } else { "nothing" };
+        // What the pass does, for the message of each assert that both passes run.
+        let pass = if held {
+            "login prints the prefix"
+        } else {
+            "login prints no prefix"
+        };
         let script = fs::read_to_string(case.stand_in.path()).unwrap();
         fs::write(
             case.stand_in.path(),
@@ -1931,17 +1937,9 @@ fn a_token_prefix_that_the_login_prints_is_counted_when_the_login_stops_the_run(
                 run.report()
             );
         }
-        assert!(
-            !run.prints("sk-ant-"),
-            "login prints the prefix {held}: {}",
-            run.report()
-        );
-        assert_eq!(
-            case.stand_in.titles(),
-            ["auth"],
-            "login prints the prefix {held}"
-        );
-        assert!(!case.out().exists(), "login prints the prefix {held}");
+        assert!(!run.prints("sk-ant-"), "{pass}: {}", run.report());
+        assert_eq!(case.stand_in.titles(), ["auth"], "{pass}");
+        assert!(!case.out().exists(), "{pass}");
     }
 }
 
