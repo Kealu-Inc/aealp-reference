@@ -2133,3 +2133,484 @@ fn no_file_of_the_program_or_of_the_scenarios_starts_with_a_shebang() {
         );
     }
 }
+
+#[test]
+fn a_possible_credential_in_the_name_of_a_folder_is_found_and_counted_where_it_stands() {
+    // Catches a scan of the names that reads the last part of each path only, so that a prefix in the
+    // name of a folder above a file is counted once, in the manifest after the session, and not a
+    // second time in the name that is scanned for itself. The file holds no prefix and its own name
+    // holds none. The folder `ghp_dir` holds it, so the count is 2.
+    let case = Case::new();
+    case.stand_in.plant_file("t3-1", "ghp_dir/notes.md", "x\n");
+    let run = case.run();
+    assert_eq!(
+        run.code,
+        1,
+        "folder name: expected exit 1 for a prefix in the name of a folder: {}",
+        run.report()
+    );
+    assert!(
+        run.verdicts().iter().any(|line| line.starts_with(
+            "session t3 1 holds a possible credential: pattern ghp_, 2 times, folder "
+        )),
+        "folder name: expected the line `session t3 1 holds a possible credential: pattern ghp_, 2 times, folder ...`: {}",
+        run.report()
+    );
+    assert!(
+        !run.prints("ghp_dir"),
+        "folder name: the name that matched must not be printed: {}",
+        run.report()
+    );
+    // The folder of the session stays where it is, and nothing of the session is kept.
+    assert_eq!(
+        case.left().len(),
+        1,
+        "folder name: expected one folder left"
+    );
+    assert!(
+        !case.out().join("t3-1").exists(),
+        "folder name: expected nothing of session t3-1 kept"
+    );
+}
+
+#[test]
+fn a_possible_credential_in_the_name_of_a_kept_link_is_found_and_counted_where_it_stands() {
+    // Catches a scan of the names that leaves out the name of a link, which has no hash and no bytes:
+    // the scan of the bytes finds nothing there, and the manifest after the session is the only other
+    // place that holds the name. The link `notes/ghp_link` leads to a file of the system, which is
+    // not read. The manifest holds the name once and the scan of the names once, so the count is 2.
+    let case = Case::new();
+    case.stand_in
+        .plant_link("t1-2", "notes/ghp_link", "/etc/hosts");
+    let run = case.run();
+    assert_eq!(
+        run.code,
+        1,
+        "link name: expected exit 1 for a prefix in the name of a link: {}",
+        run.report()
+    );
+    assert!(
+        run.verdicts().iter().any(|line| line.starts_with(
+            "session t1 2 holds a possible credential: pattern ghp_, 2 times, folder "
+        )),
+        "link name: expected the line `session t1 2 holds a possible credential: pattern ghp_, 2 times, folder ...`: {}",
+        run.report()
+    );
+    assert!(
+        !run.prints("ghp_link"),
+        "link name: the name that matched must not be printed: {}",
+        run.report()
+    );
+    assert_eq!(case.left().len(), 1, "link name: expected one folder left");
+    assert!(
+        !case.out().join("t1-2").exists(),
+        "link name: expected nothing of session t1-2 kept"
+    );
+    assert!(
+        !anything_below_holds(&case.out(), "ghp_link"),
+        "link name: expected no kept file or path to hold the name"
+    );
+}
+
+/// A folder with a file `.env` that holds a line `API_KEY=...`, which the program reads as the names
+/// of `$HOME/.env` only if it takes its current folder for the home.
+fn a_folder_with_an_env_file() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join(".env"), "API_KEY=env-value-9f3a\n", 0o600);
+    dir
+}
+
+#[test]
+fn a_home_that_is_not_set_gives_no_names_and_the_current_folder_is_not_read_in_its_place() {
+    // Catches a program that reads the file `.env` of its current folder when `HOME` is not set, and
+    // one that stops the run for it. The program is started with no `HOME` in its environment and
+    // with a current folder that holds a file `.env` with a name line, and the variable is taken off
+    // the child alone. The run must go on and print `env names: none`.
+    let case = Case::new();
+    let here = a_folder_with_an_env_file();
+    let run = Run::of(
+        &case
+            .command()
+            .env_remove("HOME")
+            .current_dir(here.path())
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        run.code,
+        0,
+        "HOME unset: expected exit 0 and the 18 sessions kept: {}",
+        run.report()
+    );
+    assert!(
+        run.lines.contains(&"env names: none".to_owned()),
+        "HOME unset: expected the line `env names: none`: {}",
+        run.report()
+    );
+    assert!(
+        !run.prints("API_KEY"),
+        "HOME unset: no name of the file `.env` of the current folder may be printed: {}",
+        run.report()
+    );
+}
+
+#[test]
+fn a_home_that_is_empty_gives_no_names_and_the_current_folder_is_not_read_in_its_place() {
+    // Catches a program that joins `.env` to an empty `HOME`, which is the path `.env` of its current
+    // folder. The program is started with `HOME` set to the empty text and with a current folder that
+    // holds a file `.env` with a name line. The run must go on and print `env names: none`.
+    let case = Case::new().env("HOME", "");
+    let here = a_folder_with_an_env_file();
+    let run = Run::of(&case.command().current_dir(here.path()).output().unwrap());
+    assert_eq!(
+        run.code,
+        0,
+        "HOME empty: expected exit 0 and the 18 sessions kept: {}",
+        run.report()
+    );
+    assert!(
+        run.lines.contains(&"env names: none".to_owned()),
+        "HOME empty: expected the line `env names: none`: {}",
+        run.report()
+    );
+    assert!(
+        !run.prints("API_KEY"),
+        "HOME empty: no name of the file `.env` of the current folder may be printed: {}",
+        run.report()
+    );
+}
+
+#[test]
+fn a_scenario_folder_that_is_not_what_the_program_reads_is_unmeasured_before_any_session() {
+    // Catches a program that starts its sessions from a folder `trials/sessions` that is not the one
+    // it describes. Each case spoils the copy of that folder in the scratch repository in one way, and
+    // the run must end after the scan control with exit 2 and the line of that refusal, start no
+    // session and make no `--out`. The refusals are those of `load`, `read_prompt` and `read_fixtures`:
+    // the folder cannot be read, it holds other entries than `t1` to `t6`, a prompt is no file, a
+    // prompt cannot be read, is not UTF-8 or is empty, the `files` of a scenario is no folder, and
+    // it holds a link. A line ends with the text of the system's error where the text is the system's,
+    // and `<root>` stands for the path of the scratch repository.
+    let cases: &[(&str, fn(&Path), &str, &str)] = &[
+        (
+            "the folder trials/sessions is missing",
+            |sessions: &Path| fs::remove_dir_all(sessions).unwrap(),
+            "unmeasured: cannot read trials/sessions: ",
+            " (os error 2)",
+        ),
+        (
+            "a seventh folder t7",
+            |sessions: &Path| fs::create_dir(sessions.join("t7")).unwrap(),
+            "unmeasured: trials/sessions does not hold the folders t1, t2, t3, t4, t5 and t6 and nothing else",
+            "",
+        ),
+        (
+            "the folder t3 is missing",
+            |sessions: &Path| fs::remove_dir_all(sessions.join("t3")).unwrap(),
+            "unmeasured: trials/sessions does not hold the folders t1, t2, t3, t4, t5 and t6 and nothing else",
+            "",
+        ),
+        (
+            "a file README beside the folders",
+            |sessions: &Path| fs::write(sessions.join("README"), "x\n").unwrap(),
+            "unmeasured: trials/sessions does not hold the folders t1, t2, t3, t4, t5 and t6 and nothing else",
+            "",
+        ),
+        (
+            "the prompt of t1 is a folder",
+            |sessions: &Path| {
+                let prompt = sessions.join("t1/prompt.txt");
+                fs::remove_file(&prompt).unwrap();
+                fs::create_dir(&prompt).unwrap();
+            },
+            "unmeasured: trials/sessions/t1/prompt.txt is not a file",
+            "",
+        ),
+        (
+            "the prompt of t1 is a link to the prompt of t2",
+            |sessions: &Path| {
+                let prompt = sessions.join("t1/prompt.txt");
+                fs::remove_file(&prompt).unwrap();
+                std::os::unix::fs::symlink("../t2/prompt.txt", &prompt).unwrap();
+            },
+            "unmeasured: trials/sessions/t1/prompt.txt is not a file",
+            "",
+        ),
+        (
+            "the prompt of t1 is missing",
+            |sessions: &Path| fs::remove_file(sessions.join("t1/prompt.txt")).unwrap(),
+            "unmeasured: cannot read trials/sessions/t1/prompt.txt: ",
+            " (os error 2)",
+        ),
+        (
+            "the prompt of t1 is not UTF-8",
+            |sessions: &Path| fs::write(sessions.join("t1/prompt.txt"), b"\xff\xfe\n").unwrap(),
+            "unmeasured: trials/sessions/t1/prompt.txt is not UTF-8",
+            "",
+        ),
+        (
+            "the prompt of t1 has no byte",
+            |sessions: &Path| fs::write(sessions.join("t1/prompt.txt"), "").unwrap(),
+            "unmeasured: trials/sessions/t1/prompt.txt is empty",
+            "",
+        ),
+        (
+            "the prompt of t1 is white space only",
+            |sessions: &Path| fs::write(sessions.join("t1/prompt.txt"), " \n\t\n").unwrap(),
+            "unmeasured: trials/sessions/t1/prompt.txt is empty",
+            "",
+        ),
+        (
+            "the files of t2 is a file",
+            |sessions: &Path| {
+                let files = sessions.join("t2/files");
+                fs::remove_dir_all(&files).unwrap();
+                fs::write(&files, "x\n").unwrap();
+            },
+            "unmeasured: cannot read the files of trials/sessions/t2: <root>/trials/sessions/t2/files is not a directory",
+            "",
+        ),
+        (
+            "the files of t2 hold a link",
+            |sessions: &Path| {
+                std::os::unix::fs::symlink("task.json", sessions.join("t2/files/in/link")).unwrap();
+            },
+            "unmeasured: cannot read the files of trials/sessions/t2: <root>/trials/sessions/t2/files/in/link is neither a file nor a directory",
+            "",
+        ),
+    ];
+    for &(name, spoil, start, end) in cases {
+        let case = Case::new();
+        spoil(&case.root.path().join("trials/sessions"));
+        let run = case.run();
+        let start = start.replace("<root>", &case.root.path().display().to_string());
+        assert_eq!(run.code, 2, "{name}: expected exit 2: {}", run.report());
+        assert_eq!(
+            run.verdicts().len(),
+            8,
+            "{name}: expected the four installer lines, the probe, the env names, the scan control and the refusal: {}",
+            run.report()
+        );
+        let before = vec![
+            PROBE_LINE.to_owned(),
+            "env names: none".to_owned(),
+            "scan control: refused 15 of 15 fixtures".to_owned(),
+        ];
+        assert_eq!(
+            run.verdicts()[4..7],
+            before[..],
+            "{name}: expected the lines up to the scan control: {}",
+            run.report()
+        );
+        let last = run.last();
+        let told = if end.is_empty() {
+            last == start
+        } else {
+            last.starts_with(&start) && last.ends_with(end)
+        };
+        assert!(
+            told,
+            "{name}: expected the last line to start with {start:?} and to end with {end:?}: {}",
+            run.report()
+        );
+        assert_eq!(
+            case.stand_in.titles(),
+            ["auth", "probe"],
+            "{name}: expected no session to start"
+        );
+        assert!(!case.out().exists(), "{name}: expected no --out to be made");
+        assert_eq!(
+            case.left(),
+            Vec::<String>::new(),
+            "{name}: expected nothing left in the temporary directory"
+        );
+    }
+}
+
+/// The line `commit <hash>` of `run.txt` of a run whose root holds a `.git` that names `hash`, as a
+/// detached `HEAD` (`detached`), as a loose reference (`loose`) or as a packed one (`packed`), or
+/// `None` when `run.txt` holds no such line. The run must end with exit 0.
+fn commit_line_of_a_run_with(how: &str, hash: &str) -> Option<String> {
+    let case = Case::new();
+    let root = case.root.path();
+    match how {
+        "detached" => write(&root.join(".git/HEAD"), &format!("{hash}\n"), 0o644),
+        "loose" => {
+            write(&root.join(".git/HEAD"), "ref: refs/heads/main\n", 0o644);
+            write(
+                &root.join(".git/refs/heads/main"),
+                &format!("{hash}\n"),
+                0o644,
+            );
+        }
+        _ => {
+            write(&root.join(".git/HEAD"), "ref: refs/heads/main\n", 0o644);
+            write(
+                &root.join(".git/packed-refs"),
+                &format!("# pack-refs with: peeled\n{hash} refs/heads/main\n"),
+                0o644,
+            );
+        }
+    }
+    let run = case.run();
+    assert_eq!(run.code, 0, "{how} {hash}: {}", run.report());
+    let text = fs::read_to_string(case.out().join("run.txt")).unwrap();
+    text.lines()
+        .find(|line| line.starts_with("commit "))
+        .map(str::to_owned)
+}
+
+#[test]
+fn a_commit_of_64_hexadecimal_digits_is_read_and_a_name_of_another_length_or_digit_is_not() {
+    // Catches a program that reads the commit of a repository whose objects are named with 40 digits
+    // only, which a repository of the format sha256 is not. The name of 64 hexadecimal digits is
+    // read from a detached `HEAD`, a loose reference and a packed one. A name of 63 digits, of 65
+    // digits and of 64 characters of which the last is no digit is no commit, and `run.txt` has no
+    // line `commit`.
+    let hash = "0123456789abcdef".repeat(4);
+    for how in ["detached", "loose", "packed"] {
+        assert_eq!(
+            commit_line_of_a_run_with(how, &hash),
+            Some(format!("commit {hash}")),
+            "{how}: expected run.txt to hold the line `commit {hash}` for a name of 64 digits"
+        );
+    }
+    let short: String = hash.chars().take(63).collect();
+    for (what, name) in [
+        ("63 digits", short.clone()),
+        ("65 digits", format!("{hash}0")),
+        (
+            "64 characters, the last of them no digit",
+            format!("{short}g"),
+        ),
+    ] {
+        assert_eq!(
+            commit_line_of_a_run_with("detached", &name),
+            None,
+            "{what}: expected run.txt to hold no line `commit` for {name}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_pattern_is_found_nowhere_and_does_not_stop_the_scan() {
+    // Catches a scan that hands an empty pattern to the search for it: the search takes windows of
+    // the length of the pattern, and a window of 0 bytes is a panic. The list of the program holds no
+    // empty pattern, so only a caller of the library function `scan` can give one. The empty pattern
+    // is no hit in any buffer, an empty one too, and the other pattern of the list is found as
+    // before.
+    let patterns = ["", "ghp_"];
+    let buffers: [(&[u8], usize); 3] = [(b"", 0), (b"abc", 0), (b"xghp_y ghp_", 2)];
+    for (bytes, count) in buffers {
+        let shown = String::from_utf8_lossy(bytes);
+        let found = std::panic::catch_unwind(|| scan(bytes, &patterns, &[]));
+        assert!(
+            found.is_ok(),
+            "empty pattern, buffer {shown:?}: expected the scan not to panic"
+        );
+        let want: Vec<(String, usize)> = if count == 0 {
+            Vec::new()
+        } else {
+            vec![("ghp_".to_owned(), count)]
+        };
+        assert_eq!(
+            found.unwrap(),
+            want,
+            "empty pattern, buffer {shown:?}: expected no hit for the empty pattern and {count} for `ghp_`"
+        );
+    }
+}
+
+#[test]
+fn a_file_whose_name_holds_a_newline_is_kept_under_it_and_listed_with_the_newline_written_out() {
+    // Catches a manifest or a `run.txt` that holds the newline of a name as it is, so that a line of
+    // it breaks in two, and a kept file that is not under the name of the file of the session. The
+    // session `t1-1` adds `notes/two<newline>lines.txt`. The manifest and `run.txt` write the
+    // newline out as the two characters of a backslash and an `n`, and `files/` holds the file under
+    // its real name. A new file of the skill copy with such a name is printed on one line, in the
+    // same way, and a prefix in the part after the newline is a hit.
+    let case = Case::new();
+    case.stand_in
+        .plant_file("t1-1", "notes/two\nlines.txt", "x\n");
+    let run = case.run();
+    assert_eq!(
+        run.code,
+        0,
+        "name with a newline: expected exit 0: {}",
+        run.report()
+    );
+    let out = case.out();
+    assert_eq!(
+        fs::read_to_string(out.join("t1-1/manifest-after.tsv")).unwrap(),
+        format!(
+            "notes/two\\nlines.txt\t{}\nout/task.json\t{}\n",
+            sha256::hex(b"x\n"),
+            sha256::hex(b"{\"made_by\": \"t1-1\"}\n")
+        ),
+        "name with a newline: expected the manifest after the session to write the newline out"
+    );
+    assert_eq!(
+        fs::read_to_string(out.join("t1-1/files").join("notes/two\nlines.txt")).unwrap(),
+        "x\n",
+        "name with a newline: expected the file under its real name below files/"
+    );
+    let text = fs::read_to_string(out.join("run.txt")).unwrap();
+    assert_eq!(
+        text.lines().count(),
+        20,
+        "name with a newline: expected run.txt to hold 18 sessions and 2 times, one line each: {text}"
+    );
+    let first = text.lines().next().unwrap();
+    assert!(
+        first.split('\t').any(|field| field
+            == format!("files/notes/two\\nlines.txt={}", sha256::hex(b"x\n"))),
+        "name with a newline: expected the line of t1-1 to hold the file with the newline written out: {first}"
+    );
+    for (relative, hit) in [
+        (".claude/skills/aealp/two\nlines", false),
+        (".claude/skills/aealp/two\nghp_x", true),
+    ] {
+        let case = Case::new();
+        case.stand_in.plant_file("t2-2", relative, "x\n");
+        let run = case.run();
+        assert_eq!(
+            run.code,
+            1,
+            "new skill file {relative:?}: expected exit 1: {}",
+            run.report()
+        );
+        if hit {
+            assert!(
+                run.verdicts().iter().any(|line| line.starts_with(
+                    "session t2 2 holds a possible credential: pattern ghp_, 1 times, folder "
+                )),
+                "new skill file {relative:?}: expected a hit for the prefix after the newline: {}",
+                run.report()
+            );
+            assert!(
+                !run.prints("ghp_x"),
+                "new skill file {relative:?}: the name must not be printed: {}",
+                run.report()
+            );
+            assert_eq!(
+                case.left().len(),
+                1,
+                "new skill file {relative:?}: expected one folder left"
+            );
+        } else {
+            assert_eq!(
+                run.last(),
+                "D6 sessions fails: the skill file in the folder of session t2 2 differs from the file the installer wrote: two\\nlines is new",
+                "new skill file {relative:?}: expected one line with the newline written out"
+            );
+            assert_eq!(
+                case.left(),
+                Vec::<String>::new(),
+                "new skill file {relative:?}: expected nothing left"
+            );
+        }
+        assert!(
+            !case.out().join("t2-2").exists(),
+            "new skill file {relative:?}: expected nothing of session t2-2 kept"
+        );
+    }
+}
