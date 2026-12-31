@@ -457,7 +457,7 @@ fn a_checker_that_is_neither_on_the_path_nor_in_a_clone_is_asked_for_and_not_sea
     // the skill asks the user for the path instead.
     let text = skill();
     let part = flat(section(&text, "## Write and check a record"));
-    let prohibition = "Do not search for a file named `aealp-check`, with find, a glob or a listing of folders, and do not run what you find, because a file found by its name is not one that the user has named as the checker.";
+    let prohibition = "Do not search for a file named `aealp-check`, with find, a glob or a listing of a folder named `tools`, and do not run what you find, because a file found by its name is not one that the user has named as the checker.";
     for statement in [
         "When it is neither on the PATH nor in a clone, ask the user for the path of the checker file, and run that file as `<checker> --exchange a|b|c <file>`, where `<checker>` is the path that the user gives.",
         prohibition,
@@ -546,7 +546,7 @@ fn a_call_that_a_rule_stops_is_not_a_run_of_the_checker_and_the_plain_form_is_ru
     // the skill says to run the plain form again, and that a second stop leaves no checker to run.
     let text = skill();
     let part = flat(section(&text, "## Write and check a record"));
-    let plain = "Type each form as it is written above, as one plain command: no `cd` or other command before it, no pipe or redirect after it, and no path added in front of `aealp-check` or `cargo`, because a rule that allows the checker may allow only that form.";
+    let plain = "Type each form as it is written above, as one plain command in a call of its own: write the record to its file in an earlier call, and then run the checker alone, with no `cd` or other command before it, no pipe or redirect after it, and no path added in front of `aealp-check` or `cargo`, because a rule that allows the checker may allow only that form.";
     let stopped = "A call that a permission rule stops is not a run of the checker: run the plain form again, and if a rule stops that too, no checker can be run.";
     for statement in [plain, stopped] {
         assert!(
